@@ -34,7 +34,7 @@ local VIEW_SETTINGS = {
   { key = "show_result_count",    type = "int",  label = "Results shown",
     default = 1,                  min = 0,
     max = function(a) return #a.header_rows.optimal end },
-  -- Wall-clock budget for the off-thread composition search at session open.
+  -- Wall-clock budget for opening or recalculating a plan.
   -- The worker returns best-so-far past this; 0 = run to the natural caps.
   -- Responsiveness comes from the search being off-thread, not from this bound.
   { key = "compute_deadline_ms",  type = "int",  label = "Plan deadline (ms)",

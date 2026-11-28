@@ -25,7 +25,7 @@ Reopen Explore to start a plan with the new settings.
 ## Search and performance
 
 Finish, Recall, and Watch run the optimizer on Neovim's main thread.
-Suggest and Explore's opening search run on workers. These settings bound
+Suggest, Explore's opening search, and Explore plan recalculation run on workers. These settings bound
 the work for both paths.
 
 | Field | Default | Meaning |

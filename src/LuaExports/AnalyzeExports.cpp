@@ -77,11 +77,14 @@ struct AnalyzeState {
 };
 using AnalyzeJob = AsyncJob<AnalyzeState>;
 
-JobRegistry<AnalyzeJob> g_analyze_jobs;
+JobRegistry<AnalyzeJob>& analyzeJobs() {
+  static JobRegistry<AnalyzeJob> jobs;
+  return jobs;
+}
 
 } // namespace
 
-void VF::LuaExports::cancelAnalyzeJobs() { g_analyze_jobs.cancelAll(); }
+void VF::LuaExports::cancelAnalyzeJobs() { analyzeJobs().cancelAll(); }
 
 extern "C" {
 
@@ -173,7 +176,7 @@ VFByteSlice vf_analyze_start_async(const char* request, size_t request_len) {
                   runAnalyze(s.inputs, s.resultsCalculated, s.config, control);
             });
         vf::JobHandle handle;
-        handle.set_job_id(g_analyze_jobs.create(std::move(job)));
+        handle.set_job_id(analyzeJobs().create(std::move(job)));
         return proto(handle);
       });
 }
@@ -182,11 +185,11 @@ VFByteSlice vf_analyze_start_async(const char* request, size_t request_len) {
 // the same result vf_analyze would produce, or the worker's failure.
 VFByteSlice vf_analyze_poll(int job_id) {
   static string storage;
-  return guardedPoll(storage, g_analyze_jobs, job_id,
+  return guardedPoll(storage, analyzeJobs(), job_id,
                      [](AnalyzeState& s) { return std::move(s.result); });
 }
 
 int vf_analyze_cancel(int job_id) {
-  return noUnwind([&] { return g_analyze_jobs.cancel(job_id) ? 1 : 0; });
+  return noUnwind([&] { return analyzeJobs().cancel(job_id) ? 1 : 0; });
 }
 }

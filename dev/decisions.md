@@ -65,10 +65,11 @@ to deeper docs when needed.
 - Both were earlier using STRICTER ad-hoc checks (e.g. `end.col >= line.size()` or per-line "isBlankLine" combos) added as patches for specific test failures. Unified to Vim's actual rule.
 - Trip wire: `VerifySentenceCommands.SentenceCommandsMatchOracle` (d() and `TransformOptimizerGeneratedPropertyTest.MultiLineEmbeddedTopResultsReplay` (dgE).
 
-## J/gJ comment-leader stripping (NOT modeled)
-- `VimCore::joinLineRange` does not implement Vim's comment-leader stripping (the `'comments'` option + `formatoptions+=j` behavior that drops `#`/`%`/`>`/`*` etc. from the joined-from line). Faithful porting requires `get_leader_len`, `get_last_leader_offset`, `skip_comment`, and a `'comments'` format parser — ~300 lines plus configuration plumbing — and the gain for the optimizer is small (J/gJ is a minor emission strategy).
-- A naive "always strip these chars" version would silently strip when Vim wouldn't (Vim only strips when the joined-from line is also a comment, tracked via `prev_was_comment`), so it would introduce a new failure mode rather than reduce divergence.
-- `NeovimOracle` sets `comments=` (empty) so the test oracle agrees with our model. Real users with default `'comments'` and `formatoptions` may see optimizer-emitted J/gJ sequences that diverge from actual Vim output when the buffer joins onto a comment-leader line. Documented as a known gap; revisit if user feedback specifically calls it out.
+## J/gJ comment-leader stripping (deferred)
+
+- Both build profiles model joins with an empty `comments` option. `NeovimOracle` sets `comments=` to match.
+- On Neovim 0.12.6 and 0.13.0-dev-2206+gffbd283ed5 (`--headless -u NONE -i NONE -n`, `nojoinspaces`, `comments=b:#`), joining `# alpha` and `# beta` with `formatoptions=j` produced `# alpha beta` for both `J` and `gJ`. With `formatoptions=`, the results were `# alpha # beta` and `# alpha# beta`, respectively.
+- Revisit if captured sessions show this difference affecting recommendations. A faithful port would capture buffer-local `comments` and `formatoptions` and use the matching editor's C join logic, which checks the preceding line's comment context before stripping a leader.
 
 ## TRUE exclusive-linewise forward motion uses motion-endpoint curswant on shifted-in cursor
 - `:help exclusive-linewise` promotion (begin blank prefix + endAtLineStart or consumesBufferTail): Vim's motion sets curswant to the endpoint's column BEFORE the operator runs. Our optimizer collapses motion + operator into one apply, so we must explicitly propagate the motion-endpoint column to the post-delete cursor's `targetCol`.

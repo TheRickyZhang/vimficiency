@@ -295,7 +295,7 @@ static void BM_MotionExploreDispatch(benchmark::State& state,
     caseIndex++;
 
     NavPriorityQueue pq;
-    unordered_map<Pos, double> costMap;
+    unordered_map<NavStateKey, double, NavStateKeyHash> costMap;
     const double maxEffort = numeric_limits<double>::max();
 
     auto isInGoalRange = [&](const NavState& s) {

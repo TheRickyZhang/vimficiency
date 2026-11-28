@@ -63,7 +63,8 @@ int vf_explore_cancel(int job_id);
 int vf_explore_destroy(int view_id);
 VFByteSlice vf_explore_state(int view_id);                                         // State
 VFByteSlice vf_explore_recommendations(const char* request, size_t request_len);   // RecommendationsRequest -> Recommendations
-VFByteSlice vf_explore_reconfigure_plan(const char* request, size_t request_len);  // ReconfigurePlanRequest -> ReconfigurePlanResult
+VFByteSlice vf_explore_reconfigure_start_async(const char* request, size_t request_len); // ReconfigurePlanRequest -> vf.JobHandle
+VFByteSlice vf_explore_reconfigure_poll(int job_id);                               // ReconfigurePlanResult
 VFByteSlice vf_explore_current_lines(int view_id);                                 // vf.Lines
 VFByteSlice vf_explore_accept_snapshot(const char* request, size_t request_len);   // SnapshotRequest -> ApplyResult
 VFByteSlice vf_explore_undo(int view_id);                                          // ApplyResult

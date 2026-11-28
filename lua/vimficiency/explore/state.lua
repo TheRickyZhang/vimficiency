@@ -8,6 +8,7 @@ local tags_render      = require("vimficiency.explore.render.tags")
 local settings         = require("vimficiency.explore.settings")
 local insert_helpers   = require("vimficiency.explore.insert_helpers")
 local timing           = require("vimficiency.explore.timing")
+local poller           = require("vimficiency.async.poller")
 
 local M = {}
 
@@ -37,9 +38,7 @@ function M.fetch(a)
 end
 
 ---@param a VF.Explore.Active
-function M.refresh_ui(a)
-  M.fetch(a)
-  v.nvim_win_set_cursor(a.scratch.win, { a.state.cursor.row + 1, a.state.cursor.col })
+local function render(a)
   local continuation = insert_helpers.current_continuation(a)
   header_render.render(a, continuation)
   list_render.render(a, continuation)
@@ -47,20 +46,41 @@ function M.refresh_ui(a)
 end
 
 ---@param a VF.Explore.Active
----@return VF.Explore.ReconfigurePlanResult
+function M.refresh_ui(a)
+  M.fetch(a)
+  v.nvim_win_set_cursor(a.scratch.win, { a.state.cursor.row + 1, a.state.cursor.col })
+  render(a)
+end
+
+---@param a VF.Explore.Active
 function M.reconfigure_plan(a)
-  local result = ffi_explore.explore_reconfigure_plan(a.view_id, M.resolve_overrides())
-  if result.reset then
-    a.pending = nil
-    a.warning = nil
-    a.on_key_buffer = ""
-    a.on_key_events = {}
-    M.reload_buffer(a)
-    vim.notify("vimfy explore: optimizer settings changed the plan; reset explore state",
-      vim.log.levels.INFO)
-  end
-  M.refresh_ui(a)
-  return result
+  local job = ffi_explore.explore_reconfigure_start_async(a.view_id, M.resolve_overrides(), a.compute_deadline_ms)
+  if a.poll_handle then poller.cancel(a.poll_handle) end
+  a.poll_handle = poller.start(function()
+    -- Poll installs the new plan. Let native editing and deferred snapshot delivery finish first.
+    if a.restoring or a.pending or
+        (v.nvim_get_current_win() == a.scratch.win and v.nvim_get_mode().mode ~= "n") then return end
+    local pos = v.nvim_win_get_cursor(a.scratch.win)
+    if pos[1] ~= a.state.cursor.row + 1 or pos[2] ~= a.state.cursor.col or
+        a.scratch_tick ~= v.nvim_buf_get_changedtick(a.scratch.buf) then return end
+    return ffi_explore.explore_reconfigure_poll(job)
+  end, function() ffi_explore.explore_cancel(job) end, function(result)
+    if result.reset then
+      a.pending = nil
+      a.warning = nil
+      a.on_key_buffer = ""
+      a.on_key_events = {}
+      M.restore(a)
+      vim.notify("vimfy explore: optimizer settings changed the plan; reset explore state", vim.log.levels.INFO)
+    else
+      M.fetch(a)
+      render(a)
+    end
+  end, function()
+    ffi_explore.explore_cancel(job)
+    list_render.render(a, insert_helpers.current_continuation(a))
+  end)
+  list_render.render(a, insert_helpers.current_continuation(a))
 end
 
 ---@param a VF.Explore.Active
@@ -68,6 +88,7 @@ function M.reload_buffer(a)
   local lines = ffi_explore.explore_current_lines(a.view_id)
   v.nvim_buf_set_lines(a.scratch.buf, 0, -1, false, lines)
   vim.bo[a.scratch.buf].modified = false
+  a.scratch_tick = v.nvim_buf_get_changedtick(a.scratch.buf)
 end
 
 ---Restore backend buffer/cursor while suppressing snapshot autocmd re-entry.

@@ -29,9 +29,9 @@ TEST_F(InsertTypedSequenceTest, OpenBelowUsesTheCapturedIndentForEntryAndContinu
   for (const bool expandtab : {true, false}) {
     CompositionOptimizerParams params;
     params.transform.indent = {.autoindent = true, .expandtab = expandtab, .tabstop = 4, .shiftwidth = 0};
-    Explore::View view(initial, {0, 8}, goal, {1, 8}, sliceBoundary(initial, false, false),
-                       navContext, config, "", params);
-    view.reconfigurePlan({});
+    auto view = makeView(initial, {0, 8}, goal, {1, 8}, params);
+    auto request = view.planRequest({});
+    view.applyPlan(request.params, request.compute(SearchControl::NEVER_STOP));
     const auto recs = view.recommendations(100);
     const auto open = ranges::find(recs, "o", &Suggestion::token);
     ASSERT_NE(open, recs.end());

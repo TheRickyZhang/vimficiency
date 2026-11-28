@@ -14,8 +14,7 @@ function M.destroy(view)
   view.augroup = nil
   v.nvim_del_augroup_by_id(group)
 
-  -- May still be in the compute phase: cancel the worker and skip the backend
-  -- view teardown (no view exists until the plan is ready).
+  -- Opening and replanning share this handle. Either can still be pending on close.
   if view.poll_handle then poller.cancel(view.poll_handle) end
 
   activation.detach(view)

@@ -4,6 +4,58 @@ local explore         = require("vimficiency.explore")
 local ffi_explore     = require("vimficiency.ffi.explore")
 local registry        = require("vimficiency.explore.runtime.registry")
 
+test("Explore keeps the current plan usable until the latest settings job can install", function()
+  local state = require("vimficiency.explore.state")
+  local poll = ffi_explore.explore_reconfigure_poll
+  local start = ffi_explore.explore_reconfigure_start_async
+  explore_helpers.open_scenario_flow("pending-settings", "motion_word", function(buf)
+    local view = registry.current()
+    local jobs, polled = {}, {}
+    local release = false
+    view.compute_deadline_ms = 1750
+    helpers.with_patch({
+      { ffi_explore, "explore_reconfigure_start_async", function(id, overrides, deadline)
+        assert_eq(deadline, 1750)
+        local job = start(id, overrides, deadline)
+        jobs[#jobs + 1] = job
+        return job
+      end },
+      { ffi_explore, "explore_reconfigure_poll", function(job)
+        polled[job] = true
+        if release then return poll(job) end
+      end },
+    }, function()
+      state.reconfigure_plan(view)
+      local old = assert(view.poll_handle)
+      local function updating()
+        return vim.tbl_contains(vim.api.nvim_buf_get_lines(view.list_buf, 0, -1, false), "Updating plan…")
+      end
+      assert_true(updating())
+      assert_true(vim.wait(1000, function() return polled[jobs[1]] end))
+      state.reconfigure_plan(view)
+      assert_true(old.cancelled)
+      -- Let the new job finish while the editor has moved ahead of CursorMoved.
+      helpers.feed("l")
+      release = true
+      vim.wait(70)
+      assert_true(not polled[jobs[2]], "installation must wait for the live cursor")
+      assert_eq(vim.api.nvim_win_get_cursor(view.scratch.win), { 1, 1 })
+      explore_helpers.trigger_cursor_moved(buf)
+      vim.fn.winrestview({ curswant = 31 })
+      assert_true(vim.wait(1000, function() return view.poll_handle.done end))
+      assert_eq(vim.fn.winsaveview().curswant, 31)
+      assert_true(not updating())
+      assert_eq(explore.status().seq, "l")
+      assert_true(explore.status().can_undo)
+      state.reconfigure_plan(view)
+      local closing = assert(view.poll_handle)
+      explore.cancel()
+      assert_true(closing.cancelled)
+      assert_error(function() poll(jobs[3]) end, "job_id")
+    end)
+  end)
+end)
+
 test("explore: a failed compute closes the pending tab and surfaces the error", function()
   local result = explore_helpers.fake_result()
   local real_cancel = ffi_explore.explore_cancel

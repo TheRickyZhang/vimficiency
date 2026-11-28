@@ -126,10 +126,16 @@ function M.explore_recommendations(view_id, max_count, optimizer_overrides, sort
   }, "Recommendations").items
 end
 
----@return VF.Explore.ReconfigurePlanResult
-function M.explore_reconfigure_plan(view_id, optimizer_overrides)
-  return call(lib.vf_explore_reconfigure_plan, "ReconfigurePlanRequest",
-    { view_id = view_id, optimizer_overrides = optimizer_overrides }, "ReconfigurePlanResult")
+---@return integer job_id
+function M.explore_reconfigure_start_async(view_id, optimizer_overrides, deadline_ms)
+  return call(lib.vf_explore_reconfigure_start_async, "ReconfigurePlanRequest", {
+    view_id = view_id, optimizer_overrides = optimizer_overrides, deadline_ms = deadline_ms,
+  }, "vf.JobHandle").job_id
+end
+
+---@return VF.Explore.ReconfigurePlanResult|nil
+function M.explore_reconfigure_poll(job_id)
+  return unwrap(lib.vf_explore_reconfigure_poll(job_id), "ReconfigurePlanResult")
 end
 
 ---@return string[]

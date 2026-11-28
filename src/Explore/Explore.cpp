@@ -169,29 +169,9 @@ bool sameCompositionResult(const CompositionResult& a,
 // View construction
 // =============================================================================
 
-View::View(Lines initialLines, CursorPos initialPos, Lines goalLines,
-           CursorPos goalPos, NavBoundary boundary, NavContext navContext,
-           Config config, string_view userSequence,
-           CompositionOptimizerParams compositionParams)
-    : View(initialLines, initialPos, goalLines, goalPos, boundary, navContext,
-           config, userSequence, compositionParams,
-           computeTrace(initialLines, initialPos, goalLines, goalPos,
-                        compositionParams, userSequence, boundary, navContext,
-                        config, SearchControl::NEVER_STOP)) {}
-
-View::View(Lines initialLines, CursorPos initialPos, Lines goalLines,
-           CursorPos goalPos, NavBoundary boundary, NavContext navContext,
-           Config config, string_view userSequence,
-           CompositionOptimizerParams compositionParams,
-           CompositionTraceResult precomputedPlan)
-    : initialLines_(std::move(initialLines)), initialPos_(initialPos),
-      goalLines_(std::move(goalLines)), goalPos_(goalPos),
-      boundary_(std::move(boundary)), navContext_(navContext),
-      config_(std::move(config)),
-      bank_(config_),
-      userSequence_(userSequence),
-      compositionParams_(std::move(compositionParams)) {
-
+View::View(PlanRequest request, CompositionTraceResult precomputedPlan)
+    : inputs_(std::move(request.inputs)), compositionParams_(std::move(request.params)),
+      bank_(inputs_->config) {
   resetToInitial();
   installPlan(std::move(precomputedPlan));
   state_.phase = phaseForCursor(0, state_.lines, state_.cursor);
@@ -207,7 +187,7 @@ CharRange View::currentTargetRange() const {
 
 bool View::isCompleted() const {
   auto* nav = std::get_if<Navigate>(&state_.phase);
-  return nav && nav->index == totalEdits_ && state_.cursor == goalPos_;
+  return nav && nav->index == totalEdits_ && state_.cursor == inputs_->goalPos;
 }
 
 View::HeaderRows View::headerRows() const {
@@ -249,9 +229,12 @@ vector<Suggestion> View::recommendations(
   }, state_.phase);
 }
 
-bool View::reconfigurePlan(CompositionOptimizerParams compositionParams) {
-  compositionParams.transform.indent = compositionParams_.transform.indent;
-  CompositionTraceResult traced = computePlan(compositionParams);
+PlanRequest View::planRequest(CompositionOptimizerParams params) const {
+  params.transform.indent = compositionParams_.transform.indent;
+  return {inputs_, std::move(params)};
+}
+
+bool View::applyPlan(CompositionOptimizerParams compositionParams, CompositionTraceResult traced) {
   const bool resetState = !sameCompositionResult(plan_, traced.result);
 
   installPlan(std::move(traced));
@@ -268,26 +251,11 @@ bool View::reconfigurePlan(CompositionOptimizerParams compositionParams) {
 // Internal helpers
 // =============================================================================
 
-CompositionTraceResult View::computeTrace(
-    const Lines& initialLines, CursorPos initialPos,
-    const Lines& goalLines, CursorPos goalPos,
-    const CompositionOptimizerParams& compositionParams,
-    string_view userSequence,
-    const NavBoundary& boundary, const NavContext& navContext,
-    const Config& config, const SearchControl& control) {
-  // Explore opts into the traced variant because it needs plan-aligned edit
-  // spans to render the Optimal-N header columns.
-  CompositionOptimizer opt(config);
+CompositionTraceResult PlanRequest::compute(const SearchControl& control) const {
+  CompositionOptimizer opt(inputs->config);
   return opt.optimizeWithEditSpans(
-      initialLines, initialPos, goalLines, goalPos,
-      compositionParams, userSequence, boundary, navContext, control);
-}
-
-CompositionTraceResult View::computePlan(
-    CompositionOptimizerParams compositionParams) const {
-  return computeTrace(initialLines_, initialPos_, goalLines_, goalPos_,
-                      compositionParams, userSequence_, boundary_, navContext_,
-                      config_, SearchControl::NEVER_STOP);
+      inputs->initialLines, inputs->initialPos, inputs->goalLines, inputs->goalPos,
+      params, inputs->userSequence, inputs->boundary, inputs->navContext, control);
 }
 
 void View::installPlan(CompositionTraceResult traced) {
@@ -302,8 +270,8 @@ void View::installPlan(CompositionTraceResult traced) {
 
 void View::resetToInitial() {
   state_ = State{};
-  state_.lines = initialLines_;
-  state_.cursor = initialPos_;
+  state_.lines = inputs_->initialLines;
+  state_.cursor = inputs_->initialPos;
   undo_.clear();
   redo_.clear();
 }
@@ -341,11 +309,11 @@ vector<Suggestion> View::recommendNavigate(
           NavFrontierQuery{
             frontierQuery,
             cursorPointRange(start),
-            boundary_,
-            navContext_,
+            inputs_->boundary,
+            inputs_->navContext,
             maxCount,
             sortMode,
-        }, config_, bank_));
+        }, inputs_->config, bank_));
     }
 
     auto diff = remainingEdit(plan_.plannedEditAt(navIndex), state_.lines);
@@ -356,11 +324,11 @@ vector<Suggestion> View::recommendNavigate(
         NavFrontierQuery{
           frontierQuery,
           target.isEmpty() ? cursorPointRange(target.begin) : target,
-          boundary_,
-          navContext_,
+          inputs_->boundary,
+          inputs_->navContext,
           maxCount,
           sortMode,
-      }, config_, bank_);
+      }, inputs_->config, bank_);
   }
 
   sortAndCapSuggestions(nav, maxCount, sortMode);
@@ -371,15 +339,15 @@ vector<Suggestion> View::compositionEdits(const DiffState& diff, const FrontierQ
   const auto params = query.overrides
       ? query.overrides->resolved(compositionParams_)
       : compositionParams_;
-  return collectCompositionEdits({query, diff, boundary_, navContext_}, params, config_);
+  return collectCompositionEdits({query, diff, inputs_->boundary, inputs_->navContext}, params, inputs_->config);
 }
 
 vector<Suggestion> View::transformEdits(const DiffState& diff, const FrontierQuery& query) const {
-  auto primary = collectTransformEdits({query, diff, boundary_.hasLinesAbove(), compositionParams_.transform.indent}, config_, bank_);
+  auto primary = collectTransformEdits({query, diff, inputs_->boundary.hasLinesAbove(), compositionParams_.transform.indent}, inputs_->config, bank_);
   if (!diff.isReplacement()) return primary;
 
   auto alternatives = collectTransformEdits(
-      {query, deletionPrefixDiff(diff), boundary_.hasLinesAbove(), compositionParams_.transform.indent}, config_, bank_);
+      {query, deletionPrefixDiff(diff), inputs_->boundary.hasLinesAbove(), compositionParams_.transform.indent}, inputs_->config, bank_);
   const auto transformParams = query.overrides
       ? query.overrides->resolved(TransformOptimizerParams{})
       : TransformOptimizerParams{};
@@ -416,10 +384,10 @@ vector<Suggestion> View::recommendInsert(int editIndex, int maxCount) const {
 
   // Running effort is contextual across the accepted-sequence boundary.
   RunningEffort acceptedEffort(
-      globalSequenceToKeys().tokenize(state_.seq), config_);
+      globalSequenceToKeys().tokenize(state_.seq), inputs_->config);
   const double acceptedCost = acceptedEffort.getEffort();
-  RunningEffort candidate(globalSequenceToKeys().tokenize(typedText), config_);
-  RunningEffort merged = RunningEffort::merge(acceptedEffort, candidate, config_);
+  RunningEffort candidate(globalSequenceToKeys().tokenize(typedText), inputs_->config);
+  RunningEffort merged = RunningEffort::merge(acceptedEffort, candidate, inputs_->config);
   const double costDiff = merged.getEffort() - acceptedCost;
 
   Suggestion suggestion{
@@ -481,7 +449,7 @@ Outcome View::finishEdit(int editIndex, CursorPos cursor, string_view keys) {
   State next = state_;
   next.cursor = cursor;
   const uint32_t spanBegin = next.spanBegin();
-  appendRawKeys(next, keys, config_);
+  appendRawKeys(next, keys, inputs_->config);
   next.editSpans.push(EditSequenceSpan{spanBegin, next.seqEnd()});
   next.hasPartialEditSpan = false;
   next.lines = plan_.getPlan().fencepostAt(editIndex + 1);
@@ -559,7 +527,7 @@ Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
             next.hasPartialEditSpan = true;
             next.partialEditSpanBegin = next.seqEnd();
           }
-          appendRawKeys(next, rawKeys, config_);
+          appendRawKeys(next, rawKeys, inputs_->config);
           next.phase = phaseForCursor(editIndex, next.lines, next.cursor);
         }
         return commit(std::move(next));
@@ -580,7 +548,7 @@ Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
           Rejected{"insert-mode entry outside planned edit range"});
     }
 
-    if (!boundary_.isPositionInBounds(liveCursor, liveLines.lastLine(), liveLines.back().size())) {
+    if (!inputs_->boundary.isPositionInBounds(liveCursor, liveLines.lastLine(), liveLines.back().size())) {
       return unexpected(Rejected{"motion landed outside the allowed boundary"});
     }
     if (liveCursor == state_.cursor && rawKeys.empty())
@@ -588,7 +556,7 @@ Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
 
     State next = state_;
     next.cursor = liveCursor;
-    appendRawKeys(next, rawKeys, config_);
+    appendRawKeys(next, rawKeys, inputs_->config);
     next.phase = phaseForCursor(editIndex, next.lines, next.cursor);
     return commit(std::move(next));
   }
@@ -602,7 +570,7 @@ Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
   next.lines = liveLines;
   next.cursor = liveCursor;
   next.hasPartialEditSpan = false;
-  appendRawKeys(next, rawKeys, config_);
+  appendRawKeys(next, rawKeys, inputs_->config);
   next.phase = phaseForCursor(editIndex, next.lines, next.cursor);
   return commit(std::move(next));
 }

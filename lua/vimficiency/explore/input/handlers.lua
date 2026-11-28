@@ -173,6 +173,7 @@ local function accept_live_snapshot(view, insert_mode)
   end
 
   view.warning = nil
+  view.scratch_tick = v.nvim_buf_get_changedtick(view.scratch.buf)
   state.fetch(view)
   if view.state.phase.kind == "Insert" then
     render_insert_phase(view)

@@ -52,13 +52,22 @@ TEST_F(ExploreViewTest, ReconfigurePlanKeepsStateWhenPlanIsUnchanged) {
   Lines lines{Line("foo bar baz")};
   auto view = makeView(lines, {0, 0}, lines, {0, 8});
 
+  auto request = view.planRequest({});
+  auto trace = request.compute(SearchControl::NEVER_STOP);
+  const auto start = view.state();
   ASSERT_TRUE(runInNeovim(view, "w").has_value());
-  ASSERT_TRUE(view.canUndo());
+  const auto firstMove = view.state();
+  ASSERT_TRUE(runInNeovim(view, "w").has_value());
+  const auto secondMove = view.state();
+  ASSERT_TRUE(view.undo());
 
-  EXPECT_FALSE(view.reconfigurePlan(CompositionOptimizerParams{}));
-  EXPECT_EQ(view.state().seq, "w");
-  EXPECT_EQ(view.state().cursor, CursorPos(0, 4));
-  EXPECT_TRUE(view.canUndo());
+  EXPECT_FALSE(view.applyPlan(request.params, std::move(trace)));
+  EXPECT_EQ(view.state(), firstMove);
+  ASSERT_TRUE(view.redo());
+  EXPECT_EQ(view.state(), secondMove);
+  ASSERT_TRUE(view.undo());
+  ASSERT_TRUE(view.undo());
+  EXPECT_EQ(view.state(), start);
 }
 
 TEST_F(ExploreViewTest, ReconfigurePlanResetsWhenPlanResultsChange) {
@@ -70,7 +79,8 @@ TEST_F(ExploreViewTest, ReconfigurePlanResetsWhenPlanResultsChange) {
 
   CompositionOptimizerParams params;
   params.withMaxResults(1);
-  EXPECT_TRUE(view.reconfigurePlan(params));
+  auto request = view.planRequest(params);
+  EXPECT_TRUE(view.applyPlan(request.params, request.compute(SearchControl::NEVER_STOP)));
   EXPECT_EQ(view.state().seq, "");
   EXPECT_EQ(view.state().cursor, CursorPos(0, 0));
   EXPECT_FALSE(view.canUndo());

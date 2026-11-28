@@ -27,9 +27,9 @@ Explore::View viewFromFixture(const ExploreFixtures::Fixture& f,
                               NavContext navContext, Config config) {
   NavBoundary boundary = sliceBoundary(
       f.lines, f.hasLinesAbove, f.hasLinesBelow);
-  return Explore::View(f.lines, f.startPos, f.goalLines, f.endPos,
+  return openExploreView({f.lines, f.startPos, f.goalLines, f.endPos,
                        std::move(boundary), navContext, config,
-                       /*userSequence=*/"");
+                       /*userSequence=*/""});
 }
 
 class ExploreFixtureTest : public ::testing::Test {

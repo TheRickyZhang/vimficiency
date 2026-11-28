@@ -6,17 +6,14 @@ dev/architecture/todo.md. Delete items when done.
 
 == 1. Correctness and plan quality
 
-1. Triage the large PlanRegret regrets. Real cost is ~5x the planner estimate
-   on 7-region plans, which is too large to be partition quality; something in
-   composition breaks down or misses a case. Start from DumpCase. [arch: Rebalance diff generation]
+1. Investigate the seven-region PlanRegret observation. Use DumpCase to compare
+   the estimated cost, the sequence composition found, and the sequence for
+   the Myers partition on the same input. [arch: Rebalance diff generation]
 
 2. Hand composition the planner's tied plans instead of one arbitrary pick.
    Needs a small tied-set surface on VimDiff again. [arch: evaluate the tied set]
 
 3. Pure-newline deletion ("\n" -> "") cannot fire single-step structural edits.
-
-4. J/gJ do not model comment-leader stripping ('comments', formatoptions+=j).
-   The oracle clears 'comments' to agree, so real buffers can diverge.
 
 5. Sentence text objects are ported but held back behind the backward
    findSentenceForOperator gap.
@@ -26,7 +23,7 @@ dev/architecture/todo.md. Delete items when done.
 
 == 2. Search cost
 
-Move unbounded main-thread search and worker joins off the editor thread.
+Move Finish, Recall and Watch searches off the editor thread and measure Explore's recommendation refresh.
 [arch: Stop blocking the Neovim main thread]
 
 7. Check startWorkFactor (8) on large real regions. It was tuned on generated

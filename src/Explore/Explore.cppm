@@ -94,34 +94,26 @@ struct State {
 struct Rejected { std::string reason; };
 using Outcome = std::expected<void, Rejected>;
 
+struct PlanInputs {
+  Lines initialLines;
+  CursorPos initialPos;
+  Lines goalLines;
+  CursorPos goalPos;
+  NavBoundary boundary;
+  NavContext navContext;
+  Config config;
+  std::string userSequence;
+};
+
+struct PlanRequest {
+  std::shared_ptr<const PlanInputs> inputs;
+  CompositionOptimizerParams params;
+  CompositionTraceResult compute(const SearchControl& control) const;
+};
+
 class View {
 public:
-  View(Lines initialLines, CursorPos initialPos,
-       Lines goalLines, CursorPos goalPos,
-       NavBoundary boundary, NavContext navContext, Config config,
-       std::string_view userSequence = "",
-       CompositionOptimizerParams compositionParams = {});
-
-  // Async variant: the heavy composition search has already run (on a worker
-  // thread via `computeTrace`); this just installs the precomputed plan, so the
-  // View is always fully formed — never in a "plan pending" state.
-  View(Lines initialLines, CursorPos initialPos,
-       Lines goalLines, CursorPos goalPos,
-       NavBoundary boundary, NavContext navContext, Config config,
-       std::string_view userSequence,
-       CompositionOptimizerParams compositionParams,
-       CompositionTraceResult precomputedPlan);
-
-  // Runs the composition search (the heavy, blocking work). Static so the async
-  // FFI worker can run it off-thread, then hand the result to the precomputed-
-  // plan constructor. The synchronous path passes NEVER_STOP.
-  static CompositionTraceResult computeTrace(
-      const Lines& initialLines, CursorPos initialPos,
-      const Lines& goalLines, CursorPos goalPos,
-      const CompositionOptimizerParams& compositionParams,
-      std::string_view userSequence,
-      const NavBoundary& boundary, const NavContext& navContext,
-      const Config& config, const SearchControl& control);
+  View(PlanRequest request, CompositionTraceResult trace);
 
   // --- Query ---
   inline const Phase& phase() const { return state_.phase; }
@@ -146,7 +138,8 @@ public:
       const OptimizerParamOverrides* overrides = nullptr,
       SuggestionSortMode sortMode = SuggestionSortMode::Effort) const;
   // Returns true when the new plan differs and live state was reset.
-  bool reconfigurePlan(CompositionOptimizerParams compositionParams);
+  bool applyPlan(CompositionOptimizerParams params, CompositionTraceResult trace);
+  PlanRequest planRequest(CompositionOptimizerParams params) const;
 
   // Explored/optimal rows are plan-aligned; user input has no such boundary.
   struct HeaderRows {
@@ -166,20 +159,9 @@ private:
   Outcome finishEdit(int editIndex, CursorPos cursor, std::string_view keys);
   void cancelInsert(int editIndex);
 
-  // Immutable view context
-  Lines initialLines_;
-  CursorPos initialPos_;
-  Lines goalLines_;
-  CursorPos goalPos_;
-  NavBoundary boundary_;
-  NavContext navContext_;
-  Config config_;
-  EffortBank bank_;
-  std::string userSequence_;
-  // Single source of truth for composition params: shared between the
-  // initial plan computation and any per-phase recomputation
-  // (e.g. join plans during recommendations()), so the two paths cannot drift.
+  std::shared_ptr<const PlanInputs> inputs_;
   CompositionOptimizerParams compositionParams_;
+  EffortBank bank_;
   int totalEdits_ = 0;
 
   // Persistent composition plan + phase-scoped frontier artifacts. Always
@@ -200,8 +182,6 @@ private:
 
   // --- Internal helpers ---
 
-  CompositionTraceResult computePlan(
-      CompositionOptimizerParams compositionParams) const;
   void installPlan(CompositionTraceResult traced);
   void resetToInitial();
 

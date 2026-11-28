@@ -1,6 +1,16 @@
 local explore = require("vimficiency.ffi.explore")
 local optimizer = require("vimficiency.ffi.optimizer")
 
+local function await_plan(job)
+  local ok, result
+  assert_true(vim.wait(5000, function()
+    ok, result = pcall(explore.explore_reconfigure_poll, job)
+    return not ok or result ~= nil
+  end, 5), "reconfiguration did not finish")
+  if not ok then error(result, 0) end
+  return result
+end
+
 local function open(initial, goal, overrides)
   local request = assert(optimizer.build_search_request({
     initial_lines = initial, goal_lines = goal, start_row = 0, start_col = 0, end_row = 0, end_col = 0,
@@ -20,7 +30,10 @@ test("explore: open and reconfigure reject a plan over the storage limit", funct
   local myers = "composition:diffAlgorithm=1\nshared:maxNodesPopped=10"
   local function buffers(n) return { ("A    "):rep(n) }, { ("B    "):rep(n) } end
   local initial, goal = buffers(16)
-  local view = open(initial, goal, myers)
+  local view = open(initial, goal, "shared:maxNodesPopped=10")
+  assert_true(explore.explore_state(view).total_edits ~= 16)
+  local changed = await_plan(explore.explore_reconfigure_start_async(view, myers, 0))
+  assert_true(changed.reset)
   assert_eq(explore.explore_state(view).total_edits, 16)
   explore.explore_destroy(view)
 
@@ -30,9 +43,24 @@ test("explore: open and reconfigure reject a plan over the storage limit", funct
   view = open(initial, goal, "shared:maxNodesPopped=10")
   local before = explore.explore_state(view)
   assert_eq(before.total_edits, 1)
-  assert_error(function() explore.explore_reconfigure_plan(view, myers) end, err)
+  assert_error(function() await_plan(explore.explore_reconfigure_start_async(view, myers, 0)) end, err)
   assert_eq(explore.explore_state(view), before)
   explore.explore_destroy(view)
+end)
+
+test("explore: only the current reconfiguration can install and destruction cancels its job", function()
+  local view = open({ "X" }, { "m" })
+  local old = explore.explore_reconfigure_start_async(view, "", 0)
+  assert_error(function() explore.explore_reconfigure_start_async(view, "", -1) end, "deadline_ms")
+  local current = explore.explore_reconfigure_start_async(view, "", 0)
+  assert_true(explore.explore_accept_snapshot(view, { "" }, 0, 0, "x", false).applied ~= nil)
+  assert_eq(await_plan(current).reset, false)
+  assert_eq(explore.explore_state(view).seq, "x")
+  assert_true(explore.explore_state(view).can_undo)
+  assert_error(function() explore.explore_reconfigure_poll(old) end, "job_id")
+  local pending = explore.explore_reconfigure_start_async(view, "", 0)
+  explore.explore_destroy(view)
+  assert_error(function() explore.explore_reconfigure_poll(pending) end, "job_id")
 end)
 
 test("explore: a recommended intermediate join accepts the actual Neovim snapshot", function()

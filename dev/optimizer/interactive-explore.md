@@ -24,8 +24,8 @@ activate the view tears it down.
 `compute_deadline_ms` bounds search after setup. Zero uses the natural search caps.
 Composition and its nested Nav searches consult `SearchControl` while popping states and can
 return the best result found so far. Cancellation is also checked between setup stages.
-`vf_explore_cancel` joins the worker, so an in-flight planning or precomputation stage can
-delay teardown.
+Cancelling invalidates the job handle immediately. A worker already in a setup stage can
+finish that stage in the background.
 
 ## Planned edits
 
@@ -35,9 +35,10 @@ possible post-edit landings. A navigation target can cover positions where no ed
 executable.
 
 Deviating from a suggested movement keeps the same planned edit. Changing planner settings
-calls `View::reconfigurePlan`. It resets progress and history if the resulting composition
-plan differs. The traced plan also carries byte spans so the header can align explored and
-optimal sequences by planned edit.
+starts a new worker with the view's plan deadline. The current plan stays usable while it
+runs. Only the latest request for a live view can install its result. An equivalent plan
+preserves progress and undo history. A different plan resets both. The traced plan also
+carries byte spans so the header can align explored and optimal sequences by planned edit.
 [Composition result](../../src/Optimizer/CompositionOptimizer/CompositionOptimizer.cppm)
 
 ## Phase machine

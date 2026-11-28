@@ -47,7 +47,7 @@ test("setup rejects bad config before replacing scoring globals or cancelling se
 
   job = optimizer.analyze_start_async(request(), 1, 0)
   vimfy.setup({})
-  assert_true(not optimizer.analyze_cancel(job), "the successful setup joined the job")
+  assert_true(not optimizer.analyze_cancel(job), "the successful setup retired the job")
   assert_eq(core.debug_config(), baseline)
   assert_match(core.debug_config(), "shiftwidth: 8")
   assert_eq(stamp(), baseline_stamp)

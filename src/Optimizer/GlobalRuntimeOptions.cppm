@@ -11,7 +11,7 @@ struct GlobalRuntimeOptions {
 };
 
 inline GlobalRuntimeOptions& globalRuntimeOptions() {
-  static GlobalRuntimeOptions options;
+  static thread_local GlobalRuntimeOptions options;
   return options;
 }
 

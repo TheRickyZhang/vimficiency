@@ -39,7 +39,7 @@ enum DEFAULT_KEYBOARD {
 
 extern Config g_config_internal;
 
-// The plugin joins workers after validation and before replacing shared globals.
+// The plugin retires jobs after validation and before installing the new config.
 Expected<void> applyConfig(const vf::config::Config& config, void (*beforeInstall)() = nullptr);
 void resetConfig();
 std::string describeConfig();

@@ -32,6 +32,12 @@ inline Explore::Outcome runInNeovim(Explore::View& view, std::string_view keys,
   return view.acceptSnapshot(live.lines, {live.row, live.col}, keys, live.mode == Mode::Insert);
 }
 
+inline Explore::View openExploreView(Explore::PlanInputs inputs, CompositionOptimizerParams params = {}) {
+  Explore::PlanRequest request{std::make_shared<const Explore::PlanInputs>(std::move(inputs)), std::move(params)};
+  auto trace = request.compute(SearchControl::NEVER_STOP);
+  return Explore::View(std::move(request), std::move(trace));
+}
+
 class ExploreViewTest : public ::testing::Test {
 protected:
   Config config = Config::uniform();
@@ -43,8 +49,8 @@ protected:
         initial,
         /*hasLinesAbove=*/false,
         /*hasLinesBelow=*/false);
-    return Explore::View(std::move(initial), initialPos, std::move(goal),
-                         goalPos, std::move(boundary), navContext, config, "", params);
+    return openExploreView({std::move(initial), initialPos, std::move(goal), goalPos,
+                            std::move(boundary), navContext, config, ""}, std::move(params));
   }
 
   Explore::View makeViewWithBoundary(Lines initial, CursorPos initialPos, Lines goal,
@@ -53,8 +59,8 @@ protected:
     NavBoundary boundary(initial, boundaryBegin, boundaryEnd,
                          /*hasLinesAbove=*/false,
                          /*hasLinesBelow=*/false);
-    return Explore::View(std::move(initial), initialPos, std::move(goal),
-                         goalPos, std::move(boundary), navContext, config);
+    return openExploreView({std::move(initial), initialPos, std::move(goal), goalPos,
+                            std::move(boundary), navContext, config, ""});
   }
 };
 
