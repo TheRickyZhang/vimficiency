@@ -404,6 +404,8 @@ local function run_cases()
     eq(steps[1].mode, "n", "observed Normal-mode landing")
   end)
 
+  require("vimficiency.capture.recall").start_continuous_capture()
+
   check("recorded replay and search share visited lines and complete input bursts", function()
     local buf = reset_buf()
     local lines = {}
@@ -414,7 +416,6 @@ local function run_cases()
     local store = require("vimficiency.session.store")
     local compute = require("vimficiency.session.compute")
     local disk = require("vimficiency.session.disk")
-    require("vimficiency.capture.recall").start_continuous_capture()
     session.start("observed")
     feed("30G")
     feed("Vd")
@@ -445,6 +446,43 @@ local function run_cases()
     disk.write_pin("observed", result)
     eq(assert(disk.load("pinned", "observed")).recording, recording, "a pin preserves the steps")
     session.close("observed")
+  end)
+
+  check("closing a window mid-burst cuts Recall only in the hidden buffer", function()
+    local store = require("vimficiency.session.store")
+    local visible = reset_buf()
+    feed("l")
+    feed("l")
+    local surviving_id = assert(store.get_active("1")).id
+    vim.cmd("new")
+    local hidden = vim.api.nvim_get_current_buf()
+    vim.bo[hidden].bufhidden = "hide"
+    vim.api.nvim_buf_set_lines(hidden, 0, -1, false, { "alpha beta gamma" })
+    feed("l")
+    feed("l")
+    local stale_id = assert(store.get_active("1")).id
+
+    feed("wx<C-w>cx")
+    eq(vim.api.nvim_get_current_buf(), visible, "returned to the surviving window")
+    truthy(vim.api.nvim_buf_is_loaded(hidden), "closed buffer remained loaded")
+    truthy(vim.tbl_contains(captured, function(e)
+      return e.atom.buf == hidden and not vim.api.nvim_win_is_valid(e.atom.win)
+    end, { predicate = true }), "received a deferred atom for the closed window")
+    eq(store.summarize(stale_id), nil, "history before the missed edit was retired")
+    truthy(store.summarize(surviving_id), "history in the surviving buffer was retained")
+    local last_visible = assert(store.get_active("1"))
+    eq(last_visible.buf, visible, "the visible edit was captured")
+    eq(store.captured_atoms(last_visible)[1].keys, "dl", "the surviving window ran x")
+
+    vim.api.nvim_set_current_buf(hidden)
+    feed("0")
+    eq(assert(store.get_active("1")).id, last_visible.id, "the first live burst only reseeds")
+    feed("l")
+    local restarted = assert(store.get_active("1"))
+    eq(restarted.buf, hidden, "Recall restarted in the reopened buffer")
+    eq(restarted.start_state.col, 0, "the new predecessor came from the reopened window")
+    eq(require("vimficiency.capture.buffer_history").lines_at(hidden, restarted.start_seq),
+      { "alpha eta gamma" }, "the new predecessor includes the missed edit")
   end)
 
   -- Neovim emits a nil-keys `mapping` atom for a mapped move inside a selection,

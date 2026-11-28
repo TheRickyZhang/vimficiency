@@ -10,12 +10,20 @@ local M = {}
 ---@field on_insert_enter fun()
 ---@field on_insert_text_changed fun()
 ---@field on_scroll fun()
+---@field on_leave fun()
 
 --- Registers interactive handlers in the view's augroup.
 ---@param view VF.Explore.Active
 ---@param scratch_buf integer
 ---@param handlers VF.Explore.AutocmdHandlers
 function M.install(view, scratch_buf, handlers)
+  v.nvim_create_autocmd({ "WinLeave", "BufLeave" }, {
+    group = view.augroup,
+    buffer = scratch_buf,
+    callback = util.entry(function()
+      if v.nvim_get_current_win() == view.scratch.win then handlers.on_leave() end
+    end),
+  })
   v.nvim_create_autocmd("CursorMoved", {
     group = view.augroup,
     buffer = scratch_buf,

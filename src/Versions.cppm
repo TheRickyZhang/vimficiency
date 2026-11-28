@@ -13,13 +13,13 @@ inline constexpr int ROLLUP_FORMAT = 1;
 // Bump when a session log record changes meaning; a newer log is an error.
 inline constexpr int SESSION_LOG_FORMAT = 2;
 // Bump when an optimizer or effort-model change moves costs.
-inline constexpr int SCORING_VERSION = 10;
+inline constexpr int SCORING_VERSION = 11;
 
 // Recorded signatures of what each version above guards.
 inline constexpr std::string_view JOURNAL_SCHEMA = "e0929505d4b873ea";
 inline constexpr std::string_view SAMPLES_SCHEMA = "4d711bee4bea1612";
 inline constexpr std::string_view ROLLUP_SCHEMA = "682df1809976163a";
 inline constexpr std::string_view SESSION_LOG_SCHEMA = "d12ddbfd34a98954";
-inline constexpr std::string_view SCORING_SIGNATURE = "aacd21553473673f";
+inline constexpr std::string_view SCORING_SIGNATURE = "2c29fcc17536b4cd";
 
 }  // export

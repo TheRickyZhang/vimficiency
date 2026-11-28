@@ -24,9 +24,6 @@ dev/architecture/todo.md. Delete items when done.
 6. Decide which interpreter and Explore helpers serve as reference models.
    Exercise their production entry points with the same cases.
 
-6b. Check whether Nav cost-map deduplication by line/column can discard a
-    cheaper composition path that depends on the cursor's desired column.
-
 == 2. Search cost
 
 Move unbounded main-thread search and worker joins off the editor thread.
@@ -54,14 +51,6 @@ Move unbounded main-thread search and worker joins off the editor thread.
 
 
 == 3. Capture and Explore
-
-13. Recall records taken through Neovim's temporary autocmd window when a
-    window closes mid-burst. [arch: Recall records taken through the temporary autocmd window]
-
-13a. Explore charges a help round trip followed by l as ?l. Attribute completed
-     scratch commands before adding them to effort or undo history. Test window
-     changes and help followed by a real edit, including deferred input where
-     several commands share one observed state.
 
 14. Surface visual-delete shortcuts in TransformFrontier. Needs a Macro phase
     in Explore. [arch: Re-introduce visual-delete shortcuts]

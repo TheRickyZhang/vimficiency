@@ -26,7 +26,7 @@
 - By abstracting away direct edit commands into planned edit transitions over diffs, our search alternates between call types:
   - Intra-transform: refer to TransformResult to apply the current planned edit
   - Inter-transform: move from one transform end to the next transform start (`NavOptimizer::optimize` with a `CharInterval` goal)
-- The motion goal uses the edit's solved start positions, split at the cursor. NavOptimizer never expands a start that already lies in its goal, so a cursor inside the region but past the solved starts would otherwise dead-end.
+- The motion goal uses the edit's solved start positions, split at the cursor. NavOptimizer stops at admissible landings, so a cursor inside the region but past the solved starts would otherwise dead-end.
   - Trip wire: a gap between solved starts. Landings in the gap dead-end and use up nav result slots, so a real start past the gap can be missed.
   - If that shows up, give NavOptimizer a goal set rather than one interval. A hull interval plus excluded positions keeps its heuristic and directional pruning unchanged; a union of ranges would rewrite both.
   - `JournalNoResult.StartDistribution` in `tests/Debug/JournalNoResult.cpp` measures the run shape over a journal directory.

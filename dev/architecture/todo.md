@@ -299,33 +299,6 @@ is a multi-token structural macro" comment).
 
 ---
 
-## 9. Recall records taken through the temporary autocmd window
-
-**What.** `atom.win` is `nvim_get_current_win()` inside the deferred `CmdAtom`
-callback, and Neovim makes a window showing `ev.buf` current for that call. When
-the buffer is no longer displayed at delivery (burst `wx<C-w>cx`), that is a
-temporary window (`win_gettype == "autocmd"`, cursor `(1,0)`). The check in
-`capture/recall.lua` passes, so the record gets a window id that dies right
-after and a wrong cursor.
-
-The fix is in the recall listener: on an autocmd-type window, remove the
-buffer's recall records and clear `recall_prev_state[buf]`. Do not reuse
-`store.abort_recall`, which re-captures state through the same window. It needs
-a live burst case in `tests/lua/capture/atom_stream.lua`.
-
-**Why deferred (2026-11-13).** Hardening, not a bug fix. It needs a window
-change inside one deferred burst, and every snapshot in a burst is already the
-final text. `compute.lua` falls back to the current window when a session's
-window is invalid. What the user sees from such a record was not traced.
-
-Not fixable the same way: one buffer shown in two windows reports the final
-window for every atom in the burst, so the cursor comes from the wrong one.
-
-**Threshold.** A wrong recall traced to a window closed or switched mid-burst,
-or the next change to recall's window scoping.
-
----
-
 ## 10. Route `VIMF_DEBUG` / `VIMF_LEGACY_VIM` through `BuildConfig.h`
 
 **What.** Both flags are wired with the wrong name, so neither has ever worked:

@@ -415,8 +415,7 @@ optimizeImpl(
             + ")-[" + to_string(nextEdit.endPos.line) + "," +
             to_string(nextEdit.endPos.col) + ")");
 
-      // Toward the starts the edit was solved from, split at the cursor: they
-      // can have gaps, and the nav search never leaves a start inside its goal.
+      // Split the solved starts at the cursor so a gap does not become a zero-motion goal.
       const vector<CursorPos>& starts = transformResult.startPositions();
       auto exploreToStarts = [&](auto first, auto last) {
         if (first == last) return;

@@ -81,7 +81,9 @@ multi-token sequence, including visual-delete shortcuts.
 
 `View::applyEdit` accepts eligible edits before Explore ranks and limits the menu. It can also
 apply a complete Transform result from its original buffer and start position. Live input reaches `acceptSnapshot`
-with the observed lines, cursor, mode, and normalized keys. Insert entry must be in scope. A
+with the observed lines, cursor, mode, and normalized keys. Before a scratch UI mapping or
+focus change, Explore checks the cursor and buffer change tick recorded before each key.
+It commits pending scratch movement or edits and drops the trailing UI command. Insert entry must be in scope. A
 wrong insert exit rolls back, and Lua restores the scratch buffer from the backend. If the
 live buffer, cursor, or mode still disagrees after recovery, Lua shows the invariant warning
 in the panel. [Snapshot recovery](../../lua/vimficiency/explore/input/handlers.lua) ·

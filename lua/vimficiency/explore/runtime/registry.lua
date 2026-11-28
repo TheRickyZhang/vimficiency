@@ -12,10 +12,13 @@ function M.current()
   return view
 end
 
----@return boolean
-function M.current_buffer_is_scratch()
+---@return VF.Explore.Active?
+function M.current_scratch()
   local view = active_by_tab[v.nvim_get_current_tabpage()]
-  return view ~= nil and v.nvim_get_current_buf() == view.scratch.buf
+  if view and v.nvim_get_current_win() == view.scratch.win
+      and v.nvim_get_current_buf() == view.scratch.buf then
+    return view
+  end
 end
 
 ---@return boolean

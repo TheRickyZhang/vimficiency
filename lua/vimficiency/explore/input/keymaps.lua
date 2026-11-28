@@ -55,16 +55,12 @@ local function resolve(spec, handlers)
   return out
 end
 
----Install buffer-local keymaps on the explore panes.
----`handlers` maps handler-name → nullary function; callers own all side
----effects (clear_on_key_buffer wrapping, dispatching into session API,
----etc.). This module only does the lhs → handler binding.
----
----Standard summary/settings/docs keys are auto-injected per pane.
+---The help popup suppresses window autocmds, so finish scratch input before dispatching a UI mapping.
 ---@param scratch_buf integer
 ---@param list_buf integer
 ---@param handlers table<string, function>
-function M.install(scratch_buf, list_buf, handlers)
+---@param finish_input fun()
+function M.install(scratch_buf, list_buf, handlers, finish_input)
   local scratch_resolved = ui_windows.with_standard_ui_keymaps(
     resolve(SCRATCH_SPEC, handlers),
     {
@@ -76,6 +72,14 @@ function M.install(scratch_buf, list_buf, handlers)
         desc = "Toggle explore settings",
       },
     })
+  for _, mapping in ipairs(scratch_resolved) do
+    local handler = mapping.handler
+    ---@cast handler function
+    mapping.handler = function()
+      finish_input()
+      handler()
+    end
+  end
   ui_windows.set_buffer_keymaps(scratch_buf, scratch_resolved)
   ui_windows.set_buffer_keymaps(list_buf, resolve(LIST_SPEC, handlers))
 end

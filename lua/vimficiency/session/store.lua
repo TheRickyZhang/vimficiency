@@ -16,7 +16,7 @@
 ---@field append_atom             fun(record: VF.Session.Active, atom: VF.Atom)
 ---@field captured_atoms          fun(record: VF.Session.Active): VF.Atom[]
 ---@field ingest_recall_atom      fun(atom: VF.Atom)
----@field abort_recall            fun(buf: integer, win: integer, tick: integer?)
+---@field abort_recall            fun(buf: integer, win: integer?, tick: integer?)
 ---
 --- Lifecycle
 ---@field convert_to_finished     fun(id: string, result: VF.Session.Result, kind?: VF.Session.Kind): boolean
@@ -776,6 +776,7 @@ end
 --- predecessor mark, so the next atom reseeds.
 ---@param buf integer
 local function drop_recall(buf)
+  if not recall_streams[buf] then return end
   for _, id in ipairs(vim.list_slice(recall_id_order)) do
     local rec = active_sessions[id]
     if rec and rec.buf == buf then M.remove(id) end
@@ -792,12 +793,12 @@ buffer_history.set_reset_handler(function(buf)
 end)
 
 --- An unreplayable atom changed `buf`: its active recall records can no longer
---- reach their end state, so drop them and restart the predecessor chain from
---- the post-abort state.
+--- reach their end state. A live window can immediately seed the next burst.
 ---@param buf integer
----@param win integer
+---@param win? integer
 function M.abort_recall(buf, win, tick)
   drop_recall(buf)
+  if not win then return end
   local mark = capture_mark(buf, win)
   trim_history(buf, mark.seq)
   local stream = recall_stream(buf)

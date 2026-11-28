@@ -1,6 +1,7 @@
 export module vf.Optimizer.NavOptimizer.NavState;
 
 import std.compat;
+import vf.Utils.HashCombine;
 export import vf.Effort.RunningEffort;
 export import vf.Keyboard.Config;
 export import vf.Keyboard.KeyedSequence;
@@ -9,6 +10,20 @@ export import vf.Types.Mode;
 export import vf.Types.Sequence;
 
 export {
+
+struct NavStateKey {
+  Pos pos;
+  int targetCol;
+  auto operator<=>(const NavStateKey&) const = default;
+};
+
+struct NavStateKeyHash {
+  inline size_t operator()(const NavStateKey& key) const {
+    size_t hash = std::hash<Pos>{}(key.pos);
+    hashCombine(hash, key.targetCol);
+    return hash;
+  }
+};
 
 // Ranked navigation search state. NavStateFactory is the only construction and
 // transition path, so effort and cost are updated together.
@@ -42,8 +57,8 @@ public:
     return cost > other.cost;
   }
 
-  inline Pos getKey() const {
-    return Pos(pos.line, pos.col);
+  inline NavStateKey getKey() const {
+    return {pos.pos(), pos.targetCol};
   }
   inline CursorPos getPos()                       const { return pos; }
   inline const Sequence& getSequence()            const { return movementSequence; }

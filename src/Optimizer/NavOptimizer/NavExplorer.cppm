@@ -320,7 +320,7 @@ private:
     if (pos.col < bounds.lastCol - bounds.right)
       emitMotion(KSId::l, {pos.line, pos.col + 1}, onStatic);
 
-    if (pos.col > bounds.left)
+    if (pos.col > bounds.left || (bounds.left == 0 && pos.col == 0 && pos.targetCol != 0))
       emitMotion(KSId::Zero, {pos.line, bounds.left}, onStatic);
 
     int fnb = caretTargetCol(pos);

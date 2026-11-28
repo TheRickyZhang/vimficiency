@@ -185,9 +185,12 @@ left while the buffer shows one empty line.
 Each buffer holds a forward chain of atoms. Active Recall records point to
 their first atom and read through the current tail when the search starts.
 An abort reseeds the mark from the post-abort state so the next
-record starts at the next full burst. A reload or unload drops active Recall
-windows. Mark and Watch retain their earlier observations and pick up the
-replacement text at the next mark.
+record starts at the next full burst. If a recordable or aborting atom arrives
+without a live window, Recall drops the buffer's active records and predecessor.
+The next live burst seeds a new mark. When two windows still show the same
+buffer, Neovim reports the delivery window for the whole burst. A reload or
+unload also drops active Recall windows. Mark and Watch retain their earlier
+observations and pick up the replacement text at the next mark.
 
 Recall aliases inside one burst start at its shared predecessor and include
 all its commands. The first burst in a buffer seeds that predecessor for the
