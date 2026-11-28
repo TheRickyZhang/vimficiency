@@ -7,6 +7,10 @@ import std.compat;
 import vf.LuaExports.AsyncJobRegistry;
 import vf.Keyboard.Config;
 
+namespace vf::config {
+extern "C++" { class Config; }
+}
+
 export {
 
 // Shared by every LuaExports/*.cpp: error/result types, the config global
@@ -36,7 +40,7 @@ enum DEFAULT_KEYBOARD {
 extern Config g_config_internal;
 
 // The plugin joins workers after validation and before replacing shared globals.
-Expected<void> applyConfig(std::string_view serialized, void (*beforeInstall)() = nullptr);
+Expected<void> applyConfig(const vf::config::Config& config, void (*beforeInstall)() = nullptr);
 void resetConfig();
 std::string describeConfig();
 std::span<const char* const> countClassNames();
@@ -65,10 +69,18 @@ Proto proto(const Message& message) {
   return Proto{message.SerializeAsString()};
 }
 
+inline Expected<std::string_view> requestBytes(const char* data, size_t len) {
+  if (len > std::numeric_limits<int>::max() || (!data && len != 0))
+    return unexpectedError("invalid request buffer");
+  return std::string_view(data ? data : "", len);
+}
+
 template <typename Message>
 Expected<Message> parseRequest(const char* data, size_t len) {
+  auto bytes = requestBytes(data, len);
+  if (!bytes) return std::unexpected(bytes.error());
   Message message;
-  if (!message.ParseFromArray(data, len)) {
+  if (!message.ParseFromArray(bytes->data(), static_cast<int>(bytes->size()))) {
     return unexpectedError("malformed " + std::string(message.GetTypeName()) + " request");
   }
   return message;

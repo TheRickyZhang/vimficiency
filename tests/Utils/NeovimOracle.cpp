@@ -334,9 +334,10 @@ void NeovimOracle::restart() {
 
 SimulationResult NeovimOracle::simulate(const Lines &lines,
                                         int startRow, int startCol,
-                                        const std::string &keys, std::string_view indentOptions) {
+                                        const std::string &keys, std::string_view indentOptions,
+                                        bool observeBeforeEscape) {
   return simulateChunks(lines, startRow, startCol, {keys},
-                        /*asSeparateUserActions=*/false, -1, indentOptions);
+                        /*asSeparateUserActions=*/false, -1, indentOptions, observeBeforeEscape);
 }
 
 SimulationResult NeovimOracle::simulateTokens(
@@ -368,7 +369,7 @@ int NeovimOracle::windowHeight() {
 // boundaries for autoindent), then capture lines/cursor/mode, force back to
 // Normal, and delete the buffer. Collapses ~10 round-trips into one.
 constexpr const char* SIMULATE_LUA = R"(
-local lines, start_row, start_col, chunks, separate, scroll_amount, indent_options = ...
+local lines, start_row, start_col, chunks, separate, scroll_amount, indent_options, observe = ...
 local buf = vim.api.nvim_create_buf(false, true)
 vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 vim.api.nvim_set_current_buf(buf)
@@ -384,6 +385,9 @@ vim.api.nvim_win_set_cursor(0, {start_row + 1, start_col})
 
 local function run(chunk)
   if chunk == '' then return end
+  if observe then
+    chunk = chunk .. [[<Cmd>let b:observed = [getline(1,'$'), line('.')-1, col('.')-1, mode(1)]<CR><Esc>]]
+  end
   local keys = vim.api.nvim_replace_termcodes(chunk, true, true, true)
   vim.cmd.normal({bang = true, args = {keys}})
 end
@@ -401,9 +405,9 @@ local mode = vim.api.nvim_get_mode().mode
 local esc = vim.api.nvim_replace_termcodes('<Esc>', true, true, true)
 vim.api.nvim_feedkeys(esc, 'nx', false)
 
+local result = vim.b[buf].observed or {result_lines, cur[1] - 1, cur[2], mode}
 vim.api.nvim_buf_delete(buf, {force = true})
-
-return {result_lines, cur[1] - 1, cur[2], mode}
+return result
 )";
 
 SimulationResult NeovimOracle::simulateChunks(
@@ -412,7 +416,7 @@ SimulationResult NeovimOracle::simulateChunks(
     int startCol,
     const std::vector<std::string>& chunks,
     bool asSeparateUserActions,
-    int scrollAmount, std::string_view indentOptions) {
+    int scrollAmount, std::string_view indentOptions, bool observeBeforeEscape) {
   if (++callsSinceRestart_ >= AUTO_RESTART_INTERVAL) {
     restart();
   }
@@ -432,7 +436,7 @@ SimulationResult NeovimOracle::simulateChunks(
   msgpack::zone z;
   auto luaArgs = std::make_tuple(
       linesVec, startRow, startCol, convertedChunks, asSeparateUserActions,
-      scrollAmount, std::string(indentOptions));
+      scrollAmount, std::string(indentOptions), observeBeforeEscape);
   auto args = msgpack::object(std::make_tuple(
       std::string(SIMULATE_LUA), luaArgs), z);
   impl_->send_request("nvim_exec_lua", args);

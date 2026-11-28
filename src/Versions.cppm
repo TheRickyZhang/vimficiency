@@ -1,3 +1,6 @@
+module;
+#include "BuildConfig.h"
+
 export module vf.Versions;
 
 import std.compat;
@@ -12,14 +15,15 @@ inline constexpr int SAMPLES_FORMAT = 9;
 inline constexpr int ROLLUP_FORMAT = 1;
 // Bump when a session log record changes meaning; a newer log is an error.
 inline constexpr int SESSION_LOG_FORMAT = 2;
-// Bump when an optimizer or effort-model change moves costs.
-inline constexpr int SCORING_VERSION = 11;
+// Bump the revision when scoring changes. Bit 30 separates legacy-profile history.
+inline constexpr int SCORING_VERSION = 11 | (VIMF_LEGACY_VIM << 30);
 
 // Recorded signatures of what each version above guards.
 inline constexpr std::string_view JOURNAL_SCHEMA = "e0929505d4b873ea";
 inline constexpr std::string_view SAMPLES_SCHEMA = "4d711bee4bea1612";
 inline constexpr std::string_view ROLLUP_SCHEMA = "682df1809976163a";
 inline constexpr std::string_view SESSION_LOG_SCHEMA = "d12ddbfd34a98954";
-inline constexpr std::string_view SCORING_SIGNATURE = "2c29fcc17536b4cd";
+inline constexpr std::string_view SCORING_SIGNATURE =
+    VIMF_LEGACY_VIM ? "f8cb2c25cccaa3c1" : "2c29fcc17536b4cd";
 
 }  // export

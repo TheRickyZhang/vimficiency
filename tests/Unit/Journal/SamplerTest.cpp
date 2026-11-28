@@ -336,6 +336,20 @@ TEST_F(JournalSamplerTest, RejectsAWindowSizeBelowOne) {
   EXPECT_EQ(run().error, "window_sizes must be positive");
 }
 
+TEST_F(JournalSamplerTest, RejectsInvalidScoringParametersBeforeSampling) {
+  params.set_deadline_ms(-1);
+  EXPECT_EQ(run().error, "deadline_ms must be non-negative");
+  params.set_deadline_ms(0);
+  params.mutable_stamp()->set_slice_padding(-1);
+  EXPECT_EQ(run().error, "slice_padding must be non-negative");
+  const auto invalidDetail = detail(journalRun("a.vfj", 2, 1));
+  ASSERT_FALSE(invalidDetail);
+  EXPECT_EQ(invalidDetail.error(), "slice_padding must be non-negative");
+  params.mutable_stamp()->set_slice_padding(0);
+  params.mutable_stamp()->set_results_calculated(0);
+  EXPECT_EQ(run().error, "results_calculated must be positive");
+}
+
 TEST_F(JournalSamplerTest, RejectsKeepDaysBelowOne) {
   keepDays = 0;
 

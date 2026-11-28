@@ -299,36 +299,13 @@ is a multi-token structural macro" comment).
 
 ---
 
-## 10. Route `VIMF_DEBUG` / `VIMF_LEGACY_VIM` through `BuildConfig.h`
+## 10. Route `VIMF_DEBUG` through `BuildConfig.h`
 
-**What.** Both flags are wired with the wrong name, so neither has ever worked:
-
-| CMake defines | source checks | effect today |
-|---|---|---|
-| `VIMF_DEBUG` | `#ifdef VIMFICIENCY_DEBUG` in `src/Utils/Debug.cppm` | `DEBUG_ENABLED` is always `false` |
-| `VIMF_LEGACY_VIM` | `VIMFICIENCY_LEGACY_VIM` in `src/VimCore/VimOptions.cppm` | `-DVIMF_LEGACY_VIM=ON` is a no-op |
-
-Both are surfaced via `target_compile_definitions(... $<$<BOOL:${VIMF_DEBUG}>:VIMF_DEBUG>)`
-and read with `#ifdef`, the same "typo silently takes the disabled branch"
-footgun that caused the original track-states bug. Move both to `#cmakedefine01`
-in `BuildConfig.h.in` (the `VIMF_TRACK_STATES` pattern) and read them with
-`#if VIMF_DEBUG` / `#if VIMF_LEGACY_VIM`, in one PR.
-
-**Why deferred.** Fixing the wiring changes behavior, which deserves its own PR
-rather than riding along with another fix:
-
-- `VIMF_DEBUG` defaults `ON`, so `DEBUG_ENABLED` flips to `true` for local
-  developer builds and every `debug(...)` call site starts producing output.
-  That was the original intent, but the call sites need a tour first.
-- `VIMF_LEGACY_VIM` would retroactively enable legacy-Vim defaults
-  (`startofline`, `joinspaces`, `Y`-yanks-line) for anyone who set the flag
-  expecting it to work. No current workflow sets it; it needs an audit of the
-  `VimOptions.cppm` blocks and test coverage for both branches.
-
-**Threshold to revisit.**
-- Someone needs `debug()` output to work locally, **or**
-- A user or test case needs legacy-Vim defaults, **or**
-- Someone adds a new `#ifdef VIMFICIENCY_*` check (bundle the cleanup so the whole class goes away at once).
+CMake defines `VIMF_DEBUG`, while `src/Utils/Debug.cppm` checks
+`VIMFICIENCY_DEBUG`, leaving `DEBUG_ENABLED` false. When a developer needs
+this output, audit the existing `debug(...)` calls, generate the flag alongside
+`VIMF_TRACK_STATES` and `VIMF_LEGACY_VIM`, and read it using `#if VIMF_DEBUG`.
+The option defaults on, so wiring it up affects every local debug build.
 
 ---
 

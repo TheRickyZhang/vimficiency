@@ -70,6 +70,7 @@ Expected<int> countClassIndex(const vf::config::CountPenaltyOverride& override) 
     }
     return it - std::begin(COUNT_CLASS_NAMES);
   }
+  if (!override.has_class_index()) return unexpectedError("Missing count penalty class");
   const int index = override.class_index();
   if (index < 0 || index >= static_cast<int>(CountClassCOUNT)) {
     return unexpectedError("Count penalty class out of range: " + std::to_string(index));
@@ -81,11 +82,7 @@ Expected<int> countClassIndex(const vf::config::CountPenaltyOverride& override) 
 
 std::span<const char* const> countClassNames() { return COUNT_CLASS_NAMES; }
 
-Expected<void> applyConfig(std::string_view serialized, void (*beforeInstall)()) {
-  const auto parsed = parseRequest<vf::config::Config>(serialized.data(), serialized.size());
-  if (!parsed) return std::unexpected(parsed.error());
-  const vf::config::Config& msg = *parsed;
-
+Expected<void> applyConfig(const vf::config::Config& msg, void (*beforeInstall)()) {
   ConfigState next;
 
   if (msg.has_default_keyboard()) next.defaultKeyboard = msg.default_keyboard();

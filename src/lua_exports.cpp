@@ -100,8 +100,8 @@ VFByteSlice vf_enums() {
 
 VFByteSlice vf_apply_config(const char* request, size_t request_len) {
   static std::string storage;
-  return guarded(storage, [&]() -> ProtoResult {
-    const auto applied = applyConfig(std::string_view(request, request_len), stopSearches);
+  return guardedRequest<vf::config::Config>(storage, request, request_len, [](const auto& config) -> ProtoResult {
+    const auto applied = applyConfig(config, stopSearches);
     if (!applied) return std::unexpected(applied.error());
     return proto(vf::Empty{});
   });

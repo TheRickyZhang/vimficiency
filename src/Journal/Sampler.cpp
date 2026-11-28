@@ -113,11 +113,16 @@ vf::journal::Sample::Outcome outcomeOf(Outcome outcome) {
   return vf::journal::Sample::scored;
 }
 
-constexpr string_view INVALID_WINDOW_SIZES = "window_sizes must be positive";
-
-bool validWindowSizes(const vf::journal::SampleParams& params) {
-  return !params.window_sizes().empty() &&
-         ranges::none_of(params.window_sizes(), [](int size) { return size < 1; });
+string_view sampleParamsError(const vf::journal::SampleParams& params) {
+  if (params.window_sizes().empty() ||
+      ranges::any_of(params.window_sizes(), [](int size) { return size < 1; }))
+    return "window_sizes must be positive";
+  if (params.idle_gap_ms() < 1) return "idle_gap_ms must be positive";
+  if (params.deadline_ms() < 0) return "deadline_ms must be non-negative";
+  if (params.stamp().slice_padding() < 0) return "slice_padding must be non-negative";
+  if (params.stamp().max_search_lines() < 0) return "max_search_lines must be non-negative";
+  if (params.stamp().results_calculated() < 1) return "results_calculated must be positive";
+  return {};
 }
 
 WindowCutter cutterOf(const vf::journal::SampleParams& params) {
@@ -413,20 +418,20 @@ SampleRun sampleJournals(string_view requestBytes) {
   using VF::LuaExports::applyConfig;
   using VF::LuaExports::logic::parseOverrides;
 
-  vf::journal::SampleRequest request;
-  if (!request.ParseFromArray(requestBytes.data(), requestBytes.size())) {
-    return {.error = "malformed vf.journal.SampleRequest"};
-  }
+  auto parsed = VF::LuaExports::parseRequest<vf::journal::SampleRequest>(
+      requestBytes.data(), requestBytes.size());
+  if (!parsed) return {.error = parsed.error().message};
+  const auto& request = *parsed;
   vf::journal::SampleParams params = request.params();
   stampSampleParams(params);
   const vf::stats::Stamp& stamp = params.stamp();
 
-  if (!validWindowSizes(params)) return {.error = string(INVALID_WINDOW_SIZES)};
+  if (auto error = sampleParamsError(params); !error.empty()) return {.error = string(error)};
   if (request.keep_days() < 1) return {.error = "keep_days must be positive"};
-  const auto applied = applyConfig(stamp.config().SerializeAsString());
-  if (!applied) return {.error = applied.error().message};
   auto overrides = parseOverrides(stamp.optimizer_overrides());
   if (!overrides) return {.error = overrides.error().message};
+  const auto applied = applyConfig(stamp.config());
+  if (!applied) return {.error = applied.error().message};
 
   EvaluateParams evaluateParams = evaluateParamsOf(params);
   evaluateParams.overrides = std::move(*overrides);
@@ -471,7 +476,7 @@ expected<string, string> runDetail(string_view requestBytes) {
   if (!request.id().has_journal()) return unexpected("a session run has no journal window");
   const vf::stats::RunId::Journal& id = request.id().journal();
   const vf::journal::SampleParams& params = request.sample_params();
-  if (!validWindowSizes(params)) return unexpected(string(INVALID_WINDOW_SIZES));
+  if (auto error = sampleParamsError(params); !error.empty()) return unexpected(string(error));
   if (id.file().contains('/')) {
     return unexpected(format("journal file name '{}' holds a path separator", id.file()));
   }

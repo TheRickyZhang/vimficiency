@@ -26,11 +26,12 @@ using Explore::Outcome;
 
 ViewRegistry g_registry;
 
-SuggestionSortMode suggestionSortMode(vf::explore::RecommendationsRequest::SortMode mode) {
+Expected<SuggestionSortMode> suggestionSortMode(vf::explore::RecommendationsRequest::SortMode mode) {
   switch (mode) {
     case vf::explore::RecommendationsRequest::distance: return SuggestionSortMode::Distance;
     case vf::explore::RecommendationsRequest::score:    return SuggestionSortMode::Score;
-    default:                                            return SuggestionSortMode::Effort;
+    case vf::explore::RecommendationsRequest::effort:   return SuggestionSortMode::Effort;
+    default: return unexpectedError("unknown recommendation sort_mode");
   }
 }
 
@@ -131,7 +132,7 @@ VFByteSlice vf_explore_start_async(const char* request, size_t request_len) {
   static string storage;
   return guardedRequest<vf::explore::StartRequest>(
       storage, request, request_len, [](const vf::explore::StartRequest& req) -> ProtoResult {
-        auto inputs = logic::decodeSearchRequest(req.search());
+        auto inputs = logic::decodeSearchRequest(req);
         if (!inputs) return unexpected(inputs.error());
         CompositionOptimizerParams compositionParams =
             inputs->overrides.resolved(CompositionOptimizerParams{});
@@ -195,11 +196,13 @@ VFByteSlice vf_explore_recommendations(const char* request, size_t request_len) 
       storage, request, request_len,
       [](const vf::explore::RecommendationsRequest& req) -> ProtoResult {
         if (req.max_count() < 0) return unexpectedError("max_count must be non-negative");
+        auto sort = suggestionSortMode(req.sort_mode());
+        if (!sort) return unexpected(sort.error());
         auto overrides = logic::parseOverrides(req.optimizer_overrides());
         if (!overrides) return unexpected(overrides.error());
         return g_registry.with(req.view_id(), [&](View& v) {
           return recommendationsMessage(v.recommendations(
-              req.max_count(), &*overrides, suggestionSortMode(req.sort_mode())));
+              req.max_count(), &*overrides, *sort));
         });
       });
 }

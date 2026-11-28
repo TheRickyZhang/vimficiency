@@ -295,6 +295,18 @@ test("ffi.analyze: typed non-ASCII text is analyzed, not rejected", function()
   end
 end)
 
+test("ffi: analyze and Explore reject invalid search settings at the call site", function()
+  local req = request({ "" }, { "" }, {})
+  assert_error(function() ffi_lib.analyze(req, 0) end, "results_calculated must be positive")
+  assert_error(function() ffi_lib.analyze_start_async(req, 0, 0) end, "results_calculated must be positive")
+  assert_error(function() ffi_lib.analyze_start_async(req, 1, -1) end, "deadline_ms")
+  assert_error(function() ffi_lib.explore_start_async(req, -1) end, "deadline_ms")
+  req.scroll_amount = -1
+  assert_error(function() ffi_lib.analyze(req, 1) end, "scroll_amount")
+  assert_error(function() ffi_lib.analyze_start_async(req, 1, 0) end, "scroll_amount")
+  assert_error(function() ffi_lib.explore_start_async(req, 0) end, "scroll_amount")
+end)
+
 test("ffi.analyze: rejects empty line arrays", function()
   assert_error(function()
     ffi_lib.analyze(request({}, { "" }, {}), 1)

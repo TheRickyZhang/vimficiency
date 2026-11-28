@@ -487,8 +487,7 @@ void deleteLineRangeAndUpdatePos(Lines& lines, const LineRange& range, CursorPos
 
   pos.line = min(r.beginLine, newSize - 1);
   if constexpr (VimOptions::startOfLine()) {
-    // Legacy Vim: dd goes to first non-blank of the new current line
-    pos.setCol(firstNonBlankColInLine(lines[pos.line]));
+    pos.setCol(firstNonBlankCursorCol(lines[pos.line]));
   } else {
     // Neovim: dd resets targetCol to the clamped column
     pos.setCol(min(pos.targetCol, lines[pos.line].lastCol()));

@@ -2,6 +2,7 @@
 
 import std.compat;
 import vf.tests.Unit.Explore.TestHelpers;
+import vf.tests.Utils.NeovimOracle;
 
 using namespace std;
 
@@ -17,14 +18,12 @@ TEST_F(ExploreViewTest, AcceptInsertExitAdvancesPhaseOnMatchingBuffer) {
   ASSERT_FALSE(recs.empty());
   // Navigate phase: every rec is a motion. Apply the first.
   ASSERT_TRUE(std::holds_alternative<Explore::Navigate>(view.phase()));
-  ASSERT_TRUE(view.applyMovement(recs.front().token).has_value());
+  ASSERT_TRUE(runInNeovim(view, recs.front().token).has_value());
 
-  // Simulate the Lua layer: beginInsert parks us in Insert; the post-insert
-  // buffer then validates via acceptInsertExit.
-  ASSERT_TRUE(view.beginInsert().has_value());
+  ASSERT_TRUE(runInNeovim(view, "i").has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Insert>(view.phase()));
 
-  auto outcome = view.acceptInsertExit(goal, {0, 2}, "");
+  auto outcome = view.acceptSnapshot(goal, {0, 2}, "", false);
   ASSERT_TRUE(outcome.has_value());
   EXPECT_EQ(view.state().lines, goal);
   // Single-edit plan → advancing past the last edit lands in Navigate(totalEdits),
@@ -45,15 +44,13 @@ TEST_F(ExploreViewTest, AcceptInsertExitRejectsMismatchedBuffer) {
   auto recs = view.recommendations(5);
   ASSERT_FALSE(recs.empty());
   ASSERT_TRUE(std::holds_alternative<Explore::Navigate>(view.phase()));
-  ASSERT_TRUE(view.applyMovement(recs.front().token).has_value());
-  ASSERT_TRUE(view.beginInsert().has_value());
-  const auto priorState = view.state();
-
+  ASSERT_TRUE(runInNeovim(view, recs.front().token).has_value());
+  ASSERT_TRUE(runInNeovim(view, "i").has_value());
   Lines wrong{Line("aXc")};
-  auto outcome = view.acceptInsertExit(wrong, {0, 2}, "");
+  auto outcome = view.acceptSnapshot(wrong, {0, 2}, "", false);
   ASSERT_FALSE(outcome.has_value());
-  EXPECT_TRUE(std::holds_alternative<Explore::Insert>(view.phase()));
-  EXPECT_EQ(view.state(), priorState);
+  EXPECT_TRUE(std::holds_alternative<Explore::Transform>(view.phase()));
+  EXPECT_EQ(view.state().lines, initial);
 }
 
 TEST_F(ExploreViewTest, AcceptInsertExitRejectsInvalidCursor) {
@@ -67,14 +64,14 @@ TEST_F(ExploreViewTest, AcceptInsertExitRejectsInvalidCursor) {
   auto recs = view.recommendations(5);
   ASSERT_FALSE(recs.empty());
   ASSERT_TRUE(std::holds_alternative<Explore::Navigate>(view.phase()));
-  ASSERT_TRUE(view.applyMovement(recs.front().token).has_value());
-  ASSERT_TRUE(view.beginInsert().has_value());
+  ASSERT_TRUE(runInNeovim(view, recs.front().token).has_value());
+  ASSERT_TRUE(runInNeovim(view, "i").has_value());
   const auto priorState = view.state();
 
-  auto outcome = view.acceptInsertExit(goal, CursorPos(0, 99), "");
+  auto outcome = view.acceptSnapshot(goal, CursorPos(0, 99), "", false);
   ASSERT_FALSE(outcome.has_value());
   EXPECT_EQ(outcome.error().reason,
-            "buffer state reported an invalid cursor position");
+            "snapshot reported an invalid cursor position");
   EXPECT_TRUE(std::holds_alternative<Explore::Insert>(view.phase()));
   EXPECT_EQ(view.state(), priorState);
 }
@@ -84,7 +81,7 @@ TEST_F(ExploreViewTest, AcceptSnapshotLetsCursorLeaveTransformRange) {
   Lines goal{Line("aBc")};
   auto view = makeView(initial, {0, 0}, goal, {0, 1});
 
-  ASSERT_TRUE(view.applyMovement("l").has_value());
+  ASSERT_TRUE(runInNeovim(view, "l").has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Transform>(view.phase()));
 
   auto outcome = view.acceptSnapshot(initial, CursorPos(0, 0), "h", false);
@@ -99,10 +96,10 @@ TEST_F(ExploreViewTest, MovementAwayFromEditStartReturnsToNavigate) {
   Lines goal{Line("aBc")};
   auto view = makeView(initial, {0, 0}, goal, {0, 1});
 
-  ASSERT_TRUE(view.applyMovement("l").has_value());
+  ASSERT_TRUE(runInNeovim(view, "l").has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Transform>(view.phase()));
 
-  auto movedAway = view.applyMovement("h");
+  auto movedAway = runInNeovim(view, "h");
   ASSERT_TRUE(movedAway.has_value());
   EXPECT_TRUE(std::holds_alternative<Explore::Navigate>(view.phase()));
   EXPECT_EQ(view.state().cursor, CursorPos(0, 0));
@@ -167,7 +164,7 @@ TEST_F(ExploreViewTest, UndoSkipsDeletePrefixReplacementIntermediate) {
   Lines goal{Line("int m = 10;")};
   auto view = makeView(initial, {0, 0}, goal, {0, 4});
 
-  ASSERT_TRUE(view.applyMovement("w").has_value());
+  ASSERT_TRUE(runInNeovim(view, "w").has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Transform>(view.phase()));
   EXPECT_EQ(view.state().seq, "w");
 
@@ -223,7 +220,7 @@ TEST_F(ExploreViewTest, CancelInsertAfterDeletePrefixKeepsPartialTransform) {
       insertEntry, CursorPos(0, 0), "i", true).has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Insert>(view.phase()));
 
-  ASSERT_TRUE(view.cancelInsert().has_value());
+  ASSERT_TRUE(view.acceptSnapshot(view.state().lines, view.state().lines.clamp(view.state().cursor), "<Esc>", false).has_value());
   EXPECT_TRUE(std::holds_alternative<Explore::Transform>(view.phase()));
   EXPECT_EQ(view.state().lines, insertEntry);
   EXPECT_EQ(view.state().seq, "x");
@@ -301,7 +298,7 @@ TEST_F(ExploreViewTest, AcceptSnapshotRejectsInsertOutsidePlannedEditRange) {
   Lines goal{Line("ab de")};
   auto view = makeView(initial, {0, 0}, goal, {0, 3});
 
-  ASSERT_TRUE(view.applyMovement("w").has_value());
+  ASSERT_TRUE(runInNeovim(view, "w").has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Transform>(view.phase()));
   ASSERT_TRUE(view.acceptSnapshot(goal, CursorPos(0, 3), "x", false).has_value());
   ASSERT_TRUE(view.isCompleted());
@@ -325,7 +322,7 @@ TEST_F(ExploreViewTest, AcceptCursorMoveRecordsUnparseableRawKeys) {
   Lines goal{Line("foo BAR")};
   auto view = makeView(initial, {0, 0}, goal, {0, 4});
 
-  auto outcome = view.acceptCursorMove(CursorPos(0, 4), "<");
+  auto outcome = view.acceptSnapshot(view.state().lines, CursorPos(0, 4), "<", false);
   ASSERT_TRUE(outcome.has_value());
   EXPECT_EQ(view.state().cursor, CursorPos(0, 4));
   EXPECT_EQ(view.state().seq, "<");
@@ -336,7 +333,7 @@ TEST_F(ExploreViewTest, AcceptCursorMoveAcceptsLiveSpaceNotation) {
   Lines goal{Line("abc def")};
   auto view = makeView(initial, {0, 0}, goal, {0, 3});
 
-  auto outcome = view.acceptCursorMove(CursorPos(0, 3), "f<Space>");
+  auto outcome = view.acceptSnapshot(view.state().lines, CursorPos(0, 3), "f<Space>", false);
   ASSERT_TRUE(outcome.has_value());
   EXPECT_EQ(view.state().cursor, CursorPos(0, 3));
   EXPECT_EQ(view.state().seq, "f<Space>");
@@ -348,7 +345,7 @@ TEST_F(ExploreViewTest, AcceptBufferStateRecordsUnparseableRawKeys) {
   Lines goal{Line("aBc")};
   auto view = makeView(initial, {0, 0}, goal, {0, 1});
 
-  auto outcome = view.acceptBufferState(goal, CursorPos(0, 1), "<");
+  auto outcome = view.acceptSnapshot(goal, CursorPos(0, 1), "<", false);
   ASSERT_TRUE(outcome.has_value());
   EXPECT_EQ(view.state().lines, goal);
   EXPECT_EQ(view.state().cursor, CursorPos(0, 1));
@@ -363,70 +360,40 @@ TEST_F(ExploreViewTest, AcceptInsertExitRecordsUnparseableRawKeys) {
   auto recs = view.recommendations(5);
   ASSERT_FALSE(recs.empty());
   ASSERT_TRUE(std::holds_alternative<Explore::Navigate>(view.phase()));
-  ASSERT_TRUE(view.applyMovement(recs.front().token).has_value());
-  ASSERT_TRUE(view.beginInsert().has_value());
+  ASSERT_TRUE(runInNeovim(view, recs.front().token).has_value());
+  ASSERT_TRUE(runInNeovim(view, "i").has_value());
 
-  auto outcome = view.acceptInsertExit(goal, CursorPos(0, 1), "<");
+  auto outcome = view.acceptSnapshot(goal, CursorPos(0, 1), "<", false);
   ASSERT_TRUE(outcome.has_value());
   EXPECT_EQ(view.state().lines, goal);
   EXPECT_EQ(view.state().cursor, CursorPos(0, 1));
   EXPECT_NE(view.state().seq.find("<"), string::npos);
 }
 
-TEST_F(ExploreViewTest, ApplyEditRejectedForMotionOnlyGoals) {
-  // Pure-motion goal (initial == goal, cursor differs) has no planned edit
-  // slot, so applyEdit is gated out by requirePlannedEditTarget.
+TEST_F(ExploreViewTest, SnapshotRejectedForMotionOnlyGoals) {
   Lines lines{Line("foo bar")};
   auto view = makeView(lines, {0, 0}, lines, {0, 4});
 
-  auto outcome = view.applyEdit("x");
+  auto outcome = runInNeovim(view, "x");
   ASSERT_FALSE(outcome.has_value());
   EXPECT_NE(outcome.error().reason.find("post-final-edit"), string::npos);
   EXPECT_EQ(view.state().lines, lines);
   EXPECT_EQ(view.state().cursor, CursorPos(0, 0));
 }
 
-TEST_F(ExploreViewTest, ApplyEditAcceptsCompositionFromNavigate) {
-  // EOL pure-insertion: from any column on the target line the composition
-  // recommendation is `A`. Under the unified apply abstraction it must be
-  // applicable even when the phase is Navigate (i.e. cursor is not at the
-  // ordinary Transform-start position).
+TEST_F(ExploreViewTest, SnapshotAcceptsCompositionFromNavigate) {
   Lines initial{Line("hello")};
   Lines goal{Line("hello!")};
   auto view = makeView(initial, {0, 0}, goal, {0, 5});
 
   ASSERT_TRUE(std::holds_alternative<Explore::Navigate>(view.phase()));
-  auto outcome = view.applyEdit("A");
+  auto outcome = runInNeovim(view, "A");
   ASSERT_TRUE(outcome.has_value()) << outcome.error().reason;
   EXPECT_TRUE(std::holds_alternative<Explore::Insert>(view.phase()));
   EXPECT_EQ(view.state().cursor, CursorPos(0, 5));
 }
 
-TEST_F(ExploreViewTest, ApplyEditRejectsFullCompositionInsertionBody) {
-  Lines initial{Line("hello")};
-  Lines goal{Line("hello!")};
-  auto view = makeView(initial, {0, 0}, goal, {0, 5});
-
-  const auto priorState = view.state();
-  auto outcome = view.applyEdit("A!<Esc>");
-  ASSERT_FALSE(outcome.has_value());
-  EXPECT_NE(outcome.error().reason.find("planned edit scope"), string::npos);
-  EXPECT_EQ(view.state(), priorState);
-}
-
-TEST_F(ExploreViewTest, ApplyEditRejectsFullCompositionTextObjectBody) {
-  Lines initial{Line("foo (abc) bar")};
-  Lines goal{Line("foo (X) bar")};
-  auto view = makeView(initial, {0, 0}, goal, {0, 5});
-
-  const auto priorState = view.state();
-  auto outcome = view.applyEdit("ci(X<Esc>");
-  ASSERT_FALSE(outcome.has_value());
-  EXPECT_NE(outcome.error().reason.find("planned edit scope"), string::npos);
-  EXPECT_EQ(view.state(), priorState);
-}
-
-TEST_F(ExploreViewTest, ApplyEditAcceptsJoinPlanProgress) {
+TEST_F(ExploreViewTest, SnapshotAcceptsJoinPlanProgress) {
   // The planner produces one merged region `\nb`->` b!` (the join and the "!"
   // insert together). A single J performs the join, reaching "a b", but the "!"
   // is still pending — so J is accepted as partial progress and the span is left
@@ -435,33 +402,27 @@ TEST_F(ExploreViewTest, ApplyEditAcceptsJoinPlanProgress) {
   Lines goal{Line("a b!")};
   auto view = makeView(initial, {0, 0}, goal, {0, 3});
 
-  auto outcome = view.applyEdit("J");
+  const auto offered = view.recommendations(50);
+  ASSERT_TRUE(ranges::contains(offered, "J", &Suggestion::token));
+  const auto before = view.state();
+  auto outcome = runInNeovim(view, "J");
   ASSERT_TRUE(outcome.has_value()) << outcome.error().reason;
   EXPECT_EQ(view.state().lines, Lines{Line("a b")});
   EXPECT_TRUE(view.state().hasPartialEditSpan);
+  EXPECT_EQ(view.state().seq, "J");
+  EXPECT_EQ(Explore::phaseIndex(view.phase()), 0);
+  ASSERT_TRUE(view.undo().has_value());
+  EXPECT_EQ(view.state(), before);
+  EXPECT_FALSE(view.canRedo());
 }
 
-TEST_F(ExploreViewTest, ApplyEditRejectsUnplannedJoin) {
+TEST_F(ExploreViewTest, RejectsUnplannedJoin) {
   Lines initial{Line("abc"), Line("def")};
   Lines goal{Line("aBc"), Line("def")};
   auto view = makeView(initial, {0, 0}, goal, {0, 1});
 
   const auto priorState = view.state();
-  auto outcome = view.applyEdit("J");
-  ASSERT_FALSE(outcome.has_value());
-  EXPECT_NE(outcome.error().reason.find("planned edit scope"), string::npos);
-  EXPECT_EQ(view.state(), priorState);
-}
-
-TEST_F(ExploreViewTest, ApplyEditRejectsBogusToken) {
-  // Lookup-only validation: a token outside the planner-sanctioned scope at
-  // the current cursor must reject without mutating state.
-  Lines initial{Line("hello")};
-  Lines goal{Line("hello!")};
-  auto view = makeView(initial, {0, 0}, goal, {0, 5});
-
-  const auto priorState = view.state();
-  auto outcome = view.applyEdit("totally-not-a-real-edit");
+  auto outcome = runInNeovim(view, "J");
   ASSERT_FALSE(outcome.has_value());
   EXPECT_NE(outcome.error().reason.find("planned edit scope"), string::npos);
   EXPECT_EQ(view.state(), priorState);
@@ -477,25 +438,24 @@ TEST_F(ExploreViewTest, PartialReplacementCanBeAppliedWithAnyMenuSize) {
   ASSERT_EQ(view.recommendations(1).size(), 1u);
   for (const auto& edit : edits) {
     auto fresh = makeView(before, {1, 1}, goal, {1, 1});
-    ASSERT_TRUE(fresh.applyEdit(edit.token).has_value()) << edit.token;
+    ASSERT_TRUE(runInNeovim(fresh, edit.token).has_value()) << edit.token;
     EXPECT_EQ(fresh.state().cursor, edit.landingPos) << edit.token;
   }
   EXPECT_TRUE(view.recommendations(0).empty());
-  ASSERT_TRUE(view.applyEdit("re").has_value());
+  ASSERT_TRUE(runInNeovim(view, "re").has_value());
   EXPECT_EQ(view.state().lines, (Lines{"above", "oed", "below"}));
   EXPECT_EQ(view.state().cursor, CursorPos(1, 1));
-  EXPECT_FALSE(view.applyEdit("re").has_value());
+  EXPECT_FALSE(ranges::any_of(view.recommendations(20), hasReplace));
 }
 
-TEST_F(ExploreViewTest, PartialReplacementUsesTheSameCountOverridesWhenApplied) {
+TEST_F(ExploreViewTest, CountOverridesControlOfferedReplacements) {
   auto view = makeView({"old"}, {0, 0}, {"XXy"}, {0, 2});
   const auto enabled = *OptimizerParamOverrides::parse("transform:minPrefixCount=2");
   const auto disabled = *OptimizerParamOverrides::parse("transform:maxPrefixCount=0");
   auto isCounted = [](const Suggestion& s) { return s.token == "2rX"; };
   EXPECT_TRUE(ranges::any_of(view.recommendations(20, &enabled), isCounted));
   EXPECT_FALSE(ranges::any_of(view.recommendations(20, &disabled), isCounted));
-  EXPECT_FALSE(view.applyEdit("2rX", &disabled).has_value());
-  ASSERT_TRUE(view.applyEdit("2rX", &enabled).has_value());
+  ASSERT_TRUE(runInNeovim(view, "2rX").has_value());
   EXPECT_EQ(view.state().lines, (Lines{"XXd"}));
   EXPECT_EQ(view.state().cursor, CursorPos(0, 1));
 }
@@ -508,7 +468,7 @@ TEST_F(ExploreViewTest, StructuralSuggestionLandsWhereTheNextCharacterIsTyped) {
     auto it = ranges::find_if(suggestions, [&](const Suggestion& s) { return s.token == token; });
     ASSERT_NE(it, suggestions.end()) << token;
     EXPECT_EQ(it->landingPos, entry) << token;
-    ASSERT_TRUE(view.applyEdit(token).has_value()) << token;
+    ASSERT_TRUE(runInNeovim(view, token).has_value()) << token;
     EXPECT_EQ(view.state().cursor, entry) << token;
     EXPECT_TRUE(holds_alternative<Explore::Insert>(view.phase()));
   };
@@ -517,24 +477,43 @@ TEST_F(ExploreViewTest, StructuralSuggestionLandsWhereTheNextCharacterIsTyped) {
   check({"(old)"}, {0, 0}, {"(longer)"}, {0, 6}, "ci(", {0, 1});
 }
 
-TEST_F(ExploreViewTest, AcceptBufferStateRejectedAtPostFinalEditNav) {
-  // Pure-motion sessions live entirely in Navigate(totalEdits). There is no
-  // edit to apply, so buffer-state changes are rejected.
-  Lines lines{Line("foo bar")};
-  auto view = makeView(lines, {0, 0}, lines, {0, 4});
-
-  auto outcome = view.acceptBufferState(lines, CursorPos(0, 4), "");
-  ASSERT_FALSE(outcome.has_value());
-  EXPECT_NE(outcome.error().reason.find("post-final-edit"), string::npos);
-}
-
 TEST_F(ExploreViewTest, BeginInsertRejectedAtPostFinalEditNav) {
   Lines lines{Line("foo bar")};
   auto view = makeView(lines, {0, 0}, lines, {0, 4});
 
-  auto outcome = view.beginInsert();
+  auto outcome = runInNeovim(view, "i");
   ASSERT_FALSE(outcome.has_value());
-  EXPECT_NE(outcome.error().reason.find("post-final-edit"), string::npos);
+  EXPECT_EQ(outcome.error().reason, "insert-mode entry outside planned edit range");
+}
+
+TEST_F(ExploreViewTest, InvalidInsertSnapshotPreservesPendingEditAndHistory) {
+  auto view = makeView({"ab"}, {0, 0}, {"abX"}, {0, 2});
+  ASSERT_TRUE(runInNeovim(view, "A").has_value());
+  const auto pending = view.state();
+  for (bool insert : {true, false}) {
+    EXPECT_FALSE(view.acceptSnapshot(pending.lines, {0, 7}, "", insert).has_value());
+    EXPECT_EQ(view.state(), pending);
+    EXPECT_TRUE(view.canUndo());
+    EXPECT_FALSE(view.canRedo());
+  }
+}
+
+TEST_F(ExploreViewTest, DeletionCompletedByChangeWaitsForInsertExit) {
+  const Lines before{"abc def"};
+  const Lines goal{"def"};
+  auto view = makeView(before, {0, 0}, goal, {0, 0});
+  const auto initial = view.state();
+  ASSERT_TRUE(runInNeovim(view, "caw").has_value());
+  ASSERT_TRUE(holds_alternative<Explore::Insert>(view.phase()));
+  EXPECT_EQ(view.state().lines, goal);
+  EXPECT_TRUE(view.state().seq.empty());
+  NeovimOracle oracle;
+  const auto final = oracle.simulate(before, 0, 0, "caw<Esc>");
+  ASSERT_TRUE(view.acceptSnapshot(final.lines, {final.row, final.col}, "caw<Esc>", false).has_value());
+  EXPECT_TRUE(view.isCompleted());
+  EXPECT_EQ(view.state().seq, "caw<Esc>");
+  ASSERT_TRUE(view.undo().has_value());
+  EXPECT_EQ(view.state(), initial);
 }
 
 TEST_F(ExploreViewTest, UndoRedoSkipsInsertPhaseAcrossEdit) {
@@ -542,12 +521,12 @@ TEST_F(ExploreViewTest, UndoRedoSkipsInsertPhaseAcrossEdit) {
   Lines goal{Line("aBc")};
   auto view = makeView(initial, {0, 0}, goal, {0, 1});
 
-  ASSERT_TRUE(view.applyMovement("l").has_value());
+  ASSERT_TRUE(runInNeovim(view, "l").has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Transform>(view.phase()));
-  ASSERT_TRUE(view.beginInsert().has_value());
+  ASSERT_TRUE(runInNeovim(view, "i").has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Insert>(view.phase()));
 
-  ASSERT_TRUE(view.acceptInsertExit(goal, {0, 2}, "rB").has_value());
+  ASSERT_TRUE(view.acceptSnapshot(goal, {0, 2}, "rB", false).has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Navigate>(view.phase()));
   EXPECT_EQ(view.state().lines, goal);
 
@@ -566,13 +545,13 @@ TEST_F(ExploreViewTest, CancelInsertRestoresPreviousPhaseWithoutRedo) {
   Lines goal{Line("aBc")};
   auto view = makeView(initial, {0, 0}, goal, {0, 1});
 
-  ASSERT_TRUE(view.applyMovement("l").has_value());
+  ASSERT_TRUE(runInNeovim(view, "l").has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Transform>(view.phase()));
-  ASSERT_TRUE(view.beginInsert().has_value());
+  ASSERT_TRUE(runInNeovim(view, "i").has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Insert>(view.phase()));
   EXPECT_FALSE(view.canRedo());
 
-  auto outcome = view.cancelInsert();
+  auto outcome = view.acceptSnapshot(view.state().lines, view.state().lines.clamp(view.state().cursor), "<Esc>", false);
   ASSERT_TRUE(outcome.has_value());
   EXPECT_TRUE(std::holds_alternative<Explore::Transform>(view.phase()));
   // Crucially: redo stack NOT polluted with the rejected/abandoned insert.

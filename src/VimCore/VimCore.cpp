@@ -35,7 +35,7 @@ int firstNonBlankColInLine(std::string_view s) {
   return 0;
 }
 
-int caretTargetColInLine(std::string_view s, int currentCol) {
+int firstNonBlankCursorCol(std::string_view s) {
   for (int i = 0; i < static_cast<int>(s.size()); ++i) {
     char c = s[i];
     if (!CharMask::isWhitespace(c)) return i;

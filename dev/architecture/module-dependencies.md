@@ -19,7 +19,7 @@ the few remaining `#include "..."` lines are X-macro `.inc`/`.h` fragments.
 - `Boundary`: Boundary metadata and conversion helpers.
 - `Utils`: Generic helpers.
 - `Optimizer`: Search algorithms and optimizer-specific logic.
-- `Explore`: Interactive exploration adapter built on optimizer frontiers and VimCore replay.
+- `Explore`: Interactive exploration adapter built on optimizer frontiers and observed Neovim snapshots.
 - `LuaExports`: C ABI adapter layer for LuaJIT, grouped by exported API domain.
 - `Wasm`: C ABI adapter for the docs site's planner module (Emscripten build only; excluded from `vimfy_core`). See `dev/web/how-it-works-site.md`.
 - `Journal`: The `vimfy_journal` tool: replays the capture journal, cuts it into windows and scores them; the shared library also links it to cut one sampled run again (`vf_stats_run`). Excluded from `vimfy_core`. See `dev/lua/atom-stream.md` § Sampling.

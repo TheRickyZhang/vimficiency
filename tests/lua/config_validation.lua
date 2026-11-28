@@ -91,6 +91,11 @@ test("configure: validates weight keys", function()
 end)
 
 test("configure: validates count penalty override shape", function()
+  local core = require("vimficiency.ffi.core")
+  assert_error(function()
+    core.call(core.lib.vf_apply_config, "vf.config.Config",
+      { count_penalty_overrides = { { base = 1.0 } } }, "vf.Empty")
+  end, "Missing count penalty class")
   local class_name = first_count_class()
   assert_error(
     function()

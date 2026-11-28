@@ -889,10 +889,7 @@ int scrollEndpoint(int cursorLine, int numLines, int shift, bool hasLinesAbove,
     return LINE_OUTSIDE_BOUNDARY;
 
   int lastLine = numLines - 1;
-  int targetLine = cursorLine + shift;
-
-  // Clamp to buffer bounds
-  targetLine = std::clamp(targetLine, 0, lastLine);
+  int targetLine = cursorLine + std::clamp(shift, -cursorLine, lastLine - cursorLine);
 
   // Check if motion would escape bounds
   if (shift > 0) {

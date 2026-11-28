@@ -8,5 +8,6 @@
 // the "disabled" branch.
 
 #cmakedefine01 VIMF_TRACK_STATES
+#cmakedefine01 VIMF_LEGACY_VIM
 
 #define VIMF_VERSION "@PROJECT_VERSION@"

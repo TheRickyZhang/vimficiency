@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 import std.compat;
+import vf.VimCore.VimOptions;
 import vf.tests.Unit.NavOptimizer.ManualTestHelpers;
 
 using namespace std;
@@ -288,3 +289,11 @@ TEST_F(NavBoundaryTest, IsPositionInBounds_WithColConstraints) {
 }
 
 }  // namespace
+
+TEST_F(NavBoundaryTest, JumpPreservesOrResetsDesiredColumnWithConfiguredStartOfLine) {
+  const Lines lines{"  alpha", "abc", "0123456789"};
+  const auto candidates = collectStaticCandidates(lines, {2, 7}, {0, 2}, {});
+  const auto jump = std::ranges::find(candidates, "gg", &StaticCandidate::sequence);
+  ASSERT_NE(jump, candidates.end());
+  EXPECT_EQ(jump->endpoint.targetCol, VimOptions::startOfLine() ? 2 : 7);
+}

@@ -21,8 +21,8 @@ dev/architecture/todo.md. Delete items when done.
 5. Sentence text objects are ported but held back behind the backward
    findSentenceForOperator gap.
 
-6. Decide which interpreter and Explore helpers serve as reference models.
-   Exercise their production entry points with the same cases.
+6. Decide where the Interpreter edit replay reference belongs now that Explore
+   uses Neovim snapshots for every action.
 
 == 2. Search cost
 
@@ -76,8 +76,7 @@ Return recoverable errors there; reserve assertions for internal invariants.
     about the old case count, since the oracle now restarts every 5000 calls.
     Decide for local runs, CI, or both.
 
-18. Fix the VIMF_DEBUG and VIMF_LEGACY_VIM wiring and route both through
-    BuildConfig.h. Both are behaviour changes, so do them together. [arch: VIMF_LEGACY_VIM]
+18. Audit debug output and route VIMF_DEBUG through BuildConfig.h. [arch: VIMF_DEBUG]
 
 20. Move the bench workflow onto CMakePresets.json. [arch: Move the CI bench workflow]
 

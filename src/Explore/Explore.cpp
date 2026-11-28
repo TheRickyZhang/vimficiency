@@ -4,10 +4,8 @@ module;
 module vf.Explore.Explore;
 
 import std.compat;
-import vf.Explore.EditHandler;
 import vf.Effort.RunningEffort;
 import vf.Keyboard.ToKeys.MovementToKeys;
-import vf.Explore.MovementHandler;
 import vf.Optimizer.BuildTypedCommands;
 import vf.Optimizer.DiffPlanner.DiffState;
 import vf.Optimizer.CompositionOptimizer.CompositionFrontier;
@@ -88,6 +86,17 @@ DiffState remainingEdit(const PlannedEditView& edit, const Lines& lines) {
       return std::move(*residual);
   }
   return edit.diff;
+}
+
+bool advancesSingleLineReplacement(const Lines& before, const Lines& after, const DiffState& remaining) {
+  if (!remaining.isReplacement() || remaining.beginPos.line != remaining.endPos.line ||
+      remaining.deletedText.size() != remaining.insertedText.size() ||
+      remaining.insertedText.contains('\n') || before.size() != after.size()) return false;
+  const auto changed = DiffText::calculateContiguousResidualDiff(before, after);
+  if (!changed || changed->beginPos < remaining.beginPos || changed->endPos > remaining.endPos ||
+      changed->deletedText.size() != changed->insertedText.size()) return false;
+  const int offset = changed->beginPos.col - remaining.beginPos.col;
+  return string_view(remaining.insertedText).substr(offset, changed->deletedText.size()) == changed->insertedText;
 }
 
 DiffState deletionPrefixDiff(const DiffState& diff) {
@@ -468,255 +477,52 @@ Phase View::phaseForCursor(int editIndex, const Lines& lines, CursorPos cursor) 
   return Navigate{editIndex};
 }
 
-expected<int, Rejected>
-View::requireNavigateOrTransform(string_view action) const {
-  if (!std::holds_alternative<Navigate>(state_.phase) &&
-      !std::holds_alternative<Transform>(state_.phase)) {
-    return unexpected(Rejected{
-        string(action) + " only accepted while navigating or transforming"});
-  }
-  return phaseIndex(state_.phase);
-}
-
-expected<int, Rejected>
-View::requirePlannedEditTarget(string_view action) const {
-  auto gated = requireNavigateOrTransform(action);
-  if (!gated)
-    return unexpected(std::move(gated.error()));
-
-  if (*gated == totalEdits_) {
-    return unexpected(
-        Rejected{string(action) + " not accepted post-final-edit"});
-  }
-
-  return *gated;
-}
-
-expected<int, Rejected> View::requireInsert(string_view action) const {
-  auto* i = std::get_if<Insert>(&state_.phase);
-  if (!i) {
-    return unexpected(
-        Rejected{string(action) + " only accepted during insert"});
-  }
-  return i->index;
-}
-
-Outcome View::afterEditCompleted(State next, int editIndex) {
-  const int nextEdit = editIndex + 1;
-  next.lines = plan_.getPlan().fencepostAt(nextEdit);
-  next.hasPartialEditSpan = false;
-  next.phase = phaseForCursor(nextEdit, next.lines, next.cursor);
-  return commit(std::move(next));
-}
-
-// =============================================================================
-// Actions
-// =============================================================================
-
-Outcome View::applyMovement(string_view movementText) {
-  auto gated = requireNavigateOrTransform("motions");
-  if (!gated)
-    return unexpected(std::move(gated.error()));
-
-  auto eff = MovementHandler::applyMovement(
-      state_.lines, state_.cursor, movementText,
-      boundary_, navContext_);
-  if (!eff)
-    return unexpected(std::move(eff.error()));
-
+Outcome View::finishEdit(int editIndex, CursorPos cursor, string_view keys) {
   State next = state_;
-  next.cursor = eff->newCursor;
-  next.seq.append(movementText);
-  next.cost = getEffort(next.seq, config_);
-  next.phase = phaseForCursor(*gated, next.lines, next.cursor);
-  return commit(std::move(next));
-}
-
-Outcome View::acceptCursorMove(CursorPos newCursor, string_view rawKeys) {
-  auto gated = requireNavigateOrTransform("cursor moves");
-  if (!gated)
-    return unexpected(std::move(gated.error()));
-
-  auto eff = MovementHandler::acceptCursorMove(
-      state_.lines, newCursor, boundary_);
-  if (!eff)
-    return unexpected(std::move(eff.error()));
-
-  State next = state_;
-  next.cursor = eff->newCursor;
-  appendRawKeys(next, rawKeys, config_);
-  next.phase = phaseForCursor(*gated, next.lines, next.cursor);
-  return commit(std::move(next));
-}
-
-Outcome View::applyEdit(string_view text, const OptimizerParamOverrides* overrides) {
-  auto gated = requirePlannedEditTarget("edits");
-  if (!gated) return unexpected(std::move(gated.error()));
-  if (text.empty()) return unexpected(Rejected{"edit text must be non-empty"});
-  const int editIndex = *gated;
-  const auto plannedEdit = plan_.plannedEditAt(editIndex);
-  const auto diff = remainingEdit(plannedEdit, state_.lines);
-  const auto query = makeFrontierQuery(overrides);
-  auto matches = [&](const Suggestion& item) { return item.token == text; };
-  bool allowed = holds_alternative<Transform>(state_.phase) &&
-                 ranges::any_of(transformEdits(diff, query), matches);
-  if (!allowed) allowed = ranges::any_of(compositionEdits(diff, query), matches);
-  if (!allowed && state_.lines == plannedEdit.preFencepost) {
-    plannedEdit.transformResult.forEachEditFrom(state_.cursor, plannedEdit.postFencepost,
-        [&](const Result& r, CursorPos) {
-          if (r.getSequence().view() == text) allowed = true;
-        });
-  }
-  if (!allowed)
-    return unexpected(Rejected{"edit command is not part of the planned edit scope at this cursor"});
-
-  auto eff = EditHandler::applyEdit(plannedEdit.postFencepost, state_.lines, state_.cursor, text, compositionParams_.transform.indent);
-  if (!eff)
-    return unexpected(std::move(eff.error()));
-
-  State next = state_;
-  next.cursor = eff->postCursor;
-  const uint32_t spanBegin = next.seqEnd();
-  next.seq.append(text);
-  const uint32_t spanEnd = next.seqEnd();
-  next.cost = getEffort(next.seq, config_);
-
-  if (eff->entersInsert) {
-    // Insert-entering composition token (`A`, `ci(`, ...): apply the
-    // structural effect and transition to Insert phase. The typed payload
-    // is supplied later via acceptInsertExit / acceptSnapshot.
-    next.lines = std::move(eff->postLines);
-    next.phase = Insert{editIndex};
-    next.hasPartialEditSpan = true;
-    next.partialEditSpanBegin = spanBegin;
-    return commit(std::move(next));
-  }
-
-  if (eff->reachesPostFencepost) {
-    // Normal-mode token that completes the planned edit (existing Transform
-    // path, plus pure-deletion text objects and J-as-completion).
-    next.editSpans.push(EditSequenceSpan{spanBegin, spanEnd});
-    next.hasPartialEditSpan = false;
-    return afterEditCompleted(std::move(next), editIndex);
-  }
-
-  // Normal-mode token that made partial progress (e.g. J that did not reach
-  // the fencepost). Keep the simulated buffer/cursor and recompute phase.
-  next.lines = std::move(eff->postLines);
-  next.phase = phaseForCursor(editIndex, next.lines, next.cursor);
-  if (!next.hasPartialEditSpan) {
-    next.hasPartialEditSpan = true;
-    next.partialEditSpanBegin = spanBegin;
-  }
-  return commit(std::move(next));
-}
-
-Outcome View::acceptBufferState(const Lines& newLines, CursorPos newCursor,
-                                string_view rawKeys) {
-  auto gated = requirePlannedEditTarget("buffer state changes");
-  if (!gated)
-    return unexpected(std::move(gated.error()));
-  const int editIndex = *gated;
-
-  const auto plannedEdit = plan_.plannedEditAt(editIndex);
-
-  auto advance = EditHandler::validateBufferState(
-      newLines, plannedEdit.preFencepost, plannedEdit.postFencepost);
-  if (!advance)
-    return unexpected(std::move(advance.error()));
-  if (!newLines.contains(newCursor)) {
-    return unexpected(
-        Rejected{"buffer state reported an invalid cursor position"});
-  }
-
-  State next = state_;
-  next.cursor = newCursor;
-  // Capture span begin before appending raw keys so the edit's start byte is
-  // exactly where the rawKeys (which performed this edit) begin in seq.
+  next.cursor = cursor;
   const uint32_t spanBegin = next.spanBegin();
-  appendRawKeys(next, rawKeys, config_);
-  if (*advance) {
-    next.editSpans.push(EditSequenceSpan{spanBegin, next.seqEnd()});
-    next.hasPartialEditSpan = false;
-    return afterEditCompleted(std::move(next), editIndex);
-  }
-  next.lines = newLines;
-  next.hasPartialEditSpan = false;
-  next.phase = phaseForCursor(editIndex, next.lines, next.cursor);
-  return commit(std::move(next));
-}
-
-Outcome View::beginInsert() {
-  auto gated = requirePlannedEditTarget("insert-mode edit");
-  if (!gated)
-    return unexpected(std::move(gated.error()));
-  const int editIndex = *gated;
-
-  State next = state_;
-  next.phase = Insert{editIndex};
-  return commit(std::move(next));
-}
-
-Outcome View::acceptInsertExit(const Lines& newLines, CursorPos newCursor,
-                               string_view rawKeys) {
-  auto gated = requireInsert("insert-mode exit with buffer state");
-  if (!gated)
-    return unexpected(std::move(gated.error()));
-  const int editIndex = *gated;
-  const auto plannedEdit = plan_.plannedEditAt(editIndex);
-
-  if (newLines != plannedEdit.postFencepost) {
-    return unexpected(
-        Rejected{"buffer state after insert doesn't match planned fencepost"});
-  }
-  if (!newLines.contains(newCursor)) {
-    return unexpected(
-        Rejected{"buffer state reported an invalid cursor position"});
-  }
-
-  State next = state_;
-  // MIRROR applyEdit's shape: set cursor + seq/cost, then hand off to the
-  // uniform fencepost advancement path. Lua keeps the full insert command in
-  // rawKeys (`s`/`cl`/etc. + typed text + `<Esc>`), so this span covers the
-  // complete planned edit.
-  next.cursor = newCursor;
-  const uint32_t spanBegin = next.spanBegin();
-  appendRawKeys(next, rawKeys, config_);
+  appendRawKeys(next, keys, config_);
   next.editSpans.push(EditSequenceSpan{spanBegin, next.seqEnd()});
   next.hasPartialEditSpan = false;
-  return afterEditCompleted(std::move(next), editIndex);
+  next.lines = plan_.getPlan().fencepostAt(editIndex + 1);
+  next.phase = phaseForCursor(editIndex + 1, next.lines, cursor);
+  return commit(std::move(next));
 }
 
 Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
                              string_view rawKeys, bool insertMode) {
+  if (insertMode ? !containsInsertCursor(liveLines, liveCursor) : !liveLines.contains(liveCursor)) {
+    return unexpected(Rejected{"snapshot reported an invalid cursor position"});
+  }
+  const int editIndex = phaseIndex(state_.phase);
   if (std::holds_alternative<Insert>(state_.phase)) {
-    if (insertMode)
-      return {};
-
-    if (liveLines == state_.lines) {
-      return cancelInsert();
-    }
-
-    auto outcome = acceptInsertExit(liveLines, liveCursor, rawKeys);
-    if (!outcome) {
-      if (auto cancelled = cancelInsert(); !cancelled)
-        return cancelled;
-    }
-    return outcome;
+    if (insertMode) return {};
+    if (liveLines == plan_.plannedEditAt(editIndex).postFencepost)
+      return finishEdit(editIndex, liveCursor, rawKeys);
+    const bool abandoned = liveLines == state_.lines;
+    cancelInsert(editIndex);
+    if (abandoned) return {};
+    return unexpected(Rejected{"buffer state after insert doesn't match planned fencepost"});
   }
 
-  const int editIndex = phaseIndex(state_.phase);
   const bool hasPlannedEdit = editIndex < totalEdits_;
 
   if (hasPlannedEdit) {
     const auto plannedEdit = plan_.plannedEditAt(editIndex);
+    if (liveLines == plannedEdit.postFencepost && liveLines != state_.lines) {
+      if (!insertMode) return finishEdit(editIndex, liveCursor, rawKeys);
+      State next = state_;
+      next.cursor = liveCursor;
+      next.lines = liveLines;
+      next.phase = Insert{editIndex};
+      return commit(std::move(next));
+    }
     auto residualInsertion = insertResidualBetween(
         liveLines, plannedEdit.postFencepost,
         insertMode ? std::optional(liveCursor) : std::nullopt);
 
     if (insertMode && liveLines == state_.lines && residualInsertion &&
-        liveCursor == residualInsertion->endPos &&
-        containsInsertCursor(liveLines, liveCursor)) {
+        liveCursor == residualInsertion->endPos) {
       State next = state_;
       next.cursor = liveCursor;
       next.phase = Insert{editIndex};
@@ -724,18 +530,25 @@ Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
     }
 
     if (liveLines != plannedEdit.postFencepost) {
-      const bool validInsertCursor = residualInsertion &&
-          liveCursor == residualInsertion->endPos &&
-          containsInsertCursor(liveLines, liveCursor);
-      bool partialEdit = residualInsertion &&
-          std::holds_alternative<Transform>(state_.phase) &&
+      const bool inPlannedRange = residualInsertion &&
+          residualInsertion->beginPos >= plannedEdit.diff.beginPos &&
+          DiffText::advancePositionByText(residualInsertion->beginPos, residualInsertion->insertedText) <=
+              DiffText::advancePositionByText(plannedEdit.diff.beginPos, plannedEdit.diff.insertedText);
+      const bool validInsertCursor = residualInsertion && liveCursor == residualInsertion->endPos &&
+          (inPlannedRange || !residualInsertion->isPureInsertion());
+      bool partialEdit = inPlannedRange && holds_alternative<Transform>(state_.phase) &&
           plannedEdit.diff.isReplacement();
+      if (!insertMode && !partialEdit && liveLines.size() == state_.lines.size() &&
+          liveLines != state_.lines && holds_alternative<Transform>(state_.phase)) {
+        partialEdit = advancesSingleLineReplacement(
+            state_.lines, liveLines, remainingEdit(plannedEdit, state_.lines));
+      }
       if (!insertMode && !partialEdit && liveLines.size() + 1 == state_.lines.size()) {
         const auto join = progressJoin(state_.lines, state_.cursor, remainingEdit(plannedEdit, state_.lines));
         partialEdit = join && join->lines == liveLines;
       }
       if ((insertMode && validInsertCursor) ||
-          (!insertMode && partialEdit && liveLines.contains(liveCursor))) {
+          (!insertMode && partialEdit)) {
         State next = state_;
         next.lines = liveLines;
         next.cursor = liveCursor;
@@ -756,10 +569,6 @@ Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
 
   if (liveLines == state_.lines) {
     if (insertMode) {
-      if (!containsInsertCursor(liveLines, liveCursor)) {
-        return unexpected(
-            Rejected{"snapshot reported an invalid insert cursor position"});
-      }
       State next = state_;
       next.cursor = liveCursor;
       next.phase = phaseForCursor(editIndex, next.lines, next.cursor);
@@ -771,9 +580,8 @@ Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
           Rejected{"insert-mode entry outside planned edit range"});
     }
 
-    if (!liveLines.contains(liveCursor)) {
-      return unexpected(
-          Rejected{"snapshot reported an invalid cursor position"});
+    if (!boundary_.isPositionInBounds(liveCursor, liveLines.lastLine(), liveLines.back().size())) {
+      return unexpected(Rejected{"motion landed outside the allowed boundary"});
     }
     if (liveCursor == state_.cursor && rawKeys.empty())
       return {};
@@ -785,23 +593,30 @@ Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
     return commit(std::move(next));
   }
 
-  return acceptBufferState(liveLines, liveCursor, rawKeys);
+  if (!hasPlannedEdit)
+    return unexpected(Rejected{"buffer state changes not accepted post-final-edit"});
+  if (liveLines != plan_.plannedEditAt(editIndex).preFencepost)
+    return unexpected(Rejected{"buffer state drifted outside the planned edit scope"});
+
+  State next = state_;
+  next.lines = liveLines;
+  next.cursor = liveCursor;
+  next.hasPartialEditSpan = false;
+  appendRawKeys(next, rawKeys, config_);
+  next.phase = phaseForCursor(editIndex, next.lines, next.cursor);
+  return commit(std::move(next));
 }
 
-Outcome View::cancelInsert() {
-  auto gated = requireInsert("insert cancel");
-  if (!gated)
-    return unexpected(std::move(gated.error()));
-
+void View::cancelInsert(int editIndex) {
   if (state_.hasPartialEditSpan) {
-    state_.phase = Transform{*gated};
-    return {};
+    state_.cursor = state_.lines.clamp(state_.cursor);
+    state_.phase = phaseForCursor(editIndex, state_.lines, state_.cursor);
+    return;
   }
 
-  assert(!undo_.empty() && "Insert without a beginInsert undo snapshot");
+  assert(!undo_.empty() && "Insert without an undo snapshot");
   state_ = undo_.back();
   undo_.pop_back();
-  return {};
 }
 
 Outcome View::undo() {

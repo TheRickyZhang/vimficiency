@@ -544,8 +544,7 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
         }
         pos.line = min(pos.line, lines.lastLine());
         if constexpr (VimOptions::startOfLine()) {
-          // Vim default: go to first non-blank, update targetCol
-          pos.setCol(VimCore::firstNonBlankColInLine(lines[pos.line]));
+          pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
         } else {
           // Neovim default: dd resets targetCol to the clamped column
           pos.setCol(min(pos.targetCol, lines[pos.line].lastCol()));

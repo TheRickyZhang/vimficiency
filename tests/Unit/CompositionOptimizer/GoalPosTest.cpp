@@ -188,7 +188,7 @@ TEST_F(CompositionOptimizerGoalPosTest, ClampedColumn_LinewiseDeleteLandsAtCursw
   Lines initial = {"0123456789ab", "abc", "0123456789abcdef"};
   Lines goal = {"0123456789ab", "0123456789abcdef"};
   CursorPos initialPos(0, 10);
-  CursorPos goalPos(1, 10);
+  CursorPos goalPos(1, VimOptions::startOfLine() ? 0 : 10);
 
   CompositionResult res = opt.optimize(
       initial, initialPos, goal, goalPos, CompositionOptimizerParams{}.withMaxResults(5));
@@ -221,7 +221,7 @@ TEST_F(CompositionOptimizerGoalPosTest, ClampedColumn_LinewiseDeleteResetsCurswa
   Lines initial = {"0123456789ab", "abc", "012345", "0123456789abcdef"};
   Lines goal = {"0123456789ab", "012345", "0123456789abcdef"};
   CursorPos initialPos(0, 10);
-  CursorPos goalPos(2, 5);
+  CursorPos goalPos(2, VimOptions::startOfLine() ? 0 : 5);
 
   CompositionResult res = opt.optimize(
       initial, initialPos, goal, goalPos, CompositionOptimizerParams{}.withMaxResults(5));

@@ -16,11 +16,21 @@ export import vf.Optimizer.NavOptimizer.NavRangeConversion;
 export import vf.Optimizer.OptimizerParamOverrides;
 export import vf.Optimizer.Result;
 export import vf.Optimizer.CompositionOptimizer.TransformFrontier;
+import vf.tests.Utils.NeovimOracle;
 export import vf.Types.CursorPos;
 export import vf.Types.Lines;
 export import vf.Types.NavContext;
 
 export {
+
+inline Explore::Outcome runInNeovim(Explore::View& view, std::string_view keys,
+                                    std::string_view indentOptions = {}) {
+  static NeovimOracle oracle;
+  const auto& state = view.state();
+  const auto live = oracle.simulate(state.lines, state.cursor.line, state.cursor.col,
+                                    std::string(keys), indentOptions, true);
+  return view.acceptSnapshot(live.lines, {live.row, live.col}, keys, live.mode == Mode::Insert);
+}
 
 class ExploreViewTest : public ::testing::Test {
 protected:
@@ -28,13 +38,13 @@ protected:
   NavContext navContext{24, 12};
 
   Explore::View makeView(Lines initial, CursorPos initialPos, Lines goal,
-                         CursorPos goalPos) {
+                         CursorPos goalPos, CompositionOptimizerParams params = {}) {
     NavBoundary boundary = sliceBoundary(
         initial,
         /*hasLinesAbove=*/false,
         /*hasLinesBelow=*/false);
     return Explore::View(std::move(initial), initialPos, std::move(goal),
-                         goalPos, std::move(boundary), navContext, config);
+                         goalPos, std::move(boundary), navContext, config, "", params);
   }
 
   Explore::View makeViewWithBoundary(Lines initial, CursorPos initialPos, Lines goal,

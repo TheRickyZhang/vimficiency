@@ -60,7 +60,7 @@ TEST_F(CompositionOptimizer_ManualTest, PureInsertion_OpenBelowTakesIndentFromAb
   const auto& results = compResult.getResults();
 
   expectHasValidResults(results, initial, initialPos, goal, "o copies indent");
-  EXPECT_EQ(results.front().getSequence().str(), "ob<Esc>");
+  EXPECT_EQ(results.front().getSequence().str(), params.transform.indent.autoindent ? "ob<Esc>" : "o<Space><Space><Space><Space>b<Esc>");
 }
 
 TEST_F(CompositionOptimizer_ManualTest, PureInsertion_AppendPrefersLowercaseOnTie) {

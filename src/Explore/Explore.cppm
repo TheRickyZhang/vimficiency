@@ -12,7 +12,6 @@ export import vf.Effort.EffortBank;
 export import vf.Optimizer.CompositionOptimizer.CompositionOptimizer;
 export import vf.Optimizer.CompositionOptimizer.EditSequenceSpan;
 export import vf.Optimizer.FrontierCommon;
-export import vf.Explore.Rejected;
 export import vf.Types.CursorPos;
 export import vf.Types.Lines;
 export import vf.Types.NavContext;
@@ -92,6 +91,7 @@ struct State {
 
 // Action outcomes. Successful transitions return void; the new live state
 // is read back via View::state(). Failures return Rejected with a reason.
+struct Rejected { std::string reason; };
 using Outcome = std::expected<void, Rejected>;
 
 class View {
@@ -157,25 +157,15 @@ public:
 
   // Sequence-text inputs are Vim key notation. Lua normalizes raw input with
   // `vim.fn.keytrans` before crossing the FFI.
-  Outcome applyMovement(std::string_view movementText);
-  Outcome acceptCursorMove(CursorPos newCursor, std::string_view rawKeys);
-  Outcome applyEdit(std::string_view text, const OptimizerParamOverrides* overrides = nullptr);
-  Outcome acceptBufferState(const Lines& newLines, CursorPos newCursor,
-                            std::string_view rawKeys);
-  Outcome beginInsert();
-  // Buffer-state completion for Insert. Accept iff `newLines` matches the
-  // planned fencepost after the in-flight edit. On mismatch, state is unchanged.
-  Outcome acceptInsertExit(const Lines& newLines, CursorPos newCursor,
-                           std::string_view rawKeys);
   Outcome acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
                          std::string_view rawKeys, bool insertMode);
-  // Abort Insert without polluting redo. Pops the matching undo entry
-  // (the beginInsert commit) in-place.
-  Outcome cancelInsert();
   Outcome undo();
   Outcome redo();
 
 private:
+  Outcome finishEdit(int editIndex, CursorPos cursor, std::string_view keys);
+  void cancelInsert(int editIndex);
+
   // Immutable view context
   Lines initialLines_;
   CursorPos initialPos_;
@@ -245,26 +235,6 @@ private:
       int editIndex,
       int maxCount) const;
 
-  // Motion gate: succeed iff phase is Navigate/Transform, returning the
-  // navigation/edit index. Navigate(totalEdits) is valid here because the
-  // post-final-edit nav segment still accepts cursor movement.
-  std::expected<int, Rejected> requireNavigateOrTransform(
-      std::string_view action) const;
-
-  // Edit-bearing gate: succeed iff phase is Navigate/Transform and the index
-  // references a real planned edit. Use this before plannedEditAt(...).
-  std::expected<int, Rejected> requirePlannedEditTarget(
-      std::string_view action) const;
-
-  // Gate helper: succeed iff phase is Insert, returning the edit index.
-  std::expected<int, Rejected> requireInsert(std::string_view action) const;
-
-  // Advance phase after an edit completes: Transform/Insert(i) →
-  // Navigate/Transform(i+1) (snapping lines to the next fencepost). When
-  // `editIndex == totalEdits_ - 1`, transitions to Navigate(totalEdits_) —
-  // the post-final-edit nav segment. Completion is then a derived predicate
-  // (see isCompleted) that triggers when the cursor reaches goalPos.
-  Outcome afterEditCompleted(State next, int editIndex);
 };
 
 }  // namespace Explore

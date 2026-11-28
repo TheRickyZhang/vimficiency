@@ -61,7 +61,7 @@ TEST_F(ExploreViewTest, RecommendationCostDiffIncludesAcceptedSequence) {
   Lines lines{Line("foo bar baz")};
   auto view = makeView(lines, {0, 0}, lines, {0, 8});
 
-  ASSERT_TRUE(view.applyMovement("w").has_value());
+  ASSERT_TRUE(runInNeovim(view, "w").has_value());
 
   auto recs = view.recommendations(5);
   auto rec = find_if(recs.begin(), recs.end(), [](const Suggestion& candidate) {
@@ -180,7 +180,7 @@ TEST_F(ExploreViewTest, TransformPhaseSurfacesReplaceCharForSingleCharacterDiff)
   Lines goal{Line("aBc")};
   auto view = makeView(initial, {0, 0}, goal, {0, 1});
 
-  ASSERT_TRUE(view.applyMovement("l").has_value());
+  ASSERT_TRUE(runInNeovim(view, "l").has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Transform>(view.phase()));
 
   auto recs = view.recommendations(20);
@@ -405,10 +405,11 @@ TEST(TransformFrontier, AroundWordFromBlankLineMatchesDeleteAndChangeInNeovim) {
       const string command = string(change ? "ca" : "da") + word;
       SCOPED_TRACE(command);
       const string replay = change ? command + "#<Esc>" : command;
-      EXPECT_TRUE(OracleReplay::matches(oracle, before, start, replay, expected, start));
+      const CursorPos landing{start.line, !change && VimOptions::startOfLine() ? 2 : 0};
+      EXPECT_TRUE(OracleReplay::matches(oracle, before, start, replay, expected, landing));
       const auto rec = ranges::find(suggestions, command, &Suggestion::token);
       EXPECT_NE(rec, suggestions.end());
-      if (rec != suggestions.end()) EXPECT_EQ(rec->landingPos, start);
+      if (rec != suggestions.end()) EXPECT_EQ(rec->landingPos, landing);
     }
   }
 }
@@ -497,7 +498,7 @@ TEST_F(ExploreViewTest, NavigateMotionRecommendationsLandOnEditStarts) {
 
     motionCount++;
     auto probe = makeView(initial, {0, 0}, goal, {0, 22});
-    auto moved = probe.acceptCursorMove(rec.landingPos, rec.token);
+    auto moved = runInNeovim(probe, rec.token);
     ASSERT_TRUE(moved.has_value()) << "motion rec rejected: " << rec.token;
     if (std::holds_alternative<Explore::Transform>(probe.phase())) {
       hasRecoveryMotion = true;
@@ -578,8 +579,10 @@ TEST_F(ExploreViewTest, InsertRecommendationRetypesSuffixSpacesForMultiLineRepla
   // typed tail must re-type them, as the batch ChangeGoalHandler does.
   Lines initial{Line("x foo  bar")};
   Lines goal{Line("x a"), Line("b  bar")};
-  auto view = makeView(initial, {0, 2}, goal, {1, 2});
-  ASSERT_TRUE(view.beginInsert().has_value());
+  CompositionOptimizerParams params;
+  params.transform.indent.autoindent = true;
+  auto view = makeView(initial, {0, 2}, goal, {1, 2}, params);
+  ASSERT_TRUE(runInNeovim(view, "i").has_value());
 
   auto recs = view.recommendations(5);
   ASSERT_EQ(recs.size(), 1u);

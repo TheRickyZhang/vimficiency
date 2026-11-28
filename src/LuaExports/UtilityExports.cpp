@@ -131,6 +131,10 @@ VFByteSlice vf_manual_evict_reason(const char* request, size_t request_len) {
   static string storage;
   return guardedRequest<vf::session::ManualEvictRequest>(
       storage, request, request_len, [](const vf::session::ManualEvictRequest& req) -> ProtoResult {
+        if (req.start_row() < 0 || req.cursor_row() < 0)
+          return unexpectedError("start_row and cursor_row must be non-negative");
+        if (req.now_ns() < 0 || req.last_key_time_ns() < 0)
+          return unexpectedError("monotonic timestamps must be non-negative");
         if (req.max_search_lines() < 0)
           return unexpectedError("max_search_lines must be non-negative");
         if (req.manual_idle_timeout_seconds() < 0)

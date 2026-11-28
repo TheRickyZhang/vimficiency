@@ -21,6 +21,12 @@ using namespace VF::LuaExports;
 
 namespace {
 
+Expected<SearchInputs> decodeAnalyze(const vf::search::AnalyzeRequest& req) {
+  if (req.results_calculated() < 1)
+    return unexpectedError("results_calculated must be positive");
+  return logic::decodeSearchRequest(req);
+}
+
 void setSpan(vf::search::Span* out, const CursorPos& begin,
              const CursorPos& end) {
   out->set_begin_row(begin.line);
@@ -89,8 +95,10 @@ VFByteSlice vf_build_search_request(const char* request, size_t request_len) {
         auto goalLines = payload::linesFrom(req.goal_lines());
         if (!goalLines) return unexpected(goalLines.error());
 
-        auto indent = logic::decodeIndentOptions(req);
-        if (!indent) return unexpected(indent.error());
+        auto ends = logic::decodeSessionEnds(req);
+        if (!ends) return unexpected(ends.error());
+        if (req.padding() < 0 || req.max_search_lines() < 0)
+          return unexpectedError("padding and max_search_lines must be non-negative");
         UntouchedRows untouched;
         if (req.has_untouched_above()) untouched.above = req.untouched_above();
         if (req.has_untouched_below()) untouched.below = req.untouched_below();
@@ -105,17 +113,7 @@ VFByteSlice vf_build_search_request(const char* request, size_t request_len) {
         }
 
         const SearchSlice slice = sliceSearch(
-            *initialLines, *goalLines,
-            SessionEnds{
-                .startRow = req.start_row(),
-                .startCol = req.start_col(),
-                .endRow = req.end_row(),
-                .endCol = req.end_col(),
-                .windowHeight = req.window_height(),
-                .scrollAmount = req.scroll_amount(),
-                .indent = *indent,
-            },
-            req.user_seq(), req.user_typed(), region);
+            *initialLines, *goalLines, *ends, req.user_seq(), req.user_typed(), region);
 
         vf::search::SearchRequest& msg = *result.mutable_search();
         for (const Line& line : slice.initialLines) msg.add_initial_lines(line);
@@ -143,10 +141,7 @@ VFByteSlice vf_analyze(const char* request, size_t request_len) {
   return guardedRequest<vf::search::AnalyzeRequest>(
     storage, request, request_len,
     [](const vf::search::AnalyzeRequest& req) -> ProtoResult {
-      if (req.results_calculated() < 0)
-        return unexpectedError("results_calculated must be non-negative");
-
-      auto inputs = logic::decodeSearchRequest(req.search());
+      auto inputs = decodeAnalyze(req);
       if (!inputs)
         return unexpected(inputs.error());
 
@@ -163,9 +158,7 @@ VFByteSlice vf_analyze_start_async(const char* request, size_t request_len) {
   return guardedRequest<vf::search::AnalyzeRequest>(
       storage, request, request_len,
       [](const vf::search::AnalyzeRequest& req) -> ProtoResult {
-        if (req.results_calculated() < 0)
-          return unexpectedError("results_calculated must be non-negative");
-        auto inputs = logic::decodeSearchRequest(req.search());
+        auto inputs = decodeAnalyze(req);
         if (!inputs)
           return unexpected(inputs.error());
 
