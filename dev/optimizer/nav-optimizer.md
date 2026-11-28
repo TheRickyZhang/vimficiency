@@ -69,6 +69,6 @@ emitMotion(KSId::Dollar, {pos.line, dollarCol, TARGETCOL_EOL}, onStatic);
 ```
 
 ## Buffer Index
-- We first process the entire buffer once with word and paragraph motions (`LandingType`; as they aren't easily predictable) to determine where the "anchor" points are. Counted sentence motions are not indexed, because Vim's sentence scan is stateful.
+- Word motions share forward and backward landing positions. Paragraphs index VimCore's `}` and `{` landings separately because they stop on opposite ends of empty-line runs. Counted sentences use the stateful sentence scan.
 - Then, simulating {n}{motion} becomes finding the nth anchor from this position.
 - We use this to find the precise counts that will land us before/after our goal.

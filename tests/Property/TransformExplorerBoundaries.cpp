@@ -10,6 +10,7 @@ import std.compat;
 import vf.Boundary.TransformBoundary;
 import vf.Effort.EffortBank;
 import vf.Keyboard.Config;
+import vf.Optimizer.CompositionOptimizer.TransformFrontier;
 import vf.Optimizer.SequenceBinding;
 import vf.Optimizer.TransformOptimizer.TransformExplorer;
 import vf.Optimizer.TransformOptimizer.TransformOptimizerParams;
@@ -18,6 +19,7 @@ import vf.tests.Property.PropertyDomains;
 import vf.Types.CursorPos;
 import vf.Types.Lines;
 import vf.tests.Utils.NeovimOracle;
+import vf.tests.Utils.OracleReplay;
 
 using namespace std;
 
@@ -169,10 +171,12 @@ string formatSpec(const BoundaryCaseSpec& spec) {
   return out.str();
 }
 
-auto BoundaryCaseSpecDomain() {
+auto BoundaryCaseSpecDomain(bool allowOnlyNewlines = false) {
   return fuzztest::StructOf<BoundaryCaseSpec>(
       fuzztest::Filter(
-          hasEditableText,
+          [allowOnlyNewlines](const vector<string>& lines) {
+            return (allowOnlyNewlines && lines.size() > 1) || hasEditableText(lines);
+          },
           fuzztest::VectorOf(fuzztest::InRegexp("[abcdef .,]{0,8}"))
               .WithMinSize(1)
               .WithMaxSize(4)),
@@ -227,8 +231,8 @@ vector<string> collectExplorerCommands(const BoundaryCase& test, bool bounded = 
   TransformEditorState state(test.effectiveLines, test.cursor);
 
   set<string> commands;
-  auto record = [&](const auto&, const SequenceBinding& cmd) {
-    commands.insert(commandText(cmd));
+  auto record = [&](const ResolvedEditAction& action, const SequenceBinding& cmd) {
+    if (action.deleteEffectValid) commands.insert(commandText(cmd));
   };
   auto recordCountedLinewise = [&](LineRange, const SequenceBinding& cmd) {
     commands.insert(commandText(cmd));
@@ -248,6 +252,33 @@ vector<string> collectExplorerCommands(const BoundaryCase& test, bool bounded = 
 
 class TransformExplorerBoundaryPropertyTest {
  public:
+  void WordObjectSuggestionsReplayInFullBuffer(const BoundaryCaseSpec& spec, bool change) {
+    const BoundaryCase test = buildBoundaryCase(spec);
+    CursorPos cursor = test.editRegion.cursorFromFlatIndexClamped(spec.cursorIndex % test.editRegion.totalPositions());
+    if (cursor.line == 0) cursor.setCol(cursor.col + test.begin.col);
+    cursor.line += test.begin.line;
+    if (!test.fullBuffer.contains(cursor) ||
+        (cursor == test.end && !test.fullBuffer[cursor.line].empty())) return;
+    const string replacement = change ? "x" : "";
+    const Lines goal = Lines::unflatten(test.protectedPrefix + replacement + test.protectedSuffix);
+    const DiffState diff(test.begin, test.end, test.editRegion.flatten(), replacement, test.boundary);
+    const Config config = Config::uniform();
+    const EffortBank bank(config);
+    const auto suggestions = collectTransformEdits(
+        TransformFrontierQuery{FrontierQuery{.lines = test.fullBuffer, .cursor = cursor}, diff}, config, bank);
+    static constexpr array<string_view, 8> wordObjects{
+        "diw", "daw", "diW", "daW", "ciw", "caw", "ciW", "caW"};
+    for (const auto& rec : suggestions) {
+      string_view command(rec.token);
+      const auto op = command.find_first_not_of("0123456789");
+      if (op == string_view::npos || !ranges::contains(wordObjects, command.substr(op))) continue;
+      string replay = rec.token;
+      if (change) replay += "x<Esc>";
+      EXPECT_TRUE(OracleReplay::matches(oracle_, test.fullBuffer, cursor, replay, goal,
+                                        rec.landingPos, Mode::Normal, formatSpec(spec)));
+    }
+  }
+
   void EmittedDeletesPreserveBoundaries(const BoundaryCaseSpec& spec) {
     BoundaryCase test = buildBoundaryCase(spec);
     vector<string> commands = collectExplorerCommands(test);
@@ -287,6 +318,9 @@ class TransformExplorerBoundaryPropertyTest {
                   result.mode == Mode::Normal &&
                   preservesBoundary(test, result.lines);
       if (!safe) continue;
+      // Counted aw is offered only when it clears the entire editable region.
+      if (command.ends_with("daw") && command != "daw" &&
+          result.lines.flatten() != test.protectedPrefix + test.protectedSuffix) continue;
 
       SCOPED_TRACE(::testing::Message()
                    << "boundary-pruned safe command='" << command << "'"
@@ -307,6 +341,19 @@ class TransformExplorerBoundaryPropertyTest {
 };
 
 }  // namespace
+
+FUZZ_TEST_F(TransformExplorerBoundaryPropertyTest, WordObjectSuggestionsReplayInFullBuffer)
+    .WithDomains(BoundaryCaseSpecDomain(/*allowOnlyNewlines=*/true), fuzztest::Arbitrary<bool>())
+    .WithSeeds({{{{"", "abc", ""}, {"a"}, {"b"}, "", "U", 0}, false},
+                {{{"", "abc"}, {"a"}, {"b"}, "", "", 0}, true},
+                {{{"ab,c"}, {"a"}, {"b"}, "X", "U", 2}, false},
+                {{{"ab"}, {"a"}, {"b"}, "", "", 1}, true},
+                {{{"ab", "", ""}, {}, {}, "", "", 3}, false},
+                {{{"", ""}, {"a"}, {"", "ab"}, "", "", 1}, true},
+                {{{"  ", "ab"}, {"a"}, {}, "", "", 0}, true},
+                {{{"ab.c, "}, {}, {}, "", "U", 1}, false},
+                {{{"ab.c,"}, {"a"}, {}, "", "", 1}, true},
+                {{{"ab.c,"}, {}, {"b"}, "", "", 1}, false}});
 
 FUZZ_TEST_F(TransformExplorerBoundaryPropertyTest, EmittedDeletesPreserveBoundaries)
     .WithDomains(BoundaryCaseSpecDomain());

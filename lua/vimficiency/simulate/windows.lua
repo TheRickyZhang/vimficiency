@@ -133,16 +133,21 @@ function M.build_grid(ctx, lines, row, col, plan)
   local primary = v.nvim_get_current_win()
   ctx.create_status_bar()
   create_headers(ctx)
-  local group = v.nvim_create_augroup("vimfy_replay_resize_" .. ctx.state.sim_tab, { clear = true })
+  local tab = ctx.state.sim_tab
+  local group = v.nvim_create_augroup("vimfy_replay_" .. tab, { clear = true })
   v.nvim_create_autocmd("WinResized", {
     group = group,
     callback = util.entry(function()
       if v.nvim_get_current_tabpage() == ctx.state.sim_tab then ctx.update_cursor_highlights() end
     end),
   })
-  v.nvim_create_autocmd("BufWipeout", {
-    buffer = ctx.state.windows[1].buf, once = true,
-    callback = function() v.nvim_del_augroup_by_id(group) end,
+  v.nvim_create_autocmd("TabClosed", {
+    group = group,
+    callback = util.entry(function()
+      if v.nvim_tabpage_is_valid(tab) then return end
+      v.nvim_del_augroup_by_id(group)
+      if ctx.state.sim_tab == tab then ctx.cleanup() end
+    end),
   })
   if v.nvim_win_is_valid(primary) then
     v.nvim_set_current_win(primary)
@@ -266,6 +271,8 @@ end
 
 ---@param ctx table
 function M.teardown_keep_pool(ctx)
+  local tab = ctx.state.sim_tab
+  ctx.state.sim_tab = nil
   ctx.state.precompute_gen = ctx.state.precompute_gen + 1
   ctx.destroy_status_bar()
 
@@ -286,14 +293,13 @@ function M.teardown_keep_pool(ctx)
   end
   ctx.state.windows = {}
 
-  if ctx.state.sim_tab and v.nvim_tabpage_is_valid(ctx.state.sim_tab) then
+  if tab and v.nvim_tabpage_is_valid(tab) then
     if ctx.state.saved_tab and v.nvim_tabpage_is_valid(ctx.state.saved_tab) then
       v.nvim_set_current_tabpage(ctx.state.saved_tab)
     end
-    local sim_tab_nr = v.nvim_tabpage_get_number(ctx.state.sim_tab)
+    local sim_tab_nr = v.nvim_tabpage_get_number(tab)
     pcall(function() cmd("tabclose " .. sim_tab_nr) end)
   end
-  ctx.state.sim_tab = nil
 end
 
 return M

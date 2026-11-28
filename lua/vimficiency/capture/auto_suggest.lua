@@ -90,9 +90,8 @@ local function fire_with_window(recall_alias, gate, kind)
   -- skipped silently but still counts toward the cooldown.
   if active.buf ~= vim.api.nvim_get_current_buf() then return true end
 
-  -- Snapshot the live buffer on the main thread, then offload the analyze to a
-  -- worker; finish + render in the callback.
-  local end_state = compute.capture_end_state(active)
+  local end_state = compute.completed_end_state(active)
+  if not end_state then return false end
   in_flight = compute.compute_result_for_active_async(active, end_state, deadline_ms, function(result)
     in_flight = nil
     if not result then return end

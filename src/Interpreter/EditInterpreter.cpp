@@ -6,6 +6,7 @@ module vf.Interpreter.EditInterpreter;
 
 import std.compat;
 import vf.Interpreter.EditHash;
+import vf.Interpreter.ParserChar;
 import vf.Interpreter.MovementInterpreter;
 import vf.VimCore.CharMask;
 import vf.VimCore.VimCore;
@@ -41,10 +42,12 @@ void applyExclusiveMotionEdit(Lines& lines,
                                      Mode& mode,
                                      CharRange range,
                                      VimCore::LineDeleteContext lineDeleteContext,
-                                     bool change, const IndentOptions& options) {
+                                     bool change, const IndentOptions& options,
+                                     int leftColOffset = 0, int rightColOffset = 0) {
   auto resolved = change
       ? VimCore::resolveExclusiveChangeRange(range, lines)
       : VimCore::resolveExclusiveDeleteRange(range, lines, true);
+  if (!VimCore::preservesEditBoundary(resolved, lines, leftColOffset, rightColOffset)) return;
   if (change && resolved.kind == VimCore::ResolvedDeleteRangeKind::Linewise) {
     LineRange lineRange = resolved.lineRange;
     lineRange.normalize();
@@ -131,7 +134,6 @@ bool updatesDotRepeat(Mode mode, string_view e) {
       case 'w': case 'W': case 'b': case 'B':
       case 'e': case 'E': case '0': case '^': case '$':
       case '}': case '{': case ')': case '(':
-      case 'i': case 'I': case 'a': case 'A':
         return false;
       default:
         return true;
@@ -139,6 +141,11 @@ bool updatesDotRepeat(Mode mode, string_view e) {
   }
 
   return e != "ge" && e != "gE";
+}
+
+bool isFindOperator(string_view edit) {
+  return edit.size() >= 2 && (edit[0] == 'c' || edit[0] == 'd') &&
+         string_view("fFtT").contains(edit[1]);
 }
 
 bool isValidNormalEditOnEmptyLine(string_view e) {
@@ -203,9 +210,10 @@ optional<DotRepeat> dotRepeatFor(Mode mode, const ParsedEdit& edit) {
 // -----------------------------------------------------------------------------
 
 // de/dE/ce/cE: delete to end of word (inclusive motion)
-void deleteToWordEnd(Lines& lines, CursorPos& pos, int count, bool big, Mode mode) {
+void deleteToWordEnd(Lines& lines, CursorPos& pos, int count, bool big, Mode mode,
+                     bool stopAtCurrentWord = false) {
   CursorPos goalPos = pos;
-  for (int i = 0; i < count; i++) VimCore::motionEForOperator(goalPos, lines, big);
+  VimCore::endWord(goalPos, lines, big, count, stopAtCurrentWord);
 
   if (isPastEndPosition(lines, goalPos)) {
     // e motion wanted to go past EOF - delete to last char inclusive
@@ -320,11 +328,8 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
   // beeps and does nothing — match that by returning.
   if (mode == Mode::Normal && e == ".") {
     if (!lastEdit || lastEdit->empty()) return;
+    if (edit.hasCount()) lastEdit->count = count;
     ParsedEdit repeat = lastEdit->asEdit();
-    // Explicit count on '.' overrides the stored count
-    if (edit.hasCount()) {
-      repeat = ParsedEdit{repeat.edit, count};
-    }
     applyEdit(lines, pos, mode, repeat, nullptr, hasLinesBelow,
               leftColOffset, rightColOffset, hasLinesAbove, pendingAutoindentLen, options);  // don't update lastEdit
     return;
@@ -345,11 +350,6 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
       preLines = lines;
     }
   }
-  // Mode is intentionally ignored: `cc`/`S` on an empty line legitimately
-  // transitions Normal→Insert without modifying the buffer, and Vim doesn't
-  // update the redo register for that case (the dot-register update happens
-  // at `<Esc>` time, gated on whether anything was typed). We approximate by
-  // treating "buffer+cursor unchanged" as a no-op.
   struct DotCommitGuard {
     DotRepeat* slot;
     optional<DotRepeat>& staged;
@@ -357,15 +357,16 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
     const Lines& post;
     const CursorPos& prePos;
     const CursorPos& postPos;
+    const Mode& mode;
     ~DotCommitGuard() {
       if (!slot || !staged) return;
-      if (pre == post && prePos.line == postPos.line &&
+      if (mode != Mode::Insert && pre == post && prePos.line == postPos.line &&
           prePos.col == postPos.col) {
         return;
       }
       *slot = std::move(*staged);
     }
-  } dotGuard{lastEdit, stagedDot, preLines, lines, prePos, pos};
+  } dotGuard{lastEdit, stagedDot, preLines, lines, prePos, pos, mode};
 
   int n = lines.lastLine() + 1;
 
@@ -387,6 +388,20 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
       .hasLinesAbove = hasLinesAbove,
       .hasLinesBelow = hasLinesBelow,
   };
+
+  if (mode == Mode::Normal && isFindOperator(e)) {
+    const auto target = parseDisplayChar(e.substr(2));
+    if (!target) return;
+    const bool forward = e[1] == 'f' || e[1] == 't';
+    const bool till = e[1] == 't' || e[1] == 'T';
+    const int col = VimCore::findCharInLine(*target, line, pos.col, forward, till, count, false);
+    if (col < 0) return;
+    const CharRange range = forward ? CharRange{pos, {pos.line, col + 1}}
+                                    : CharRange{{pos.line, col}, pos};
+    if (e.front() == 'c') mode = Mode::Insert;
+    VimCore::deleteRangeAndUpdatePos(lines, range, pos, mode);
+    return;
+  }
 
   // Handle visual mode sequences first (before empty line check)
   // These are parsed as complete tokens like "vjd", "v}d", "vwhjd"
@@ -571,7 +586,7 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
         return;
 
       case hash("a"):
-        pos.setCol(pos.col + 1);
+        pos.setCol(min(pos.col + 1, m));
         mode = Mode::Insert;
         return;
 
@@ -755,68 +770,19 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
         return;
 
       // --- Change motions (c + motion) ---
-      // Vim special case: cw/cW on a word changes to end of CURRENT word only
-      // (doesn't include trailing whitespace, doesn't cross to next word)
-      // Only when on whitespace does it use w motion semantics
       case hash("cw"):
-      case hash("cW"):
-        {
-          if (line.empty()) {
-            // Empty line: just enter insert mode, nothing to change
-            mode = Mode::Insert;
-            return;
-          }
-          bool big = (e == "cW");
-          char c = line[pos.col];
-          bool onWord = big
-              ? VimCore::CharMask::isBigWord(c)
-              : VimCore::CharMask::isSmallWord(c);
-
-          if (onWord) {
-            // On a word: find end of CURRENT word (don't use e motion which goes to next word)
-            // Stay on same line, find last char of current word type
-            auto isWordChar = [big](char ch) {
-              return big
-                  ? VimCore::CharMask::isBigWord(ch)
-                  : VimCore::CharMask::isSmallWord(ch);
-            };
-            int endCol = pos.col;
-            while (endCol + 1 < m && isWordChar(line[endCol + 1])) {
-              endCol++;
-            }
-            // Delete from current position to end of current word (inclusive)
-            // Use Insert mode for positioning since we're about to enter Insert mode
-            CharRange r(pos, CursorPos(pos.line, endCol + 1));
-            VimCore::deleteRangeAndUpdatePos(lines, r, pos, Mode::Insert);
-          } else {
-            // On whitespace: use w/W motion (change to start of next word)
-            CursorPos goalPos = pos;
-            for (int i = 0; i < count; i++) VimCore::motionW(goalPos, lines, big);
-            if (shouldStopAtEndOfLine(count, pos, goalPos, lines)) {
-              deleteToEndOfLine(lines, pos);
-            } else if (isPastEndPosition(lines, goalPos)) {
-              // w motion wanted to go past EOF - delete to last char inclusive
-              goalPos.setCol(lines[goalPos.line].lastCol());
-              if (goalPos.line > pos.line || goalPos.col >= pos.col) {
-                CharRange r(pos, CursorPos(goalPos.line, goalPos.col + 1));
-                VimCore::deleteRangeAndUpdatePos(lines, r, pos);
-              }
-            } else if (goalPos.line > pos.line || goalPos.col > pos.col) {
-              // Normal case: goalPos is already exclusive, except col 0 on next line.
-              CursorPos end;
-              if (goalPos.col > 0) {
-                end = goalPos;
-              } else {
-                // goalPos at col 0 of new line - delete to end of previous line.
-                end = CursorPos(goalPos.line - 1, lines.getSize(goalPos.line - 1));
-              }
-              CharRange r(pos, end);
-              VimCore::deleteRangeAndUpdatePos(lines, r, pos);
-            }
-          }
-          mode = Mode::Insert;
+      case hash("cW"): {
+        const bool big = e == "cW";
+        if (!line.empty() && !VimCore::CharMask::isBlank(line[pos.col])) {
+          deleteToWordEnd(lines, pos, count, big, Mode::Insert, true);
+        } else {
+          CursorPos end = pos;
+          VimCore::fwdWordOperator(end, lines, big, count, true);
+          applyExclusiveMotionEdit(lines, pos, mode, {pos, end}, lineDeleteContext, true, options);
         }
+        mode = Mode::Insert;
         return;
+      }
 
       case hash("ce"):
       case hash("cE"):
@@ -1026,24 +992,26 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
 
       CharRange r(pos, pos);  // Default: empty range
 
-      // Word objects - use VimCore
       if (obj == 'w' || obj == 'W') {
-        bool bigWord = (obj == 'W');
-        bool hasBoundaryContext = leftColOffset > 0 || rightColOffset > 0 ||
-                                  hasLinesAbove || hasLinesBelow;
-        VimCore::WordBoundaryContext boundary;
-        if (hasBoundaryContext) {
-          boundary = makeWordBoundaryContext(
-              leftColOffset, rightColOffset, hasLinesAbove, hasLinesBelow);
+        const auto word = VimCore::currentWord(pos, lines, !inner, obj == 'W',
+                                               hasLinesAbove, hasLinesBelow, count);
+        if (!word.range.isValid()) {
+          pos = lines.clamp(word.cursorOnFailure);
+          return;
         }
-        VimCore::WordTextObjectKind kind =
-            inner ? VimCore::WordTextObjectKind::Inner
-                  : VimCore::WordTextObjectKind::Around;
-        r = op == 'c'
-            ? VimCore::wordTextObjectChangeRange(
-                  pos, lines, kind, bigWord, boundary)
-            : VimCore::wordTextObjectRange(
-                  pos, lines, kind, bigWord, boundary);
+        if (!word.inclusive) {
+          applyExclusiveMotionEdit(lines, pos, mode, word.range, lineDeleteContext, op == 'c',
+                                   options, leftColOffset, rightColOffset);
+          return;
+        }
+        const auto effect = op == 'd' ? VimCore::resolveBlankLinePromotion(word.range, lines)
+                                      : VimCore::ResolvedDeleteRange::characterwise(word.range);
+        if (VimCore::preservesEditBoundary(effect, lines, leftColOffset, rightColOffset)) {
+          if (op == 'c') mode = Mode::Insert;
+          VimCore::deleteResolvedRangeAndUpdatePos(lines, effect, pos, mode,
+                                                   {hasLinesAbove, hasLinesBelow});
+        }
+        return;
       }
       bool isBracketObj = false;
       // Quote objects
@@ -1123,29 +1091,8 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           VimCore::deleteRangeAndUpdatePos(lines, r, pos, Mode::Insert);
           mode = Mode::Insert;
         }
-      } else {
-        // Invalid range: word text objects can FAIL (Vim's current_word
-        // returns FAIL when end_word/fwd_word hit EOF). Vim's clearopbeep
-        // leaves cursor at wherever the failed scan ended (clamped) AND
-        // does NOT enter insert mode for `c` — the operator is cleared.
-        bool wordFailed = false;
-        if ((obj == 'w' || obj == 'W') &&
-            !(leftColOffset > 0 || rightColOffset > 0 ||
-              hasLinesAbove || hasLinesBelow)) {
-          bool bigWord = (obj == 'W');
-          auto cw = VimCore::currentWord(pos, lines, !inner, bigWord);
-          if (!cw.ok) {
-            wordFailed = true;
-            CursorPos newPos = cw.end;
-            if (newPos.line >= 0 && newPos.line <= lines.lastLine()) {
-              newPos.setCol(min(newPos.col, lines[newPos.line].lastCol()));
-              pos = newPos;
-            }
-          }
-        }
-        if (op == 'c' && !wordFailed && !isBracketObj) {
-          mode = Mode::Insert;
-        }
+      } else if (op == 'c' && !isBracketObj) {
+        mode = Mode::Insert;
       }
       return;
     }
@@ -1365,25 +1312,9 @@ expected<vector<ParsedEdit>, EditParseError> parseEdits(string_view sv) {
   size_t i = 0;
 
   while (i < sv.size()) {
+    int cnt = parseCount(sv, i);
+    if (i == sv.size()) break;
     char c = sv[i];
-
-    // Parse optional count prefix
-    int cnt = 0;
-    if (c >= '1' && c <= '9') {
-      constexpr int INT_MAX_VALUE = std::numeric_limits<int>::max();
-      while (i < sv.size() && sv[i] >= '0' && sv[i] <= '9') {
-        int digit = sv[i] - '0';
-        if (cnt > (INT_MAX_VALUE - digit) / 10) {
-          cnt = INT_MAX_VALUE;
-        } else {
-          cnt = cnt * 10 + digit;
-        }
-        i++;
-      }
-
-      if (i >= sv.size()) break;
-      c = sv[i];
-    }
 
     // Handle <...> notation for special keys
     if (c == '<') {
@@ -1417,6 +1348,19 @@ expected<vector<ParsedEdit>, EditParseError> parseEdits(string_view sv) {
 
     // Operators that take motions: d, c
     if (c == 'd' || c == 'c') {
+      int innerCount = 0;
+      if (auto command = parseInfixCountedWordObject(sv, i, innerCount); !command.empty()) {
+        int outerCount = max(1, cnt);
+        constexpr int maxCount = numeric_limits<int>::max();
+        result.emplace_back(command, outerCount > maxCount / innerCount ? maxCount : outerCount * innerCount);
+        continue;
+      }
+      if (isFindOperator(sv.substr(i)) && i + 2 < sv.size()) {
+        const size_t length = 2 + firstKey(sv.substr(i + 2)).size();
+        result.emplace_back(sv.substr(i, length), cnt);
+        i += length;
+        continue;
+      }
       // Check for doubled operator (dd, cc)
       if (i + 1 < sv.size() && sv[i + 1] == c) {
         result.push_back(ParsedEdit{sv.substr(i, 2), cnt});

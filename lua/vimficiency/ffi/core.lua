@@ -119,6 +119,16 @@ local function check_fields(root, message, value, path)
         else
           check_fields(root, field_type, item, path .. key .. ".")
         end
+      elseif root == "vf.config.Config" then
+        local valid = true
+        if field_type == "int32" then
+          valid = type(item) == "number" and item % 1 == 0 and item >= -2147483648 and item <= 2147483647
+        elseif field_type == "double" then
+          valid = type(item) == "number" and math.abs(item) < math.huge
+        elseif field_type == "bool" then
+          valid = type(item) == "boolean"
+        end
+        if not valid then error("vimfy: invalid " .. field_type .. " for " .. path .. key, 0) end
       end
     else
       -- Decoding names a oneof's set field under the oneof's name; encoding ignores it.

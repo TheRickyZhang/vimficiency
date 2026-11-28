@@ -50,7 +50,7 @@ Which aliases a subcommand accepts:
 |------------------------------|-----------------------------------------------------|
 | `start` / `watch` / `finish` | A named alias.                                      |
 | `recall`                     | `N` or `Ns`.                                        |
-| `close`                      | Any alias.                                          |
+| `close`                      | An alias for a session that is still capturing.     |
 | `view` / `explore` / `pin`   | Any alias or a filename (memory first, then pins, then saved sessions). |
 | `unpin`                      | A pin's filename.                                   |
 | `rm`                         | A saved session's filename.                         |
@@ -112,7 +112,7 @@ entry; `<Esc>` returns to the list.
 
 - `<CR>` — on either pane, opens it as `:Vimfy view` does: a finished
   session on Active, the pin on Pinned.
-- `d` — on Active, discards the session (equivalent to `:Vimfy close`);
+- `d` — on Active, discards the selected workspace record, including a finished one;
   on Pinned, unpins (equivalent to `:Vimfy unpin`).
 - `r` / `y` — on Pinned, renames/duplicates the file. On Active, renames
   the named alias / registers a duplicate finished record under a new

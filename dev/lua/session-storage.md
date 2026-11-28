@@ -48,7 +48,8 @@ name a different record by the time it is resolved.
   `saved_filename`, and must be given one if it was not saved; a filename
   pins under itself.
 - An active alias is refused before resolution, else it would fall through to
-  a pin of the same name. Writing over a pin warns (`disk.write_pin`).
+  a pin of the same name. `disk.write_pin` renames a completed sibling file
+  over the pin, then warns when it replaced one.
 - `unpin` deletes from `pinned/` and `rm` from `sessions/`. Neither touches the
   other shelf or the workspace.
 - `saved/` held the named saves from before pins, and nothing writes it any
@@ -112,8 +113,9 @@ leaves scoring alone keeps the stamp, so its history stays comparable.
   those measurements. Reads and appends report outdated or malformed records
   with their byte offset. A newer format also fails both operations.
 - A record carries the stamp's id, an FNV-1a hash of the serialized stamp. The
-  full stamp is written once, before the first session under it, so concurrent
-  Neovims need no ordering. A duplicate stamp record from a race is harmless.
+  full stamp is written before its first session. Writers lock the log while
+  checking its tail, truncating an incomplete frame and appending. Readers
+  can use every whole frame while a write is in progress.
 - Lua never sees the id (LuaJIT has no 64-bit integers). The summary carries
   the current stamp's label, `scoring <N>·<id>` (`scoring_label`).
 - Sessions are never rescored: the log keeps no buffer text, and nothing reads
@@ -223,7 +225,7 @@ rows, optionally a span of display columns, with the cells to highlight.
 - `vf_stats_run` (`Journal::runDetail`) cuts a journal run's window again under
   the request's `sample_params` and returns it sliced as its search saw it
   (`Journal::sliceWindow`, shared with `evaluate`); `keys` are the sliced
-  `userSeq`, gj/gk approximated as in a session's `user_seq`. A session's id, a
+  `userSeq`, preserving resolved commands as in a session's `user_seq`. A session's id, a
   run without a slice, a deleted journal, or params that no longer cut that
   window are errors, which `ffi/stats.run` returns rather than raises.
 - `stats/query.run(row)` is the one lookup that differs by kind, and returns a

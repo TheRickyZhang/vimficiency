@@ -5,6 +5,26 @@
 local helpers = require("_helpers")
 local panel = require("vimficiency.explore.render.panel")
 
+test("two Explore tabs can open the same result and their settings independently", function()
+  local flow = require("explore._helpers")
+  local explore = require("vimficiency.explore")
+  flow.open_scenario_flow("same", "basic_insert", function()
+    local first = flow.current_view()
+    first.header_handlers.open_settings()
+    local first_panel = vim.api.nvim_get_current_buf()
+    explore.open("same", first.result)
+    local second = flow.current_view()
+    flow.wait_for("second Explore plan", function() return second.view_id ~= nil end)
+    second.header_handlers.open_settings()
+    assert_true(panel.is_open(first) and panel.is_open(second))
+    assert_true(first_panel ~= vim.api.nvim_get_current_buf())
+    explore.cancel()
+    assert_true(vim.wait(1000, function() return not vim.api.nvim_tabpage_is_valid(second.scratch.tab) end))
+    assert_true(panel.is_open(first))
+    vim.api.nvim_set_current_win(first.scratch.win)
+  end)
+end)
+
 local function make_view()
   -- Anchor window for the panel's split. Use a regular scratch buffer
   -- so the vsplit lands in a predictable layout.

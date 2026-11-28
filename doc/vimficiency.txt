@@ -1,4 +1,4 @@
-*vimficiency.txt*  *vimficiency*       For Neovim >= 0.11       Last change: 2026 November 26
+*vimficiency.txt*  *vimficiency*     For Neovim with CmdAtom    Last change: 2026 November 28
 
 ==============================================================================
 Table of Contents                              *vimficiency-table-of-contents*
@@ -89,7 +89,7 @@ outlined here:
                Manual end                     Auto end (idle trigger)
   ------------ ------------------------------ ----------------------------
   Manual start Mark — :Vimfy start <alias>,   Watch — :Vimfy watch <alias>
-               :Vimfy finish <alias>          
+               :Vimfy finish <alias>
 
   Auto start   Recall — :Vimfy recall N /     Suggest — fires on its own
                recall Ns                      while you edit
@@ -396,11 +396,10 @@ the optimal by a configurable margin. Because it runs the optimizer, it’s
 idle-gated on `cost.ms` — the check only runs at micro-pauses between
 commands, not on every command.
 
+Suggest starts one background search at a time. If an idle timer expires during
+Insert or Visual mode, its search ends at the last observed Normal-mode action
+in the window. A window with no such action is skipped.
 
-  **v1 caveat.** Cost runs the optimizer synchronously on the idle tick. With
-  `idle.ms = 3000` and `cost.ms = 300` armed together a 3s pause will re-run the
-  analyzer every 300ms until the cooldown elapses. Acceptable for v1; the ADR
-  describes a debounced-subprocess plan if this shows up as a measured cost.
 
 DEDUP
 
@@ -621,26 +620,30 @@ Minimal setup:
 
 Unknown keys produce a loud warning at setup — typos don’t silently no-op.
 
+Calling `setup()` again replaces the configuration. Invalid optimizer overrides
+are reported before it takes effect. A successful reload cancels pending
+in-process searches and closes Explore tabs, including their undo history.
+Reopen Explore to start a plan with the new settings.
+
 
 SEARCH AND PERFORMANCE
 
-The optimizer runs **synchronously on Neovim’s main thread**, so each run
-blocks the editor until it returns. These knobs bound how much work a run does
-— reach for them first if Suggest or interactive Explore ever feels laggy.
-All are optional and default as shown.
+Finish, Recall, and Watch run the optimizer on Neovim’s main thread. Suggest
+and Explore’s opening search run on workers. These settings bound the work
+for both paths.
 
   ------------------------------------------------------------------------
   Field                Default                   Meaning
   -------------------- ------------------------- -------------------------
-  MAX_SEARCH_LINES     500                       Hard ceiling on the
-                                                 analyzed slice height. A
-                                                 region taller than this
-                                                 is skipped entirely
-                                                 instead of analyzed — the
-                                                 strongest guard against a
-                                                 runaway search. Lower it
-                                                 to cap worst-case
-                                                 latency.
+  MAX_SEARCH_LINES     500                       Maximum distance in rows
+                                                 from the first padded row
+                                                 to the last. A limit of
+                                                 500 admits 501 rows.
+                                                 Suggest skips an
+                                                 oversized window. Finish
+                                                 and Watch discard an
+                                                 oversized capture and
+                                                 report why.
 
   SLICE_PADDING        5                         Context lines included
                                                  above and below the
@@ -905,8 +908,9 @@ each owns its own timer and cooldown, configured under its own key.
   watch.cooldown_ms /           Minimum time between consecutive fires.
   auto_suggest.cooldown_ms      Safety rail for low idle.ms.
   -----------------------------------------------------------------------
-"Real command" excludes cmdline input and Vimfy admin actions, so `:Vimfy`
-commands and `<Cmd>Vimfy`-routed bindings don’t reset the idle timer.
+Each delivered command atom resets the idle timer, including an inert `:Vimfy`
+command. Watch listens to its own window. An idle finish uses the last observed
+Normal-mode action, even if you have started typing another command.
 
 A bare `ms` inside any trigger object universally means "idle threshold" —
 fire only after N ms of no activity. `keys.every` is the one exception: it
@@ -971,8 +975,8 @@ GLOBAL WEIGHTS (WEIGHTS) ~
         key_weight         = 1.0,   -- baseline per-keystroke cost
         same_finger_weight = 1.0,   -- penalty for two different keys on one finger
         same_key_weight    = 1.0,   -- penalty for the same key twice
-        alt_hand_weight    = 1.0,   -- bonus for alternating hands
-        good_roll_weight   = 1.0,   -- bonus for inward rolls
+        alt_hand_weight    = 0.0,   -- added cost for alternating hands
+        good_roll_weight   = 0.0,   -- added cost for inward rolls
         bad_roll_weight    = 1.0,   -- penalty for outward rolls
       },
     })
@@ -981,10 +985,10 @@ GLOBAL WEIGHTS (WEIGHTS) ~
 
 PER-KEY BASE COST AND FINGER/HAND ASSIGNMENT (KEYS) ~
 
-Each of the 61 keys on the modeled layout has `{hand, finger, base_cost}`.
-Default is QWERTY; override specific keys to retune for your own layout. (A
-fuller "layout file" API is planned — for now, override the key table entries
-directly by index.)
+Each physical key has `{hand, finger, base_cost}`. The default layout is
+`UNIFORM`. Set `default_keyboard = 2` for QWERTY or `default_keyboard = 3` for
+Colemak-DH to use their finger assignments. (A fuller "layout file" API is
+planned — for now, override the key table entries directly by index.)
 
 
 COUNT-PENALTY OVERRIDES (COUNT_PENALTY_OVERRIDES) ~
@@ -1003,7 +1007,7 @@ PLANNED TOPICS FOR THIS PAGE
 - When to reach for `count_penalty_overrides` vs. `weights`
 
 Until these are written, `:Vimfy config` is the authoritative surface, and the
-C++ source (`cpp/effort_model.*`) is the spec.
+calculation lives in `src/Effort/RunningEffort.cpp`.
 
 
 ==============================================================================
@@ -1097,7 +1101,8 @@ Which aliases a subcommand accepts:
 
   recall                    N or Ns.
 
-  close                     Any alias.
+  close                     An alias for a session that is still
+                            capturing.
 
   view / explore / pin      Any alias or a filename (memory first, then
                             pins, then saved sessions).
@@ -1163,7 +1168,7 @@ list cursor without leaving insert mode; `<CR>` opens the current entry;
 
 - `<CR>` — on either pane, opens it as `:Vimfy view` does: a finished
     session on Active, the pin on Pinned.
-- `d` — on Active, discards the session (equivalent to `:Vimfy close`);
+- `d` — on Active, discards the selected workspace record, including a finished one;
     on Pinned, unpins (equivalent to `:Vimfy unpin`).
 - `r` / `y` — on Pinned, renames/duplicates the file. On Active, renames
     the named alias / registers a duplicate finished record under a new
@@ -1558,8 +1563,8 @@ you want to show a colleague.
 
 - **Needs Neovim nightly (0.13-dev).** Capture runs off the `CmdAtom` event;
     `setup()` raises on older Neovim.
-- **Screen-line motions.** The optimizer approximates `gj`/`gk` as `j`/`k`. The
-    recorded pane shows the cursor position Neovim observed.
+- **Screen-line motions.** Capture preserves `gj` and `gk`. The optimizer
+    searches for ways to reach the observed position using the motions it models.
 - **Multi-buffer edits** aren’t supported within a single session. If you
     finish a session while a different buffer is focused, it is rejected. Transient
     window changes (floating pickers, temporary splits) are fine — the session

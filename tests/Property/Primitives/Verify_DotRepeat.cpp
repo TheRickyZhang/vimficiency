@@ -1,8 +1,7 @@
 // Primitive-level oracle property test for `.` (dot repeat). Performs an
 // edit, navigates by a controlled amount that won't trigger `:normal!`'s
 // abort-on-motion-failure, then `.` — and checks the final state matches
-// Neovim. Pins the contract for `Edit::applyEdit`'s `lastEditCmd` storage +
-// parse round-trip.
+// Neovim, including the typed part of a completed insert or change.
 //
 // `:normal!` aborts the rest of the sequence at the first failed motion
 // (e.g. `j` at the last line, `x` on an empty line), so the inputs are
@@ -42,14 +41,15 @@ auto DotRepeatSpecDomain() {
   return fuzztest::StructOf<DotRepeatSpec>(
       DotLineDomain(12, 16),
       fuzztest::InRange<int>(4, 11),
-      fuzztest::InRange<int>(0, 8));
+      fuzztest::InRange<int>(0, 12));
 }
 
 string dotEditCommand(int kind) {
-  static constexpr array<string_view, 9> commands = {
+  static constexpr array<string_view, 13> commands = {
       "x",
       "dw", "dW", "de", "dE",
       "db", "dB", "dge", "dgE",
+      "iXZ<Esc>", "aQ<Esc>", "2iX<Esc>", "sR<Esc>",
   };
   return string(commands[clamp(kind, 0, static_cast<int>(commands.size()) - 1)]);
 }

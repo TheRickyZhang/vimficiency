@@ -8,6 +8,28 @@ return function(ctx)
 
   return {
   {
+    name = "externally closed replay releases its focused buffers and the next View returns to its own source",
+    run = function(next)
+      with_replay({ "w", "$" }, { "one two" }, function()
+        sim.focus(2)
+        local saved = sim._debug_get_focus_state().saved_entries
+        vim.cmd("tabclose")
+        for _, entry in ipairs(saved) do
+          assert_true(not vim.api.nvim_buf_is_valid(entry.buf), "old replay buffer released")
+        end
+        vim.cmd("tabnew")
+        local source = vim.api.nvim_get_current_win()
+        sim.simulate_compare({ "one two" }, 0, 0, {
+          user = { recording = { row = 0, col = 0, mode = "n", steps = {} } }, suggestions = {},
+        })
+        assert_true(sim.current_pane() ~= nil, "next replay open")
+        helpers.feed("q")
+        assert_eq(vim.api.nvim_get_current_win(), source, "q returns to the new source")
+        vim.cmd("tabclose")
+      end, next)
+    end,
+  },
+  {
     name = "simulate keeps finished suggestion rendered while user pane continues",
     run = function(next)
       local lines = {

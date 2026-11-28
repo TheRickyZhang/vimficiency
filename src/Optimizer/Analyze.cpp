@@ -17,25 +17,6 @@ import vf.Types.NavContext;
 
 using namespace std;
 
-namespace {
-
-void replaceAll(string& text, string_view from, string_view to) {
-  for (size_t at = text.find(from); at != string::npos; at = text.find(from, at + to.size())) {
-    text.replace(at, from.size(), to);
-  }
-}
-
-// Screen-line motions are not simulated, so they are costed as the line motions
-// they equal on unwrapped text.
-string approximateScreenMotions(string_view userSeq) {
-  string out(userSeq);
-  replaceAll(out, "gj", "j");
-  replaceAll(out, "gk", "k");
-  return out;
-}
-
-}  // namespace
-
 bool isScreenLineMotion(string_view keys) {
   const size_t digits = keys.find_first_not_of("0123456789");
   if (digits == string_view::npos) return false;
@@ -103,7 +84,7 @@ SearchSlice sliceSearch(
   slice.ends.endRow -= paddedBegin;
   slice.hasLinesAbove = paddedBegin > 0;
   slice.hasLinesBelow = paddedInitialEnd <= initialLines.lastLine();
-  slice.userSeq = approximateScreenMotions(userSeq);
+  slice.userSeq = userSeq;
   slice.userTyped = userTyped;
   return slice;
 }
@@ -141,7 +122,7 @@ AnalyzeOutput analyze(const SearchInputs& in, int resultsCalculated,
 
     const LandingNavResult navigated =
         opt.optimize(in.initialLines, in.initialPos, in.goalPos, navParams,
-                     in.userSeq, in.boundary, in.navContext, control);
+                     in.userTyped, in.boundary, in.navContext, control);
     const vector<LandingResult>& navResults = navigated.getResults();
     out.stopReason = navigated.getStats().stopReason();
 
@@ -160,7 +141,7 @@ AnalyzeOutput analyze(const SearchInputs& in, int resultsCalculated,
     compParams.transform.indent = in.indent;
     const CompositionResult composed = opt.optimize(
         in.initialLines, in.initialPos, in.goalLines, in.goalPos, compParams,
-        in.userSeq, in.boundary, in.navContext, control);
+        in.userTyped, in.boundary, in.navContext, control);
     out.results = composed.getResults();
     out.diffs = composed.getDiffs();
     const CompositionSearchStats& stats = composed.getStats();

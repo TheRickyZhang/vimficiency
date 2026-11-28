@@ -90,24 +90,23 @@ end
 
 M.FORMAT_VERSION = 2
 
---- `flags` "wx" fails with `EEXIST` instead of replacing. A file that could not
---- be written whole is removed.
----@param path string
 ---@param result VF.Session.Result
----@param flags "w"|"wx"
----@return string|nil err
----@return string|nil code
-local function write(path, result, flags)
-  local fd, open_err, code = vim.uv.fs_open(path, flags, tonumber("644", 8))
-  if not fd then return open_err, code end
+local function encode(result)
   local versioned = vim.tbl_extend("error", result, { version = result.recording and M.FORMAT_VERSION or 1 })
   versioned.query = nil
-  local data = encode_pretty(versioned) .. "\n"
+  return encode_pretty(versioned) .. "\n"
+end
+
+---@param fd integer
+---@param path string
+---@param data string
+---@return string|nil err
+local function write(fd, path, data)
   local written, write_err = vim.uv.fs_write(fd, data)
-  vim.uv.fs_close(fd)
-  if written ~= #data then
+  local closed, close_err = vim.uv.fs_close(fd)
+  if written ~= #data or not closed then
     vim.uv.fs_unlink(path)
-    return write_err or ("short write to " .. path)
+    return write_err or close_err or ("short write to " .. path)
   end
 end
 
@@ -120,11 +119,17 @@ end
 ---@return string|nil err
 function M.save_new(base, result)
   vim.fn.mkdir(M.dir("sessions"), "p")
+  local data = encode(result)
   local stem = base .. "-" .. os.date("%Y%m%d-%H%M%S", result.finished_wall_epoch)
   local filename, taken = stem, 1
   while true do
-    local err, code = write(path_of("sessions", filename), result, "wx")
-    if not err then return filename, nil end
+    local path = path_of("sessions", filename)
+    local fd, err, code = vim.uv.fs_open(path, "wx", tonumber("644", 8))
+    if fd then
+      local write_err = write(fd, path, data)
+      if write_err then return nil, write_err end
+      return filename, nil
+    end
     if code ~= "EEXIST" then return nil, err end
     taken = taken + 1
     filename = stem .. "-" .. taken
@@ -138,8 +143,16 @@ function M.write_pin(filename, result)
   vim.fn.mkdir(M.dir("pinned"), "p")
   local path = path_of("pinned", filename)
   local existed = vim.fn.filereadable(path) == 1
-  local err = write(path, result, "w")
+  local data = encode(result)
+  local fd, temp = vim.uv.fs_mkstemp(path .. ".XXXXXX")
+  if not fd then error(temp, 0) end
+  local err = write(fd, temp, data)
   if err then error(err, 0) end
+  local renamed, rename_err = vim.uv.fs_rename(temp, path)
+  if not renamed then
+    vim.uv.fs_unlink(temp)
+    error(rename_err, 0)
+  end
   if existed then
     vim.notify("vimfy: replaced the pin [" .. filename .. "]", vim.log.levels.WARN)
   end

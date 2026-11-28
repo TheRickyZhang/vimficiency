@@ -18,7 +18,13 @@ local function common_prefix_len(a, b)
   while len < limit and a:sub(len + 1, len + 1) == b:sub(len + 1, len + 1) do
     len = len + 1
   end
-  return len
+  local byteidx = vim.o.delcombine and vim.fn.byteidxcomp or vim.fn.byteidx
+  local function boundary(text)
+    if len == #text then return len end
+    text = text:gsub("%z", "\n")
+    return byteidx(text, vim.fn.charidx(text, len, vim.o.delcombine))
+  end
+  return math.min(boundary(a), boundary(b))
 end
 
 ---@return VF.Explore.InsertContinuation
@@ -37,8 +43,10 @@ end
 ---@param typed_so_far string
 ---@return VF.Explore.InsertContinuation
 function M.plan(literal_target, typed_so_far)
+  -- Vimscript string functions represent an embedded NUL in a buffer line as NL.
+  local typed_chars = typed_so_far:gsub("%z", "\n")
   local prefix_len = common_prefix_len(literal_target, typed_so_far)
-  local backspace_count = #typed_so_far - prefix_len
+  local backspace_count = vim.fn.strchars(typed_chars:sub(prefix_len + 1), not vim.o.delcombine)
   local literal_suffix = literal_target:sub(prefix_len + 1)
   local chunks = {}
   for _ = 1, backspace_count do

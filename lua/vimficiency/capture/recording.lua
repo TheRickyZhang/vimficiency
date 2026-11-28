@@ -19,7 +19,7 @@ local history = require("vimficiency.capture.buffer_history")
 ---@field steps VF.Replay.Step[]
 
 ---@class (exact) VF.Capture.Recording
----@field capture fun(active: VF.Session.Active, initial: string[], final: VF.BufferState): VF.Replay.Recording, integer, integer
+---@field capture fun(active: VF.Session.Active, atoms: VF.Atom[], initial: string[], final: VF.BufferState|VF.Session.CompletedEndState): VF.Replay.Recording, integer, integer
 ---@field localize fun(recording: VF.Replay.Recording, above: integer)
 ---@field endpoints fun(result: VF.Session.Viewable): VF.Replay.Recording
 local M = {}
@@ -35,7 +35,7 @@ function M.localize(recording, above)
   end
 end
 
-function M.capture(active, initial, final)
+function M.capture(active, atoms, initial, final)
   local start = active.start_state
   local recording = { row = start.row, col = start.col, mode = start.mode, steps = {} }
   local steps = recording.steps
@@ -54,20 +54,20 @@ function M.capture(active, initial, final)
   end
   local seq = active.start_seq
   if seq then
-    local final_seq = history.mark(active.buf)
+    local final_seq = final.seq or history.mark(active.buf)
     local keys, typed = {}, {}
     local first = 1
-    for i, atom in ipairs(active.atoms) do
+    for i, atom in ipairs(atoms) do
       keys[#keys + 1] = atom.keys
       typed[#typed + 1] = atom.typed
-      local next_atom = active.atoms[i + 1]
+      local next_atom = atoms[i + 1]
       if not next_atom or not atom.tick or atom.tick ~= next_atom.tick then
         local mark = assert(atom.mark)
         local deltas, min_height = history.changes(active.buf, seq, mark.seq)
         min_height = math.min(min_height, height)
         append(table.concat(keys), table.concat(typed), mark.view, deltas)
         for j = first, i do
-          for _, row in ipairs(active.atoms[j].visited_rows or {}) do
+          for _, row in ipairs(atoms[j].visited_rows or {}) do
             above = math.min(above, row)
             below = math.min(below, math.max(0, min_height - row - 1))
           end
@@ -82,7 +82,7 @@ function M.capture(active, initial, final)
     end
   else
     local keys, typed = {}, {}
-    for i, atom in ipairs(active.atoms) do keys[i], typed[i] = atom.keys, atom.typed end
+    for i, atom in ipairs(atoms) do keys[i], typed[i] = atom.keys, atom.typed end
     append(table.concat(keys), table.concat(typed), final, { history.difference(initial, final.lines) })
   end
   return recording, above, below

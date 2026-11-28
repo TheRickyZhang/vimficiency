@@ -89,8 +89,8 @@ named-session listener surfaces it in the drop notice.
 ## Pressed keys
 
 `atom.typed` is what the user physically pressed for the atom, where
-`atom.keys` labels what ran. Scoring uses `typed` for the user's effort and
-`keys` for the search bound. View uses the recorded states (`dev/decisions.md`).
+`atom.keys` labels what ran. Scoring uses `typed` for both the user's effort and
+the search bound. View uses the recorded states (`dev/decisions.md`).
 
 Neovim has no single source of them (measured on 0.13-dev-2069).
 `vim.on_key`'s `typed` is exact for every key the main loop reads, but skips
@@ -182,8 +182,9 @@ A pending range that disagrees with the buffer's line count is replaced by the
 whole buffer. Deleting every line is the known case: Neovim reports zero lines
 left while the buffer shows one empty line.
 
-Records and the mark are per buffer: an atom extends only the records of its
-own buffer, and an abort reseeds the mark from the post-abort state so the next
+Each buffer holds a forward chain of atoms. Active Recall records point to
+their first atom and read through the current tail when the search starts.
+An abort reseeds the mark from the post-abort state so the next
 record starts at the next full burst. A reload or unload drops active Recall
 windows. Mark and Watch retain their earlier observations and pick up the
 replacement text at the next mark.
@@ -311,11 +312,13 @@ The library keeps every samples file it has read in memory, as `Stats::Run`s
 that shrank or no longer starts with the same record is read again.
 
 Rollup takes an exclusive lock on the journal. An open writer holds a shared
-lock until close. Once the journal has been idle for `journal.keep_days` and
-its samples cover it under the current params, the sampler reduces them per
+lock until close. Samples cover bytes through the last readable record.
+Once the journal has been idle for `journal.keep_days` and
+its samples cover the whole file under the current params, the sampler reduces them per
 local day, window size, nav/edit and outcome (`Stats::RunTotals`,
-`src/Stats/Rollup.cppm`) into a `vf.journal.Rollup` appended to `rollup.vfr`,
-then the journal and its samples are deleted. Rollups merge exactly, so the
+`src/Stats/Rollup.cppm`) into a `vf.journal.Rollup`. The sampler trims an
+incomplete final frame from `rollup.vfr` under the sampler lock, appends
+the rollup and flushes it before deleting the journal and its samples. Rollups merge exactly, so the
 summary feeds them and samples through one reduction. They keep the params they
 were scored under and are never rescored: the stats count them under any params
 unless `current_only`, which counts other params' rollups in `hidden_runs`.

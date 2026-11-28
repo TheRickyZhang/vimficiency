@@ -538,8 +538,8 @@ CompositionResult CompositionOptimizer::optimize(
 
   // Only the search is declined; the plan still travels (stored session diffs
   // and the explore view read it).
-  if (ctx.totalEdits() > 16) {
-    debug("Cannot support more than 16 edits");
+  if (ctx.totalEdits() > MAX_PLANNED_EDITS) {
+    debug("Too many planned edits:", ctx.totalEdits());
     return buildCompositionResult({}, initialLines, goalPos, ctx);
   }
 
@@ -573,8 +573,8 @@ CompositionTraceResult CompositionOptimizer::optimizeWithEditSpans(
                                params, config, nullptr, control);
   if (ctx.aborted) return {};
 
-  if (ctx.totalEdits() > 16) {
-    debug("Cannot support more than 16 edits");
+  if (ctx.totalEdits() > MAX_PLANNED_EDITS) {
+    debug("Too many planned edits:", ctx.totalEdits());
     return {buildCompositionResult({}, initialLines, goalPos, ctx), {}};
   }
 

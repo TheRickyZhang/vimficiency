@@ -17,4 +17,7 @@ struct InterpreterReplayResult {
 InterpreterReplayResult applyUserSequence(
     Lines lines, CursorPos cursor, std::string_view sequence, const IndentOptions& options = {});
 
+InterpreterReplayResult applyUserActions(
+    Lines lines, CursorPos cursor, std::span<const std::string> actions, const IndentOptions& options = {});
+
 }  // export

@@ -38,8 +38,7 @@ string journalOf(int atoms) {
 
 // Eight atoms moving over and deleting from rows 10 and 11 of twenty, so a
 // slice cuts rows off both ends. The filetype changes from cpp to lua in the
-// tick of atom 3. Atom 2 is a `gj` that crossed a line, which the search
-// scores as `j`.
+// tick of atom 3. Atom 2 is a `j` press mapped to `gj` that crossed a line.
 string editedJournal() {
   vector<string> lines;
   for (int i = 0; i < 20; i++) lines.push_back(format("line {} of the text", i));
@@ -192,6 +191,45 @@ TEST_F(JournalSamplerTest, AnUnchangedJournalIsNotSampledAgain) {
 
   EXPECT_EQ(run().evaluated, 0);
   EXPECT_EQ(readFile(dir / "a.samples"), before);
+}
+
+TEST_F(JournalSamplerTest, UnsupportedJournalsKeepTheirSourceAndSamples) {
+  JournalBuilder journal;
+  journal.header(1000, JOURNAL_FORMAT + 1).snapshot({"text"}).resync(0, 0);
+  writeFile(dir / "a.vfj", journal.bytes());
+  fs::last_write_time(dir / "a.vfj", fs::file_time_type::clock::now() - chrono::days(keepDays + 1));
+  vf::journal::SampleFile old;
+  auto& previous = *old.add_records()->mutable_params();
+  previous = params;
+  stampSampleParams(previous);
+  previous.set_samples_format(SAMPLES_FORMAT - 1);
+  old.add_records()->set_journal_size(journal.bytes().size());
+  writeFile(dir / "a.samples", old.SerializeAsString());
+
+  const auto result = run();
+  EXPECT_EQ(result.error, "");
+  EXPECT_EQ(result.rolledUp, 0);
+  EXPECT_EQ(readFile(dir / "a.vfj"), journal.bytes());
+  EXPECT_EQ(readFile(dir / "a.samples"), old.SerializeAsString());
+}
+
+TEST_F(JournalSamplerTest, PartialJournalTailWaitsForTheRestBeforeRetention) {
+  const string whole = journalOf(5);
+  writeFile(dir / "a.vfj", whole.substr(0, whole.size() - 1));
+  fs::last_write_time(dir / "a.vfj", fs::file_time_type::clock::now() - chrono::days(keepDays + 1));
+
+  auto partial = run();
+  ASSERT_EQ(partial.error, "");
+  EXPECT_EQ(partial.rolledUp, 0);
+  ASSERT_TRUE(fs::exists(dir / "a.vfj"));
+  EXPECT_EQ(records().back().journal_size(), ssize(journalOf(4)));
+
+  writeFile(dir / "a.vfj", whole);
+  fs::last_write_time(dir / "a.vfj", fs::file_time_type::clock::now() - chrono::days(keepDays + 1));
+  const auto complete = run();
+  EXPECT_EQ(complete.error, "");
+  EXPECT_EQ(complete.rolledUp, 1);
+  EXPECT_FALSE(fs::exists(dir / "a.vfj"));
 }
 
 TEST_F(JournalSamplerTest, AGrownJournalIsSampledFromItsNewPart) {
@@ -366,12 +404,12 @@ TEST_F(JournalSamplerTest, EverySampledRunIsSlicedAgainAsItWasScored) {
     ASSERT_TRUE(got.has_value()) << got.error();
 
     string typed;
-    string scored;
+    string resolved;
     for (const vf::stats::Command& command : sample.commands()) {
       typed += command.keys() == "gj" ? "j" : command.keys();
-      scored += command.keys() == "gj" ? "j" : command.keys();
+      resolved += command.keys();
     }
-    EXPECT_EQ(got->keys(), scored);
+    EXPECT_EQ(got->keys(), resolved);
     EXPECT_EQ(got->typed(), typed);
     EXPECT_EQ(got->filetype(), sample.first_atom() >= 4 ? "lua" : "cpp");
 

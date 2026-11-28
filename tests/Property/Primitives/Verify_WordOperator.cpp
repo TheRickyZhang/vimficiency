@@ -1,5 +1,5 @@
 // Primitive-level oracle property tests for word operator + motion commands:
-// `dw`, `dW`, `de`, `dE`, `db`, `dB`, `dge`, `dgE`, and their `c` counterparts.
+// `dw`, `dW`, `de`, `dE`, `db`, `dB`, `dge`, `dgE`, and counted `cw`/`cW`.
 //
 // This is where the recent hot-patch rounds concentrated — blank-prefix
 // linewise promotion (db/dB/dge/dgE), trailing-whitespace EOL stops (dw),
@@ -48,8 +48,6 @@ auto WordOpSpecDomain() {
 }
 
 string wordOpCommand(int kind) {
-  // c-variants excluded for now — they require Neovim's `ins_esc` autoindent-
-  // strip behavior we don't yet model. Re-add once that path is ported.
   static constexpr array<string_view, 8> commands = {
       "dw",  "dW",  "de",  "dE",  "db",  "dB",  "dge", "dgE",
   };
@@ -66,6 +64,13 @@ class VerifyWordOperator {
     OracleReplay::expectModelMatchesOracle(oracle_, lines, cursor, seq, "word operator primitive");
   }
 
+  void ChangeWordMatchesOracle(const vector<string>& input, int cursorIndex, int count, bool big) {
+    const Lines lines(input);
+    const CursorPos cursor = lines.cursorFromFlatIndexClamped(cursorIndex);
+    const string seq = (count == 1 ? "" : to_string(count)) + (big ? "cWX<Esc>" : "cwX<Esc>");
+    OracleReplay::expectModelMatchesOracle(oracle_, lines, cursor, seq, "change word and insert");
+  }
+
  private:
   NeovimOracle oracle_{};
 };
@@ -74,3 +79,9 @@ class VerifyWordOperator {
 
 FUZZ_TEST_F(VerifyWordOperator, WordOperatorMatchesOracle)
     .WithDomains(WordOpSpecDomain());
+
+FUZZ_TEST_F(VerifyWordOperator, ChangeWordMatchesOracle)
+    .WithDomains(WordOpLinesDomain(1, 4), fuzztest::InRange(0, 200),
+                 fuzztest::InRange(1, 5), fuzztest::Arbitrary<bool>())
+    .WithSeeds({{{".,  a"}, 0, 1, false}, {{"abc c a"}, 0, 2, false},
+                {{"a", "", "b  c"}, 0, 2, true}, {{" ", ""}, 0, 2, false}});

@@ -21,13 +21,11 @@ const char* COUNT_CLASS_NAMES[] = {
 #undef X
 };
 
-// What has been configured so far. Each applyConfig merges into it, then
-// `syncConfig` rebuilds the globals the optimizer reads.
 struct ConfigState {
   int defaultKeyboard = UNIFORM;
   ScoreWeights weights;
   std::array<KeyInfo, KEY_COUNT> keys{};
-  int shiftwidth = -1;
+  int shiftwidth = 8;
   bool useCountPenaltyOverrides = false;
   CountPenaltyOverrideTable countPenaltyOverrides{};
 };
@@ -43,9 +41,8 @@ void syncConfig() {
     g_config_internal = Config::colemakDh();
     break;
   case UNIFORM:
-    g_config_internal = Config::uniform();
-    break;
   case NONE:
+    g_config_internal = Config::uniform();
     break;
   }
 
@@ -56,10 +53,7 @@ void syncConfig() {
     if (src.hand != Hand::None) g_config_internal.keyInfo[i] = src;
   }
 
-  // Older requests have no tabstop. Their fallback uses the default of eight.
-  if (g_config_state.shiftwidth >= 1) {
-    VimOptions::shiftwidthRef() = g_config_state.shiftwidth;
-  }
+  VimOptions::shiftwidthRef() = g_config_state.shiftwidth;
 
   auto& runtimeOptions = globalRuntimeOptions();
   runtimeOptions.useCountPenaltyOverrides = g_config_state.useCountPenaltyOverrides;
@@ -87,17 +81,24 @@ Expected<int> countClassIndex(const vf::config::CountPenaltyOverride& override) 
 
 std::span<const char* const> countClassNames() { return COUNT_CLASS_NAMES; }
 
-Expected<void> applyConfig(std::string_view serialized) {
+Expected<void> applyConfig(std::string_view serialized, void (*beforeInstall)()) {
   const auto parsed = parseRequest<vf::config::Config>(serialized.data(), serialized.size());
   if (!parsed) return std::unexpected(parsed.error());
   const vf::config::Config& msg = *parsed;
 
-  ConfigState next = g_config_state;
+  ConfigState next;
 
   if (msg.has_default_keyboard()) next.defaultKeyboard = msg.default_keyboard();
   if (msg.has_shiftwidth()) next.shiftwidth = msg.shiftwidth();
+  if (next.defaultKeyboard < NONE || next.defaultKeyboard > COLEMAK_DH)
+    return unexpectedError("default_keyboard is outside the supported layouts");
+  if (next.shiftwidth < 0) return unexpectedError("shiftwidth must be non-negative");
 
   const vf::config::Weights& w = msg.weights();
+  if (!std::isfinite(w.key_weight()) || !std::isfinite(w.same_finger_weight()) ||
+      !std::isfinite(w.same_key_weight()) || !std::isfinite(w.alt_hand_weight()) ||
+      !std::isfinite(w.good_roll_weight()) || !std::isfinite(w.bad_roll_weight()))
+    return unexpectedError("weights must be finite");
   if (w.has_key_weight())         next.weights.key_weight = w.key_weight();
   if (w.has_same_finger_weight()) next.weights.same_finger_weight = w.same_finger_weight();
   if (w.has_same_key_weight())    next.weights.same_key_weight = w.same_key_weight();
@@ -109,6 +110,10 @@ Expected<void> applyConfig(std::string_view serialized) {
     if (key.key() < 0 || key.key() >= static_cast<int>(KEY_COUNT)) {
       return unexpectedError("Key index out of range: " + std::to_string(key.key()));
     }
+    if (key.hand() < 0 || key.hand() >= HAND_COUNT ||
+        key.finger() < 0 || key.finger() >= FINGER_COUNT)
+      return unexpectedError("Key hand or finger index out of range");
+    if (!std::isfinite(key.base_cost())) return unexpectedError("Key base_cost must be finite");
     next.keys[key.key()] = KeyInfo{
         .hand = static_cast<Hand>(key.hand()),
         .finger = static_cast<Finger>(key.finger()),
@@ -120,6 +125,9 @@ Expected<void> applyConfig(std::string_view serialized) {
     next.useCountPenaltyOverrides = true;
     next.countPenaltyOverrides = {};
     for (const vf::config::CountPenaltyOverride& override : msg.count_penalty_overrides()) {
+      if (!std::isfinite(override.base()) || !std::isfinite(override.count_slope()) ||
+          !std::isfinite(override.span_slope()))
+        return unexpectedError("Count penalty values must be finite");
       auto index = countClassIndex(override);
       if (!index) return std::unexpected(index.error());
       PartialCountPenaltyParams params;
@@ -135,6 +143,7 @@ Expected<void> applyConfig(std::string_view serialized) {
     next.useCountPenaltyOverrides = msg.use_count_penalty_overrides();
   }
 
+  if (beforeInstall) beforeInstall();
   g_config_state = next;
   syncConfig();
   return {};
@@ -142,7 +151,6 @@ Expected<void> applyConfig(std::string_view serialized) {
 
 void resetConfig() {
   g_config_state = {};
-  VimOptions::shiftwidthRef() = 8;
   syncConfig();
 }
 
@@ -151,6 +159,7 @@ std::string describeConfig() {
 
   oss << "=== Config Debug ===\n";
   oss << "default_keyboard: " << g_config_state.defaultKeyboard << "\n";
+  oss << "shiftwidth: " << VimOptions::shiftwidth() << "\n";
   oss << "\n--- Weights (configured) ---\n";
   oss << "key_weight: " << g_config_state.weights.key_weight << "\n";
   oss << "same_finger_weight: " << g_config_state.weights.same_finger_weight << "\n";

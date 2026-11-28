@@ -27,17 +27,18 @@ function M.has_callback(raw)
   return raw:find(K_LUA, 1, true) ~= nil or raw:find(K_COMMAND, 1, true) ~= nil
 end
 
---- True for any mouse event token (clicks, drags, releases, wheel, move).
---- These arrive as `<...>` names that the C++ tokenizer does not recognize,
---- so they would otherwise be costed character-by-character.
+local function mouse_token(token)
+  return token:find("Mouse", 1, true) or token:find("ScrollWheel", 1, true)
+    or token:find("Drag", 1, true) or token:find("Release", 1, true)
+end
+
 ---@param normalized string  output of `M.normalize`
 ---@return boolean
 function M.is_mouse(normalized)
-  if not normalized or normalized == "" then return false end
-  return normalized:find("Mouse") ~= nil
-    or normalized:find("ScrollWheel") ~= nil
-    or normalized:find("Drag") ~= nil
-    or normalized:find("Release") ~= nil
+  for token in normalized:gmatch("<[^<>]+>") do
+    if mouse_token(token) then return true end
+  end
+  return false
 end
 
 --- Drops mouse event tokens, which are not keys.
@@ -45,7 +46,7 @@ end
 ---@return string
 function M.without_mouse(normalized)
   return (normalized:gsub("<[^<>]+>", function(token)
-    if M.is_mouse(token) then return "" end
+    if mouse_token(token) then return "" end
   end))
 end
 

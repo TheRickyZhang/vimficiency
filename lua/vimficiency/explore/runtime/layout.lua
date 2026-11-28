@@ -26,11 +26,12 @@ function M.build(label, initial_lines, source_buf, source_win, indent)
   local scratch_tab = v.nvim_get_current_tabpage()
   local scratch_win = v.nvim_get_current_win()
   local tabnew_buf = v.nvim_get_current_buf()
+  local name = ("vimficiency://explore/%d/%s"):format(scratch_tab, label)
 
   -- undolevels = -1 disables Vim's native undo so the view is authoritative
   -- about state changes; the buffer itself stays modifiable so natural
   -- edit commands flow through unimpeded.
-  local scratch_buf = buf_window.create_scratch_buffer("vimficiency://explore/" .. label, {
+  local scratch_buf = buf_window.create_scratch_buffer(name, {
     undofile   = false,
     undolevels = -1,
     modifiable = true,
@@ -46,7 +47,7 @@ function M.build(label, initial_lines, source_buf, source_win, indent)
   local list_buf, list_win = buf_window.create_side_pane(
     scratch_win,
     "left",
-    "vimficiency://explore/" .. label .. "/recommendations",
+    name .. "/recommendations",
     { filetype = "vimficiency" })
 
   v.nvim_set_current_win(scratch_win)

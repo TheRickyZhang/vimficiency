@@ -10,7 +10,6 @@
 -- state use the preceding delivery's mark. See `dev/lua/atom-stream.md`.
 
 ---@class (exact) VF.AtomStream
----@field supported       fun(): boolean
 ---@field add_listener    fun(name: string, listener: fun(atom: VF.Atom, decision: VF.Atom.Decision)): boolean
 ---@field remove_listener fun(name: string)
 ---@field shutdown        fun()
@@ -62,7 +61,7 @@ local util = require("vimficiency.util")
 ---@return VF.Atom.Decision
 local function classify(atom_type, keys_raw, keys_norm, changed, moved)
   local replayable = keys_raw ~= nil and keys_raw ~= ""
-    and atom_type ~= "excmd" and not keynorm.is_mouse(keys_norm)
+    and atom_type ~= "excmd" and atom_type ~= "mouse" and not keynorm.is_mouse(keys_norm)
   if replayable then return "record" end
   return (changed or moved) and "abort" or "skip"
 end
@@ -114,12 +113,6 @@ local listener_by_name = {}
 local listener_count = 0
 local augroup = nil
 local autocmd_id = nil
-
---- True when the running Neovim exposes `##CmdAtom`.
----@return boolean
-function M.supported()
-  return vim.fn.exists("##CmdAtom") == 1
-end
 
 -- Vim prepends an additional 1 onto commands, which we want to drop for accurate replay and effort
 ---@param s string

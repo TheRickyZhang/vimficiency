@@ -193,27 +193,21 @@ local function render_tags_inplace(active)
   end
 end
 
----Number of display cells in a UTF-8 string (superscripts and ASCII both 1).
-local function display_width(text)
-  local width = 0
-  for _ in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do width = width + 1 end
-  return width
-end
-
 ---Build one virt_line of tag chunks for the recs landing on `row`. Rank-
 ---first placement — higher-ranked tags claim columns first; lower-ranked
 ---ones get hidden on overlap. `placed_out` (optional) collects items that
 ---actually made it onto the line, so callers can filter the landing-
 ---highlight pass to match.
-local function build_row_tag_line(items, placed_out)
+local function build_row_tag_line(win, items, placed_out)
   table.sort(items, function(a_, b_) return item_rank(a_) < item_rank(b_) end)
 
   local claimed = {}
   local placed = {}
   for _, item in ipairs(items) do
     local tag_text = sequence_display.inline(item.text)
-    local start_col = item.landing.col
-    local width = display_width(tag_text)
+    local landing = item.landing
+    local start_col = vim.fn.virtcol({ landing.row + 1, landing.col + 1 }, true, win)[1] - 1
+    local width = vim.fn.strdisplaywidth(tag_text)
 
     local overlap = false
     for c = start_col - 1, start_col + width do
@@ -250,7 +244,7 @@ local function render_tags_virt_lines(active, above)
   local num_lines = v.nvim_buf_line_count(active.scratch.buf)
   for row = 0, num_lines - 1 do
     local items = by_row[row]
-    local chunks = (items and #items > 0) and build_row_tag_line(items, placed_items)
+    local chunks = (items and #items > 0) and build_row_tag_line(active.scratch.win, items, placed_items)
                                            or { { "", "Normal" } }
     v.nvim_buf_set_extmark(active.scratch.buf, tags_ns, row, 0, {
       virt_lines = { chunks },

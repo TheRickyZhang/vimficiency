@@ -26,12 +26,13 @@ VFByteSlice vf_debug_config();                                      // vf.Text
 VFByteSlice vf_get_warnings();                                      // vf.Text
 
 // vf.search (AnalyzeExports.cpp)
-VFByteSlice vf_build_search_request(const char* request, size_t request_len); // BuildSearchRequest -> SearchRequest
+VFByteSlice vf_build_search_request(const char* request, size_t request_len); // BuildSearchRequest -> BuildSearchResult
 VFByteSlice vf_analyze(const char* request, size_t request_len);              // AnalyzeRequest -> AnalyzeResult
 VFByteSlice vf_analyze_start_async(const char* request, size_t request_len);  // AnalyzeRequest -> vf.JobHandle
 VFByteSlice vf_analyze_poll(int job_id);                                      // AnalyzeResult
 int vf_analyze_cancel(int job_id);
 VFByteSlice vf_get_optimizer_defaults();                                      // OptimizerDefaults
+VFByteSlice vf_validate_optimizer_overrides(const char* request, size_t request_len); // vf.Text -> vf.Empty
 
 // vf.session (UtilityExports.cpp)
 VFByteSlice vf_tokenize_movements(const char* request, size_t request_len);     // SequenceRequest -> Tokens

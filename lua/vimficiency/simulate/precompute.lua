@@ -30,19 +30,13 @@ local function is_plain_insert_entry(token_text)
   return PLAIN_INSERT_ENTRY[bare_command(token_text)] == true
 end
 
----@param token_text string
----@return string
-local function change_mode(token_text)
-  return bare_command(token_text):sub(1, 1) == "R" and "R" or "i"
-end
-
 --- Precompute replay snapshots by feeding tokens through a hidden probe window.
 ---@param tokens VF.Sequence.Token[]
 ---@param lines string[]
 ---@param row integer 0-indexed
 ---@param col integer 0-indexed
 ---@param should_cancel fun(): boolean
----@param on_done fun(states: VF.Replay.Snapshot[])
+---@param on_done fun(states: VF.Replay.Snapshot[], failed_change: integer?)
 ---@param indent VF.IndentOptions?
 function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
   local saved_win = v.nvim_get_current_win()
@@ -80,6 +74,14 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
 
   ---@type VF.Replay.Snapshot[]
   local states = {}
+  local failed_change
+  local entered_mode
+  v.nvim_create_autocmd("InsertEnter", {
+    buffer = buf,
+    callback = function()
+      entered_mode = vim.v.insertmode == "i" and "i" or "R"
+    end,
+  })
 
   ---@param state VF.Replay.Snapshot
   local function apply_probe_snapshot(state)
@@ -149,14 +151,22 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
       local base = snap()
       local entry_token = tokens[start_i]
       local parts = { entry_token.text }
-      local mode = change_mode(entry_token.text)
+      entered_mode = nil
 
       if is_plain_insert_entry(entry_token.text) then
         feed_and_yield(v.nvim_replace_termcodes(entry_token.text, true, true, true),
           entry_token)
         table.insert(states, snap())
       else
-        table.insert(states, replay_from(base, table.concat(parts), mode))
+        -- Synchronous feedkeys leaves Insert mode when typeahead drains.
+        local entry = replay_from(base, entry_token.text)
+        entry.mode = entered_mode or entry.mode
+        table.insert(states, entry)
+      end
+      local mode = states[#states].mode
+      if not capture_state.is_insert_mode(mode) then
+        failed_change = start_i
+        return #tokens + 1
       end
 
       local i = start_i + 1
@@ -215,7 +225,7 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
     end
     if coroutine.status(co) == "dead" then
       teardown()
-      on_done(states)
+      on_done(states, failed_change)
     else
       vim.defer_fn(step, 0)
     end

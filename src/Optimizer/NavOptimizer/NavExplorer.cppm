@@ -522,6 +522,10 @@ private:
 
     auto isAllowedEndpoint = [&](Pos indexedPos) {
       CursorPos localPos(indexedPos.line - off, indexedPos.col);
+      if constexpr (LT == LandingType::Paragraph) {
+        if (Forward && localPos.line == maxLineIndex() && boundary_.hasLinesBelow()) return false;
+        if (!Forward && localPos.line == 0 && boundary_.hasLinesAbove()) return false;
+      }
       return isValidLocalLandingPosition(localPos);
     };
     auto results = bufferIndex_.getClosestInRange<Forward>(

@@ -96,28 +96,30 @@ bool wordSkipChars(int cclass, bool forward, const Lines& lines, CursorPos& pos,
 // Deliberate divergence: Neovim's eol checks are `i >= 1`, so landing on the
 // NUL slot (inc == 2) also stops the last word there, and nv_wordcmd's
 // adjust_cursor then backs onto the last char inclusive. We test `i == 1` so
-// the scan keeps going and reports the line crossing instead; the interpreter
+// the scan keeps going and reports the line crossing instead unless the caller
+// requests the literal line end for exclusive operator resolution. The interpreter
 // (shouldStopAtEndOfLine) relies on seeing goalPos on the next line to apply
 // the "dw on last word of line doesn't take the newline" rule.
-bool fwdWordOperator(CursorPos& pos, const Lines& lines, bool big, int count) {
+bool fwdWordOperator(CursorPos& pos, const Lines& lines, bool big, int count, bool stopAtLineEnd) {
+  const auto atLineEnd = [stopAtLineEnd](int i) { return i == 1 || (stopAtLineEnd && i == 2); };
   while (--count >= 0) {
     int sclass = wordCharClassAt(lines, pos, big);
     bool lastLine = (pos.line == lines.lastLine());
     int i = inc(lines, pos);
-    if (i == -1 || (i == 1 && lastLine)) return false;
-    if (i == 1 && count == 0) return true;
+    if (i == -1 || (atLineEnd(i) && lastLine)) return false;
+    if (atLineEnd(i) && count == 0) return true;
 
     if (sclass != 0) {
       while (wordCharClassAt(lines, pos, big) == sclass) {
         i = inc(lines, pos);
-        if (i == -1 || (i == 1 && count == 0)) return true;
+        if (i == -1 || (atLineEnd(i) && count == 0)) return true;
       }
     }
 
     while (wordCharClassAt(lines, pos, big) == 0) {
       if (atEmptyLine(lines, pos)) break;
       i = inc(lines, pos);
-      if (i == -1 || (i == 1 && count == 0)) return true;
+      if (i == -1 || (atLineEnd(i) && count == 0)) return true;
     }
   }
   return true;
@@ -193,11 +195,13 @@ bool oneLeftCursor(CursorPos& pos) {
   return true;
 }
 
+}  // namespace
+
 // General port of end_word from textobject.c. Parameterized over `stop` and
 // `empty`. current_word uses (stop=true, empty=true); plain `e`/`E`/`de`/`dE`
 // use (stop=false, empty=false). nv_wordcmd sets stop=true only for `cw`→`ce`.
 bool endWord(CursorPos& pos, const Lines& lines, bool big, int count,
-             bool stop, bool empty) {
+             bool stopAtCurrentWord, bool stopAtEmptyLine) {
   while (--count >= 0) {
     int sclass = wordCharClassAt(lines, pos, big);
     if (inc(lines, pos) == -1) return false;
@@ -205,9 +209,9 @@ bool endWord(CursorPos& pos, const Lines& lines, bool big, int count,
     bool finished = false;
     if (wordCharClassAt(lines, pos, big) == sclass && sclass != 0) {
       if (wordSkipChars(sclass, true, lines, pos, big)) return false;
-    } else if (!stop || sclass == 0) {
+    } else if (!stopAtCurrentWord || sclass == 0) {
       while (wordCharClassAt(lines, pos, big) == 0) {
-        if (empty && atEmptyLine(lines, pos)) {
+        if (stopAtEmptyLine && atEmptyLine(lines, pos)) {
           finished = true;
           break;
         }
@@ -218,17 +222,9 @@ bool endWord(CursorPos& pos, const Lines& lines, bool big, int count,
       }
     }
     if (!finished) dec(lines, pos);
-    stop = false;
+    stopAtCurrentWord = false;
   }
   return true;
-}
-
-}  // namespace
-
-// Per Neovim's nv_wordcmd, `stop` is only true for the `cw`/`cW` → `ce`/`cE`
-// mapping. Plain `e`/`E` and operator-pending `de`/`dE` use stop=false.
-bool endWordOperator(CursorPos& pos, const Lines& lines, bool big, int count) {
-  return endWord(pos, lines, big, count, /*stop=*/false, /*empty=*/false);
 }
 
 // =============================================================================
@@ -271,78 +267,60 @@ void motionWForOperator(CursorPos& pos, const Lines& lines, bool big) {
   fwdWordOperator(pos, lines, big, 1);
 }
 
-void motionEForOperator(CursorPos& pos, const Lines& lines, bool big) {
-  endWordOperator(pos, lines, big, 1);
-}
-
-CurrentWordResult currentWord(CursorPos cursor, const Lines& lines,
-                              bool include, bool big) {
-  // Port of Vim's `current_word` (textobject.c). Returns the text object
-  // span as (start, cursor-at-end, inclusive). The caller converts that
-  // inclusive [start, cursor] range to a half-open CharRange.
-  //
-  // Empty cursor line: Vim's current_word doesn't have an explicit early
-  // return for this — it goes through the same path. `back_in_line` is a
-  // no-op (col is already 0), startPos = cursor. `(cls() == 0) == include`:
-  // empty line has cls=0 (NUL is class 0). For `iw` (include=false), this
-  // is `true == false` → false → take the `fwd_word` branch. For `aw`
-  // (include=true), it's `true == true` → end_word. We follow Vim's flow
-  // and let the algorithm produce whatever Vim's algorithm produces.
-
-  CurrentWordResult result;
-  result.ok = true;
-  result.inclusive = true;
-
-  // Step 1: Go to start of current word or white space.
+CurrentWordResult currentWord(CursorPos cursor, const Lines& lines, bool include,
+                              bool big, bool hasLinesAbove, bool hasLinesBelow, int count, int stopAtEndCol) {
   backInLine(cursor, lines, big);
-  CursorPos startPos = cursor;
-
-  // Step 2: Find the end of the text object.
-  bool curOnWhite = wordCharClassAt(lines, cursor, big) == 0;
+  CursorPos start = cursor;
   bool includeWhite = false;
-  if (curOnWhite == include) {
-    // (on white && include white) OR (on word && exclude white): find end of word
+  bool inclusive = true;
+  if ((wordCharClassAt(lines, cursor, big) == 0) == include) {
     if (!endWord(cursor, lines, big, 1, /*stop=*/true, /*empty=*/true)) {
-      // Match Vim's behavior on FAIL: cursor stays where endWord left it.
-      result.ok = false;
-      result.start = startPos;
-      result.end = cursor;
-      return result;
+      return {CHAR_RANGE_OUTSIDE_BOUNDARY, cursor};
     }
   } else {
-    // (on word && include white) OR (on white && exclude white): find next word start
-    fwdWordOperator(cursor, lines, big, 1);
-    // Vim: "If we end up in the first column of the next line (single char
-    // word), back up to end of the line."
-    if (cursor.col == 0) {
-      decl(lines, cursor);
-    } else {
+    bool advanced = fwdWordOperator(cursor, lines, big, 1, true);
+    if (cursor.col > 0) {
       oneLeftCursor(cursor);
-    }
-    if (include) {
-      includeWhite = true;
-    }
-  }
-
-  // Step 3: include_white extension — for "daw" on last word, extend start
-  // backward to include leading whitespace, but NOT indent at line start.
-  if (includeWhite &&
-      (wordCharClassAt(lines, cursor, big) != 0 ||
-       (cursor.col == 0 && !result.inclusive))) {
-    CursorPos savedEnd = cursor;
-    cursor = startPos;
-    if (oneLeftCursor(cursor)) {
-      backInLine(cursor, lines, big);
-      if (wordCharClassAt(lines, cursor, big) == 0 && cursor.col > 0) {
-        startPos = cursor;
+    } else if (advanced || !hasLinesBelow) {
+      if (decl(lines, cursor) == -1 && hasLinesAbove) {
+        return {CHAR_RANGE_OUTSIDE_BOUNDARY, start};
       }
     }
-    cursor = savedEnd;
+    // At an empty bottom row with more lines below, fwd_word crosses to the
+    // hidden row and decl returns to this empty row.
+    includeWhite = include;
   }
 
-  result.start = startPos;
-  result.end = cursor;
-  return result;
+  int selected = 1;
+  while (selected < count &&
+         (stopAtEndCol < 0 || (cursor.line == start.line && cursor.col + inclusive < stopAtEndCol))) {
+    if (incl(lines, cursor) == -1) return {CHAR_RANGE_OUTSIDE_BOUNDARY, cursor};
+    inclusive = true;
+    if (include != (wordCharClassAt(lines, cursor, big) == 0)) {
+      if (!fwdWordOperator(cursor, lines, big, 1, true) && selected + 1 < count &&
+          !(stopAtEndCol >= 0 && cursor.col >= stopAtEndCol)) {
+        return {CHAR_RANGE_OUTSIDE_BOUNDARY, cursor};
+      }
+      inclusive = oneLeftCursor(cursor);
+      if (!inclusive && hasLinesBelow && cursor.line == lines.lastLine()) {
+        return {CHAR_RANGE_OUTSIDE_BOUNDARY, cursor};
+      }
+    } else if (!endWord(cursor, lines, big, 1, true, true)) {
+      return {CHAR_RANGE_OUTSIDE_BOUNDARY, cursor};
+    }
+    ++selected;
+  }
+  if (includeWhite && (wordCharClassAt(lines, cursor, big) != 0 || !inclusive)) {
+    CursorPos prev = start;
+    if (oneLeftCursor(prev)) {
+      backInLine(prev, lines, big);
+      if (wordCharClassAt(lines, prev, big) == 0 && prev.col > 0) start = prev;
+    }
+  }
+
+  auto [begin, last] = std::minmax(start, cursor);
+  return {CharRange(begin, CursorPos(last.line, std::min(last.col + inclusive, lines.getSize(last.line)))),
+          {}, selected, inclusive};
 }
 
 // =============================================================================

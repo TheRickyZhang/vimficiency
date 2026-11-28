@@ -13,6 +13,7 @@ import vf.Interpreter.MovementInterpreter;
 import vf.Interpreter.SequenceParser;
 import vf.Optimizer.CompositionOptimizer.CompositionOptimizerParams;
 import vf.Optimizer.NavOptimizer.NavOptimizerParams;
+import vf.Optimizer.OptimizerParamOverrides;
 import vf.Optimizer.OptimizerParamsBase;
 import vf.Optimizer.TransformOptimizer.TransformOptimizerParams;
 import vf.Types.Lines;
@@ -53,6 +54,15 @@ void setDefault(vf::search::ParamDefault* out, double v) { out->set_number_value
 }  // namespace
 
 extern "C" {
+
+VFByteSlice vf_validate_optimizer_overrides(const char* request, size_t request_len) {
+  static string storage;
+  return guardedRequest<vf::Text>(storage, request, request_len, [](const vf::Text& text) -> ProtoResult {
+    auto overrides = logic::parseOverrides(text.text());
+    if (!overrides) return unexpected(overrides.error());
+    return proto(vf::Empty{});
+  });
+}
 
 VFByteSlice vf_tokenize_movements(const char* request, size_t request_len) {
   static string storage;

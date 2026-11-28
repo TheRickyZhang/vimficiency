@@ -35,6 +35,10 @@ class JobRegistry {
     job->cancel();
     return true;
   }
+  inline void cancelAll() {
+    for (auto& [id, job] : jobs_) job->cancel();
+    jobs_.clear();
+  }
 
  private:
   std::unordered_map<int, std::unique_ptr<JobT>> jobs_;

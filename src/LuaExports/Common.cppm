@@ -35,10 +35,8 @@ enum DEFAULT_KEYBOARD {
 
 extern Config g_config_internal;
 
-// Merges a serialized `vf.config.Config` (proto/config.proto) into what is
-// configured so far, then rebuilds `g_config_internal` and the other
-// process-global state every search reads.
-Expected<void> applyConfig(std::string_view serialized);
+// The plugin joins workers after validation and before replacing shared globals.
+Expected<void> applyConfig(std::string_view serialized, void (*beforeInstall)() = nullptr);
 void resetConfig();
 std::string describeConfig();
 std::span<const char* const> countClassNames();

@@ -133,8 +133,6 @@ public:
 
 private:
   inline const RunningEffort& effortFor(KSId id) const { return bank_[id]; }
-  bool resolvedRangePreservesBoundary(
-      const VimCore::ResolvedDeleteRange& resolved, const Lines& lines) const;
 
   template<class OnDeletion>
   void emitResolvedDeletion(const VimCore::ResolvedDeleteRange& resolved,
@@ -196,45 +194,6 @@ RunningEffort buildCountedEffort(const Config& config, int count,
 
 }  // export
 
-inline bool TransformExplorer::resolvedRangePreservesBoundary(
-    const VimCore::ResolvedDeleteRange& resolved, const Lines& lines) const {
-  if (lines.empty()) return false;
-
-  auto endPastSuffix = [&](CursorPos end) {
-    if (!boundary_.hasSuffix()) return false;
-    if (end.line < lines.lastLine()) return false;
-    if (end.line > lines.lastLine()) return true;
-    int suffixStart = static_cast<int>(lines[end.line].size()) - rightColOffset_;
-    return end.col > suffixStart;
-  };
-
-  switch (resolved.kind) {
-    case VimCore::ResolvedDeleteRangeKind::Characterwise:
-      {
-        CharRange range = resolved.charRange;
-        range.normalize();
-        if (boundary_.hasPrefix() && range.begin.line == 0 &&
-            range.begin.col < leftColOffset_) {
-          return false;
-        }
-        return !endPastSuffix(range.end);
-      }
-    case VimCore::ResolvedDeleteRangeKind::LineChar:
-      if (boundary_.hasPrefix() && resolved.lineCharRange.beginLine == 0) {
-        return false;
-      }
-      return !endPastSuffix(resolved.lineCharRange.end);
-    case VimCore::ResolvedDeleteRangeKind::Linewise:
-      {
-        LineRange range = resolved.lineRange;
-        range.normalize();
-        if (boundary_.hasPrefix() && range.beginLine == 0) return false;
-        return !(boundary_.hasSuffix() && range.endLine > lines.lastLine());
-      }
-  }
-  return false;
-}
-
 template<class OnDeletion>
 void TransformExplorer::emitResolvedDeletion(
     const VimCore::ResolvedDeleteRange& resolved,
@@ -242,7 +201,7 @@ void TransformExplorer::emitResolvedDeletion(
     const SequenceBinding& cmd,
     OnDeletion&& onDeletion) const {
   onDeletion(
-      ResolvedEditAction(resolved, resolvedRangePreservesBoundary(resolved, lines)),
+      ResolvedEditAction(resolved, VimCore::preservesEditBoundary(resolved, lines, leftColOffset_, rightColOffset_)),
       cmd);
 }
 
@@ -256,8 +215,8 @@ void TransformExplorer::emitResolvedEditAction(
   onDeletion(
       ResolvedEditAction(
           deleteEffect, changeEffect,
-          resolvedRangePreservesBoundary(deleteEffect, lines),
-          resolvedRangePreservesBoundary(changeEffect, lines)),
+          VimCore::preservesEditBoundary(deleteEffect, lines, leftColOffset_, rightColOffset_),
+          VimCore::preservesEditBoundary(changeEffect, lines, leftColOffset_, rightColOffset_)),
       cmd);
 }
 
@@ -266,36 +225,13 @@ void TransformExplorer::exploreTextObjectEdits(
     const std::vector<Edit::TextObjectEditSpec>& specs,
     const CursorPos& cursor, const Lines& lines, OnDeletion&& onDeletion) {
   for (const auto& spec : specs) {
-    VimCore::WordTextObjectKind kind =
-        spec.isInner ? VimCore::WordTextObjectKind::Inner
-                     : VimCore::WordTextObjectKind::Around;
-    CharRange deleteRange = VimCore::wordTextObjectRange(
-        cursor, lines,
-        kind,
-        spec.isBig, wordBoundaryContext());
-    CharRange changeRange = VimCore::wordTextObjectChangeRange(
-        cursor, lines, kind, spec.isBig, wordBoundaryContext());
-
-    bool deleteValid = deleteRange.begin != POSITION_OUTSIDE_BOUNDARY &&
-                       deleteRange.end != POSITION_OUTSIDE_BOUNDARY;
-    bool changeValid = changeRange.begin != POSITION_OUTSIDE_BOUNDARY &&
-                       changeRange.end != POSITION_OUTSIDE_BOUNDARY;
-    if (!deleteValid && !changeValid) {
-      continue;
-    }
-
-    VimCore::ResolvedDeleteRange deleteEffect =
-        VimCore::ResolvedDeleteRange::characterwise(
-            deleteValid ? deleteRange : CharRange(cursor, cursor));
-    VimCore::ResolvedDeleteRange changeEffect =
-        VimCore::ResolvedDeleteRange::characterwise(
-            changeValid ? changeRange : CharRange(cursor, cursor));
-    onDeletion(
-        ResolvedEditAction(
-            deleteEffect, changeEffect,
-            deleteValid && resolvedRangePreservesBoundary(deleteEffect, lines),
-            changeValid && resolvedRangePreservesBoundary(changeEffect, lines)),
-        SequenceBinding(KeyedSequence::byId(spec.ksId), effortFor(spec.ksId)));
+    const auto word = VimCore::currentWord(cursor, lines, !spec.isInner, spec.isBig,
+                                           boundary_.hasLinesAbove(), boundary_.hasLinesBelow());
+    if (!word.range.isValid()) continue;
+    emitResolvedEditAction(VimCore::resolveBlankLinePromotion(word.range, lines),
+                           VimCore::ResolvedDeleteRange::characterwise(word.range), lines,
+                           SequenceBinding(KeyedSequence::byId(spec.ksId), effortFor(spec.ksId)),
+                           onDeletion);
   }
 }
 
@@ -569,6 +505,21 @@ void TransformExplorer::exploreCountedWordEdits(
   const int maxCountRepeat = params_.maxPrefixCount;
   if (minCountRepeat > maxCountRepeat || maxCountRepeat < 2) return;
 
+  if (lines.size() == 1) {
+    const int endCol = lines.getSize(0) - rightColOffset_;
+    if (endCol - leftColOffset_ >= minCountRepeat) {
+      const auto word = VimCore::currentWord(cursor, lines, true, false,
+          boundary_.hasLinesAbove(), boundary_.hasLinesBelow(), maxCountRepeat, endCol);
+      if (word.count >= minCountRepeat && word.range.begin == CursorPos(0, leftColOffset_) &&
+          word.range.end == CursorPos(0, endCol)) {
+        auto effort = TransformExplorerDetail::buildCountedEffort<CountClass::EditWord>(
+            config_, word.count, KSId::daw, word.count);
+        emitResolvedDeletion(VimCore::ResolvedDeleteRange::characterwise(word.range), lines,
+                             SequenceBinding(KeyedSequence::daw, effort, word.count), onDeletion);
+      }
+    }
+  }
+
   static constexpr int MAX_COUNT_ITERATIONS = 9;
   const int maxIterations = std::min(MAX_COUNT_ITERATIONS, maxCountRepeat);
   VimCore::WordBoundaryContext boundary = wordBoundaryContext();
@@ -698,6 +649,7 @@ void TransformExplorer::exploreAllDeletions(
         Edit::EMPTYLINE_FORWARD_WORD_EDITS, cursor, lines, onDeletion);
     exploreWordEdits(
         Edit::EMPTYLINE_BACKWARD_WORD_EDITS, cursor, lines, onDeletion);
+    exploreTextObjectEdits(Edit::TEXT_OBJECT_EDITS, cursor, lines, onDeletion);
     exploreJoinCommands(cursor, lines, onJoin);
     return;
   }

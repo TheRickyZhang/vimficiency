@@ -31,13 +31,13 @@ namespace Journal {
 
 namespace {
 
-class SamplingLock {
+class ScopedFd {
 public:
-  explicit SamplingLock(int fd) : fd_(fd) {}
-  ~SamplingLock() { ::close(fd_); }
+  explicit ScopedFd(int fd) : fd_(fd) {}
+  ~ScopedFd() { ::close(fd_); }
 
-  SamplingLock(const SamplingLock&) = delete;
-  SamplingLock& operator=(const SamplingLock&) = delete;
+  ScopedFd(const ScopedFd&) = delete;
+  ScopedFd& operator=(const ScopedFd&) = delete;
 
 private:
   int fd_;
@@ -210,6 +210,11 @@ int sampleJournal(const fs::path& journal, const vf::journal::SampleParams& para
 
   Existing existing = readSamples(samplesPath, params.SerializeAsString());
   if (existing.current && existing.journalSize == int64_t(fs::file_size(journal))) return 0;
+  const string bytes = readFrom(journal, 0);
+  Replay replay(bytes);
+  Event event;
+  if (!replay.next(event) || event.kind != EventKind::Start) return 0;
+
   if (!existing.current) {
     fs::remove(samplesPath);
     fs::remove(progressPath);
@@ -217,9 +222,8 @@ int sampleJournal(const fs::path& journal, const vf::journal::SampleParams& para
   } else {
     fs::resize_file(samplesPath, existing.wholeBytes);
   }
-  const string bytes = readFrom(journal, 0);
-
   ofstream out(samplesPath, ios::binary | ios::app);
+  out.exceptions(ios::badbit | ios::failbit);
   vf::journal::SampleRecord record;
   if (!existing.current) {
     *record.mutable_params() = params;
@@ -237,13 +241,11 @@ int sampleJournal(const fs::path& journal, const vf::journal::SampleParams& para
     fs::remove(progressPath);
   }
 
-  Replay replay(bytes);
   WindowCutter cutter = cutterOf(params);
-  Event event;
   vector<Window> windows;
   int evaluated = 0;
   const int64_t checkpointInterval = ssize(bytes) / 100 + 1;
-  while (replay.next(event)) {
+  do {
     windows.clear();
     cutter.push(event, windows);
     if (windows.empty()) continue;
@@ -300,10 +302,13 @@ int sampleJournal(const fs::path& journal, const vf::journal::SampleParams& para
       append(out, record);
       existing.journalSize = covered;
     }
-  }
+  } while (replay.next(event));
 
-  record.set_journal_size(bytes.size());
-  append(out, record);
+  const int64_t covered = bytes.size() - replay.remainingBytes();
+  if (covered != existing.journalSize) {
+    record.set_journal_size(covered);
+    append(out, record);
+  }
   return evaluated;
 }
 
@@ -342,7 +347,7 @@ bool scoredRuns(const fs::path& samplesPath, string_view params, int64_t journal
 expected<int, string> rollUpJournals(const fs::path& dir, string_view params, int keepDays) {
   const fs::path rollupPath = dir / Stats::ROLLUP_FILE;
   unordered_set<string> rolledUp;
-  for (Stats::RolledJournal& rolled : Stats::readRollups(rollupPath)) {
+  for (Stats::RolledJournal& rolled : Stats::readRollups(rollupPath, true)) {
     rolledUp.insert(std::move(rolled.journal));
   }
 
@@ -362,7 +367,7 @@ expected<int, string> rollUpJournals(const fs::path& dir, string_view params, in
       const error_code error(errno, generic_category());
       return unexpected(format("open {}: {}", entry.path().string(), error.message()));
     }
-    const SamplingLock lock(fd);
+    const ScopedFd lock(fd);
     if (::flock(fd, LOCK_EX | LOCK_NB) == -1) {
       const error_code error(errno, generic_category());
       if (error == errc::operation_would_block) continue;
@@ -373,10 +378,20 @@ expected<int, string> rollUpJournals(const fs::path& dir, string_view params, in
     samplesPath.replace_extension(".samples");
     Stats::RolledJournal rolled{.journal = entry.path().filename().string(),
                                 .params = string(params)};
-    if (!rolledUp.contains(rolled.journal)) {
+    if (rolledUp.contains(rolled.journal)) {
+      // A prior append may have written the frame and failed its fsync.
+      RecordFileHandle out(fopen(rollupPath.c_str(), "r+b"));
+      if (!out || fsync(fileno(out.get())) < 0) return unexpected("could not sync " + rollupPath.string());
+    } else {
       if (!scoredRuns(samplesPath, params, entry.file_size(), rolled.runs)) continue;
       const auto appended = Stats::appendRollup(rollupPath, rolled);
       if (!appended) return unexpected(appended.error());
+    }
+    if (deleted == 0) {
+      const int dirFd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+      if (dirFd < 0) return unexpected("could not open " + dir.string());
+      const ScopedFd directory(dirFd);
+      if (::fsync(dirFd) < 0) return unexpected("could not sync " + dir.string());
     }
     fs::path progressPath = entry.path();
     progressPath.replace_extension(".inprogress");
@@ -423,7 +438,7 @@ SampleRun sampleJournals(string_view requestBytes) {
     const error_code error(errno, generic_category());
     return {.error = format("could not open {}: {}", lockPath.string(), error.message())};
   }
-  const SamplingLock lock(fd);
+  const ScopedFd lock(fd);
   if (::flock(fd, LOCK_EX | LOCK_NB) == -1) {
     const error_code error(errno, generic_category());
     if (error == errc::operation_would_block) return {.busy = true};

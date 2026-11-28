@@ -23,20 +23,45 @@ local function expect_exact_keys(path, value, allowed)
 end
 
 local function expect_positive_number(path, value)
-  if type(value) ~= "number" or value <= 0 then
+  if type(value) ~= "number" or not (value > 0 and value < math.huge) then
     error(path .. " must be a positive number", 0)
   end
 end
 
 local function expect_non_negative_number(path, value)
-  if type(value) ~= "number" or value < 0 then
+  if type(value) ~= "number" or not (value >= 0 and value < math.huge) then
     error(path .. " must be a non-negative number", 0)
   end
 end
 
 local function expect_positive_integer(path, value)
-  if type(value) ~= "number" or value <= 0 or value ~= math.floor(value) then
+  if type(value) ~= "number" or value <= 0 or value % 1 ~= 0 then
     error(path .. " must be a positive integer", 0)
+  end
+end
+
+function M.scalar_settings(config)
+  for _, key in ipairs({ "RESULTS_CALCULATED", "RESULTS_SAVED", "SLICE_PADDING",
+    "MAX_SEARCH_LINES", "KEY_SESSION_CAPACITY" }) do
+    local value = config[key]
+    local minimum = key == "RESULTS_CALCULATED" and 1 or 0
+    if type(value) ~= "number" or value % 1 ~= 0 or value < minimum or value > 2147483647 then
+      error(key .. " must be an integer between " .. minimum .. " and 2147483647", 0)
+    end
+  end
+  expect_non_negative_number("MAX_RETENTION_SECONDS", config.MAX_RETENTION_SECONDS)
+  expect_non_negative_number("MANUAL_IDLE_TIMEOUT_SECONDS", config.MANUAL_IDLE_TIMEOUT_SECONDS)
+  expect_table("view", config.view)
+  expect_exact_keys("view", config.view, { include_user_sequence = true, window_count = true })
+  if type(config.view.include_user_sequence) ~= "boolean" then error("view.include_user_sequence must be a boolean", 0) end
+  local count = config.view.window_count
+  if type(count) ~= "number" or count % 1 ~= 0 or count < 1 or count > 4 then
+    error("view.window_count must be an integer from 1 to 4", 0)
+  end
+  expect_table("sequence_display", config.sequence_display)
+  expect_exact_keys("sequence_display", config.sequence_display, { tokenize = true, sectionize = true })
+  for key, value in pairs(config.sequence_display) do
+    if type(value) ~= "boolean" then error("sequence_display." .. key .. " must be a boolean", 0) end
   end
 end
 

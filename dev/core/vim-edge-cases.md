@@ -84,12 +84,12 @@ The `<BS>` approach (deleting autoindent char-by-char) is unreliable because aut
 
 ## 4. `cw`/`cW` vs `dw`/`dW` (Word Motion Special Case)
 
-**The rule (`:help cw`):** `cw` is equivalent to `ce`, NOT `c` + `w`. It changes to the end of the current word only, excluding trailing whitespace. `dw` uses the full `w` motion and includes trailing whitespace.
+On a nonblank character, `cw` changes through the current word end. Punctuation forms its own word. At the last character of a word, `cw` changes just that character. A count extends the change through subsequent word ends. `cW` uses space-delimited WORDs.
 
 | Cursor on | `dw` deletes | `cw` deletes |
 |-----------|-------------|-------------|
 | Word char | To start of next word (includes trailing space) | To end of current word only |
-| Whitespace | To start of next word | To start of next word (same as `dw`) |
+| Whitespace | To start of next word | Uses the forward-word endpoint. A linewise change can retain autoindent. |
 
 **Optimizer impact:** When converting `dw` → change equivalent, the optimizer uses `dwi` (delete + enter insert), NOT `cw`, because `cw` would delete less text. This conversion is only reached when `dw` deletes trailing whitespace that `de` didn't cover (since `de`/`ce` are explored first).
 

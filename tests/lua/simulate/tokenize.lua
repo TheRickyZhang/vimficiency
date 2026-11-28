@@ -71,6 +71,10 @@ test("replay errors show whole keys and identify incomplete notation", function(
   end
 end)
 
+test("simulate tokenization keeps multibyte keys whole across chunk boundaries", function()
+  assert_tokenization("iabc界é<Esc>", "i|abc界|é|<Esc>", "change|typed|typed|escape")
+end)
+
 test("simulate tokenization preserves NUL bytes in typed text", function()
   local nul = string.char(0)
   local tokens = sim._debug_tokenize_for_animation("i" .. nul .. "x<Esc>")

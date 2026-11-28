@@ -262,6 +262,15 @@ test("ffi.analyze: accepts one empty physical line", function()
   assert_true(user_cost >= 0, "user cost should parse")
 end)
 
+test("ffi.analyze: the physical key cost bounds mapped sequences", function()
+  local lines = { "abcdefghijklmnopqrstuvwxyz" }
+  local results, user_cost = ffi_lib.analyze(request(lines, lines, {
+    end_col = 12, user_seq = string.rep("l", 12), user_typed = "a",
+  }), 20)
+  assert_true(#results > 0)
+  for _, result in ipairs(results) do assert_true(result.cost <= 2 * user_cost) end
+end)
+
 test("ffi.analyze: preserves trailing empty physical lines", function()
   local results, user_cost = ffi_lib.analyze(request({ "a", "" }, { "a", "" }, {
     end_row = 1,

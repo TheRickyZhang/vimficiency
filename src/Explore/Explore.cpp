@@ -14,7 +14,7 @@ import vf.Optimizer.CompositionOptimizer.CompositionFrontier;
 import vf.Optimizer.CompositionOptimizer.CompositionStrategies;
 import vf.Optimizer.NavOptimizer.NavFrontier;
 import vf.Optimizer.OptimizerParamOverrides;
-import vf.Optimizer.TransformOptimizer.TransformFrontier;
+import vf.Optimizer.CompositionOptimizer.TransformFrontier;
 import vf.Optimizer.TransformOptimizer.TransformOptimizerParams;
 
 using namespace std;
@@ -245,8 +245,8 @@ bool View::reconfigurePlan(CompositionOptimizerParams compositionParams) {
   CompositionTraceResult traced = computePlan(compositionParams);
   const bool resetState = !sameCompositionResult(plan_, traced.result);
 
-  compositionParams_ = std::move(compositionParams);
   installPlan(std::move(traced));
+  compositionParams_ = std::move(compositionParams);
 
   if (resetState) {
     resetToInitial();
@@ -282,6 +282,10 @@ CompositionTraceResult View::computePlan(
 }
 
 void View::installPlan(CompositionTraceResult traced) {
+  if (traced.result.totalEdits() > CompositionOptimizer::MAX_PLANNED_EDITS) {
+    throw length_error(format("Explore supports at most {} planned edits; this plan has {}",
+                              CompositionOptimizer::MAX_PLANNED_EDITS, traced.result.totalEdits()));
+  }
   plan_ = std::move(traced.result);
   optimalEditSpans_ = std::move(traced.editSpansByResult);
   totalEdits_ = plan_.totalEdits();
@@ -636,9 +640,8 @@ Outcome View::acceptBufferState(const Lines& newLines, CursorPos newCursor,
     next.hasPartialEditSpan = false;
     return afterEditCompleted(std::move(next), editIndex);
   }
-  // No-op: buffer already matches current fencepost (e.g. native undo or
-  // programmatic re-sync). Sync cursor only — no span pushed because no
-  // planned edit advanced.
+  next.lines = newLines;
+  next.hasPartialEditSpan = false;
   next.phase = phaseForCursor(editIndex, next.lines, next.cursor);
   return commit(std::move(next));
 }
@@ -720,17 +723,19 @@ Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
       return commit(std::move(next));
     }
 
-    if (liveLines != plannedEdit.postFencepost &&
-        residualInsertion) {
-      const bool validInsertCursor =
+    if (liveLines != plannedEdit.postFencepost) {
+      const bool validInsertCursor = residualInsertion &&
           liveCursor == residualInsertion->endPos &&
           containsInsertCursor(liveLines, liveCursor);
-      const bool validDeleteCursor =
+      bool partialEdit = residualInsertion &&
           std::holds_alternative<Transform>(state_.phase) &&
-          plannedEdit.diff.isReplacement() &&
-          liveLines.contains(liveCursor);
+          plannedEdit.diff.isReplacement();
+      if (!insertMode && !partialEdit && liveLines.size() + 1 == state_.lines.size()) {
+        const auto join = progressJoin(state_.lines, state_.cursor, remainingEdit(plannedEdit, state_.lines));
+        partialEdit = join && join->lines == liveLines;
+      }
       if ((insertMode && validInsertCursor) ||
-          (!insertMode && validDeleteCursor)) {
+          (!insertMode && partialEdit && liveLines.contains(liveCursor))) {
         State next = state_;
         next.lines = liveLines;
         next.cursor = liveCursor;
@@ -742,10 +747,6 @@ Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
             next.partialEditSpanBegin = next.seqEnd();
           }
           appendRawKeys(next, rawKeys, config_);
-          // The deletion may leave the cursor off the residual insertion start
-          // (e.g. deleting the last char clamps it back one column). Derive the
-          // phase so a non-start cursor becomes Navigate(i) rather than a
-          // Transform(i) that recommendTransform would reject.
           next.phase = phaseForCursor(editIndex, next.lines, next.cursor);
         }
         return commit(std::move(next));

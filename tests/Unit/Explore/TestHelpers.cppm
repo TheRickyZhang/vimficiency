@@ -15,7 +15,7 @@ export import vf.Optimizer.NavOptimizer.NavOptimizer;
 export import vf.Optimizer.NavOptimizer.NavRangeConversion;
 export import vf.Optimizer.OptimizerParamOverrides;
 export import vf.Optimizer.Result;
-export import vf.Optimizer.TransformOptimizer.TransformFrontier;
+export import vf.Optimizer.CompositionOptimizer.TransformFrontier;
 export import vf.Types.CursorPos;
 export import vf.Types.Lines;
 export import vf.Types.NavContext;

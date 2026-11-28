@@ -5,6 +5,31 @@ local explore = require("vimficiency.explore")
 local feed = helpers.feed
 local first_recommendation_in_phase = explore_helpers.first_recommendation_in_phase
 
+test("Explore labels use the scratch window's display cells", function()
+  explore_helpers.open_scenario_flow("tab-tags", "motion_word", function(buf)
+    local view = explore_helpers.current_view()
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "\t界x" })
+    vim.bo[buf].tabstop = 4
+    view.display_mode = "above"
+    local motion = first_recommendation_in_phase("Navigate")
+    motion.landing = { row = 0, col = 4 }
+    motion.text = "w"
+    view.recommendations = { motion }
+    require("vimficiency.explore.render.tags").render(view)
+    local ns = vim.api.nvim_create_namespace("vimfy_explore_tags")
+    local marks = vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })
+    for _, mark in ipairs(marks) do
+      local lines = mark[4].virt_lines
+      if lines then
+        assert_eq(lines[1][1][1], string.rep(" ", 6))
+        assert_eq(lines[1][2][1], "w")
+        return
+      end
+    end
+    error("missing Explore label")
+  end)
+end)
+
 test("explore flow: natural motion updates cursor and completes motion-only goal", function()
   helpers.silence_notify(function()
     explore_helpers.open_scenario_flow("flow-motion", "motion_word", function(scratch_buf)

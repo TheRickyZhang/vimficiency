@@ -120,6 +120,11 @@ JobRegistry<ExploreJob> g_jobs;
 
 }  // namespace
 
+void VF::LuaExports::closeExploreViewsAndJobs() {
+  g_jobs.cancelAll();
+  g_registry.clear();
+}
+
 extern "C" {
 
 VFByteSlice vf_explore_start_async(const char* request, size_t request_len) {
@@ -139,7 +144,7 @@ VFByteSlice vf_explore_start_async(const char* request, size_t request_len) {
               s.trace = View::computeTrace(
                   s.inputs.initialLines, s.inputs.initialPos,
                   s.inputs.goalLines, s.inputs.goalPos,
-                  s.compositionParams, s.inputs.userSeq,
+                  s.compositionParams, s.inputs.userTyped,
                   s.inputs.boundary, s.inputs.navContext, s.config, control);
             });
         vf::JobHandle handle;
@@ -164,7 +169,7 @@ VFByteSlice vf_explore_poll(int job_id) {
         std::move(in.boundary),
         in.navContext,
         std::move(s.config),
-        in.userSeq,
+        in.userTyped,
         s.compositionParams,
         std::move(s.trace)));
     return proto(handle);

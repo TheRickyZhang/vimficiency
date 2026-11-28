@@ -43,14 +43,14 @@ NavBoundary subsetBoundary(subset, subsetFirst, subsetLast,
 **File**: `lua/vimficiency/session/compute.lua` (`build_analyze_input`), through `ffi_optimizer.build_search_request`
 
 ```lua
-local request = ffi_optimizer.build_search_request({
+local request, reason = ffi_optimizer.build_search_request({
   initial_lines = initial_lines, goal_lines = goal_lines, ...
 }, config.SLICE_PADDING, config.MAX_SEARCH_LINES)
 ```
 
 - Lua sends the whole buffers; C++ (`vf_build_search_request`, `src/Optimizer/Analyze.cppm`) does the rest and returns the sliced `SearchRequest`
 - Capture supplies the smallest untouched prefix and suffix across observed cursor positions and changed line ranges. Within a burst, Neovim reports command starting rows even when only the final text is observable. If the buffer height changed during the burst, the smallest observed height gives a conservative bound on the suffix below those rows. `computeSearchRegion` trims matching rows within those margins, then adds up to `SLICE_PADDING` matching rows on either side. The initial and goal slices share a start row and can have different lengths.
-- A region taller than `MAX_SEARCH_LINES` is rejected before any search runs
+- If the first and last padded rows are more than `MAX_SEARCH_LINES` apart, Suggest skips the window. Explicit finish and Watch retire the capture and report its row distance and limit.
 - `sliceSearch` converts positions to slice-relative coordinates and sets the boundary flags (`has_lines_above`, `has_lines_below`)
 - The journal sampler and live session capture use the same `SearchRegion::querySize`, the larger unpadded position count across the two buffers.
 

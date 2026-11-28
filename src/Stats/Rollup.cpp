@@ -1,4 +1,5 @@
 module;
+#include <unistd.h>
 #include "proto/journal.pb.h"
 
 module vf.Stats.Rollup;
@@ -67,13 +68,22 @@ void addRun(RunTable& runs, const Run& run) {
   totals.optimizer.merge(run.optimizer);
 }
 
-vector<RolledJournal> readRollups(const fs::path& path) {
+vector<RolledJournal> readRollups(const fs::path& path, bool repairTail) {
   const string bytes = readFrom(path, 0);
   string_view rest = bytes;
   string_view entry;
   vf::journal::Rollup record;
   vector<RolledJournal> out;
-  while (nextRecord(rest, entry) && record.ParseFromArray(entry.data(), entry.size())) {
+  while (!rest.empty()) {
+    const auto offset = bytes.size() - rest.size();
+    const auto frame = nextRecord(rest, entry);
+    if (!frame && frame.error() == RecordError::Incomplete) {
+      if (repairTail) fs::resize_file(path, offset);
+      break;
+    }
+    if (!frame || !record.ParseFromArray(entry.data(), entry.size()) || record.journal().empty()) {
+      throw runtime_error(format("{} at byte {}: malformed rollup record", path.string(), offset));
+    }
     RolledJournal& rolled = out.emplace_back();
     rolled.journal = record.journal();
     if (record.format() > ROLLUP_FORMAT) continue;
@@ -116,10 +126,12 @@ expected<void, string> appendRollup(const fs::path& path, const RolledJournal& r
     toTally(*e.mutable_optimizer(), totals.optimizer);
   }
 
-  ofstream out(path, ios::binary | ios::app);
-  out << file.SerializeAsString();
-  out.flush();
-  if (!out) return unexpected("could not append to " + path.string());
+  const string bytes = file.SerializeAsString();
+  RecordFileHandle out(fopen(path.c_str(), "ab"));
+  if (!out || fwrite(bytes.data(), 1, bytes.size(), out.get()) != bytes.size() ||
+      fflush(out.get()) != 0 || fsync(fileno(out.get())) != 0) {
+    return unexpected("could not append to " + path.string());
+  }
   return {};
 }
 

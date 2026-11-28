@@ -268,6 +268,55 @@ void applyBackwardWordLinewiseCursorPolicy(
 // Multi-Line Buffer Operations
 // =============================================================================
 
+bool preservesEditBoundary(const ResolvedDeleteRange& resolved, const Lines& lines,
+                           int leftColOffset, int rightColOffset) {
+  if (lines.empty()) return false;
+
+  auto endPastSuffix = [&](CursorPos end) {
+    if (rightColOffset == 0) return false;
+    if (end.line < lines.lastLine()) return false;
+    if (end.line > lines.lastLine()) return true;
+    int suffixStart = static_cast<int>(lines[end.line].size()) - rightColOffset;
+    return end.col > suffixStart;
+  };
+
+  switch (resolved.kind) {
+    case ResolvedDeleteRangeKind::Characterwise:
+      {
+        CharRange range = resolved.charRange;
+        range.normalize();
+        if (leftColOffset > 0 && range.begin.line == 0 &&
+            range.begin.col < leftColOffset) {
+          return false;
+        }
+        return !endPastSuffix(range.end);
+      }
+    case ResolvedDeleteRangeKind::LineChar:
+      if (leftColOffset > 0 && resolved.lineCharRange.beginLine == 0) {
+        return false;
+      }
+      return !endPastSuffix(resolved.lineCharRange.end);
+    case ResolvedDeleteRangeKind::Linewise:
+      {
+        LineRange range = resolved.lineRange;
+        range.normalize();
+        if (leftColOffset > 0 && range.beginLine == 0) return false;
+        return !(rightColOffset > 0 && range.endLine > lines.lastLine());
+      }
+  }
+  return false;
+}
+
+ResolvedDeleteRange resolveBlankLinePromotion(CharRange range, const Lines& lines) {
+  range.normalize();
+  if (range.spansMultiple() && hasOnlyBlankPrefix(lines[range.begin.line], range.begin.col) &&
+      hasOnlyBlankSuffix(lines[range.end.line], range.end.col)) {
+    return ResolvedDeleteRange::linewise(LineRange(range.begin.line, range.end.line + 1),
+                                         LinewiseDeleteCursorPolicy::LinewiseCommand);
+  }
+  return ResolvedDeleteRange::characterwise(range);
+}
+
 void deleteRangeAndUpdatePos(
     Lines& lines, const CharRange& range, CursorPos& pos, Mode mode,
     LineDeleteContext context) {

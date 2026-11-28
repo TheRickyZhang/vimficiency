@@ -41,13 +41,15 @@ function M.install(view, scratch_buf, handlers)
     callback = util.entry(handlers.on_insert_text_changed),
     desc = "vimfy explore: live-refresh insert remaining",
   })
-  -- WinScrolled / WinResized fire for any window in the tab; filter to
-  -- the scratch window so the header only re-pins when relevant.
-  v.nvim_create_autocmd({ "WinScrolled", "WinResized", "VimResized" }, {
+  -- WinScrolled includes resizes and batches changes for multiple windows.
+  v.nvim_create_autocmd("WinScrolled", {
     group = view.augroup,
     callback = util.entry(function()
-      if not v.nvim_win_is_valid(view.scratch.win) then return end
-      handlers.on_scroll()
+      local win = view.scratch.win
+      if vim.v.event[tostring(win)] and v.nvim_win_is_valid(win)
+          and v.nvim_win_get_buf(win) == scratch_buf then
+        handlers.on_scroll()
+      end
     end),
     desc = "vimfy explore: re-pin header virt_lines on scroll/resize",
   })

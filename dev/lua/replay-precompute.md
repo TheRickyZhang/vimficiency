@@ -41,7 +41,9 @@ they are free when nothing is queued and still cover the one-tick
 A `change typed* escape?` run is replayed as growing prefixes from the pre-edit
 snapshot (`ciw`, `ciw2`, `ciw2<Space>`, ...). Feeding `ciw` then `2` as separate
 inputs can leave the operator pending in headless Neovim and capture stale
-snapshots. After the closing `<Esc>`, precompute lets InsertLeave settle and
+snapshots. The probe observes InsertEnter during the change command. If the
+selection fails, replay ends at Neovim's resulting cursor in Normal mode and
+the suggestion pane marks the failed step. After the closing `<Esc>`, precompute lets InsertLeave settle and
 reapplies the recorded snapshot, since the probe can inherit a delayed cursor
 adjustment. A final `<Esc>` is always fed so the probe is torn down from Normal
 mode.

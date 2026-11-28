@@ -12,6 +12,47 @@ local config        = require("vimficiency.config")
 local validate = require("vimficiency.config.validate")
 local h             = require("_helpers")
 
+test("setup rejects bad config before replacing scoring globals or cancelling searches", function()
+  local vimfy = require("vimficiency")
+  local optimizer = require("vimficiency.ffi.optimizer")
+  local core = require("vimficiency.ffi.core")
+  local stamp = require("vimficiency.stats.log").stamp
+  local function request()
+    return optimizer.build_search_request({
+      initial_lines = { "abc" }, goal_lines = { "abc" }, start_row = 0, start_col = 0,
+      end_row = 0, end_col = 2, user_seq = "ll", user_typed = "ll", window_height = 24, scroll_amount = 12,
+    }, 0, 50)
+  end
+  vimfy.setup({})
+  local baseline, baseline_stamp = core.debug_config(), stamp()
+  local custom = {
+    default_keyboard = 2, shiftwidth = 3, weights = { key_weight = 3 },
+    optimizer = { maxNodesPopped = 75 }, count_penalty_overrides = { [0] = { base = 4 } },
+  }
+  vimfy.setup(custom)
+  local expected = vim.deepcopy(stamp())
+  local job = optimizer.analyze_start_async(request(), 1, 0)
+  assert_match(core.debug_config(), "shiftwidth: 3")
+  custom.weights.key_weight = 10
+  assert_error(function() vimfy.setup({ optimizer = { maxNodePopped = 100 } }) end, "unknown optimizer key")
+  assert_error(function() vimfy.setup({ optimizer = { maxNodesPopped = "100" } }) end, "must be a number")
+  assert_error(function() vimfy.setup({ optimizer = { maxPrefixCount = 100 } }) end, "invalid value")
+  assert_error(function() vimfy.setup({ KEY_SESSION_CAPACITY = "500" }) end, "KEY_SESSION_CAPACITY")
+  assert_error(function() vimfy.setup({ explore = { display_mode = "sideways" } }) end, "display_mode")
+  assert_error(function() vimfy.setup({ default_keyboard = 99 }) end, "default_keyboard")
+  assert_error(function() vimfy.setup({ shiftwidth = "2" }) end, "shiftwidth")
+  assert_error(function() vimfy.setup({ weights = { key_weight = math.huge } }) end, "key_weight")
+  assert_eq(stamp(), expected)
+  assert_true(optimizer.analyze_cancel(job), "the invalid setups preserved the job")
+
+  job = optimizer.analyze_start_async(request(), 1, 0)
+  vimfy.setup({})
+  assert_true(not optimizer.analyze_cancel(job), "the successful setup joined the job")
+  assert_eq(core.debug_config(), baseline)
+  assert_match(core.debug_config(), "shiftwidth: 8")
+  assert_eq(stamp(), baseline_stamp)
+end)
+
 -- Thin wrappers around the normalizers that also assign the result onto
 -- `config`. Matches what the plugin's setup path does on real user input.
 local function validate_watch(raw)

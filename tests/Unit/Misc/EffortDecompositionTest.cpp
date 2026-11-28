@@ -54,6 +54,17 @@ void checkDecomposition(const string& text, const Config& config) {
 
 }  // namespace
 
+TEST(EffortDecomposition, RollsTowardTheThumbOnEitherHand) {
+  Config config = Config::qwerty();
+  config.weights.key_weight = 0;
+  config.weights.good_roll_weight = 1;
+  config.weights.bad_roll_weight = 3;
+  EXPECT_EQ(getEffort("sf", config), 1);
+  EXPECT_EQ(getEffort("lj", config), 1);
+  EXPECT_EQ(getEffort("fs", config), 3);
+  EXPECT_EQ(getEffort("jl", config), 3);
+}
+
 TEST(EffortDecomposition, PrefixFormulaMatchesStandaloneEffort) {
   const vector<Config> configs = {Config::qwerty(), Config::uniform(), Config::colemakDh()};
   const string alphabet = "abcdefghijklmnopqrstuvwxyzABCXYZ0189 _;:(){}\"'.,\n\t";

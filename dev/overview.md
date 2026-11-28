@@ -24,7 +24,9 @@ composing multiple planned edits to be consistent and reasonable in producing an
 
 Lua uses an FFI bridge to call the C++ library for efficiency. Requests and results cross that bridge as protobuf messages from one schema, so neither side hand-parses a payload; see `dev/lua/ffi-payloads.md`.
 
-A finished session result has three lifetimes. It is **active** in memory in `session/store.lua`, indexed by alias: Mark and Watch share a cap of 100 active named sessions, and the Recall ring evicts only when both `KEY_SESSION_CAPACITY` and `MAX_RETENTION_SECONDS` are exceeded.
+A finished session stays in the in-memory workspace under its alias. The cap of
+100 applies to Mark and Watch sessions still capturing. The Recall ring evicts
+an entry once it exceeds both `KEY_SESSION_CAPACITY` and `MAX_RETENTION_SECONDS`.
 
 It is **saved** as JSON under `stdpath('data')/vimficiency/sessions/` as it finishes, under a filename made from its alias and finish time. `pin` copies it to `pinned/` under that filename or a chosen one, and `:Vimfy view` reads a pin or a saved session when a handle isn't in memory. See `dev/lua/session-storage.md` for the Lua APIs and on-disk JSON schema.
 

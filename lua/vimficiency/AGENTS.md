@@ -180,9 +180,9 @@ BOTH `KEY_SESSION_CAPACITY` and `MAX_RETENTION_SECONDS` say drop. See
 
 ### Data Structures
 
-- **VF.Session.Active**: A capturing session: `win`/`buf`/`start_state`, the
-  growing `atoms` list, and the capture it owns (`stream_sub` listener name,
-  `watch_disarm`).
+- **VF.Session.Active**: A capturing session holds `win`, `buf` and `start_state`.
+  Mark and Watch own their `atoms` list and listener. Recall holds its start
+  in the buffer's shared atom stream. `store.captured_atoms` reads either.
 - **VF.Session.Finished**: `result`, `saved_filename`, `finished_mono_ns`. Both
   shapes extend `VF.Session.Core` (`id`, `kind`, `started_mono_ns`).
 - **VF.Session.Result**: Optimizer output + position + `key_count` +
@@ -228,16 +228,16 @@ migration.
 `explore/input/key_tracking.lua` handles interactive Explore's frontier replay,
 which still consumes raw key events.
 
-**Approximate motion conversions** (C++ `sliceSearch`, `src/Optimizer/Analyze.cppm`):
-- `gj` → `j`, `gk` → `k` (screen-line motions unsupported by optimizer)
+Keep captured sequences verbatim, including screen-line motions. The search
+uses the observed endpoints and the effort of the captured physical keys.
 
 ## FFI Interface (ffi/)
 
 `ffi/core.lua` loads `libvimficiency.so` via LuaJIT FFI. Domain wrappers expose:
 
 ```lua
-ffi_optimizer.build_search_request(span, padding, max_search_lines) → VF.SearchRequest
-  -- span: whole buffers and cursors; C++ picks the region, slices, and converts motions
+ffi_optimizer.build_search_request(span, padding, max_search_lines) → VF.SearchRequest?, reason?
+  -- span: whole buffers and cursors; C++ picks the region and slices both snapshots
 ffi_optimizer.analyze(request, results_calculated) → VF.Optimizer.Result[], user_cost, debug_str, VF.Diff.Region[], unbeaten
   -- request: VF.SearchRequest (types.lua), the same record explore_start_async takes
 ffi_config.apply_globals(user_config)  -- Push the C++ process globals (cost model, Vim options)
@@ -256,7 +256,7 @@ Config keys are owned by exactly one side. C++ owns process globals (`vf.config.
 | `RESULTS_CALCULATED` | 20 | Max results from optimizer |
 | `RESULTS_SAVED` | 5 | Results kept per session |
 | `SLICE_PADDING` | 5 | Lines above/below cursor for search slice |
-| `MAX_SEARCH_LINES` | 500 | Max lines in search region |
+| `MAX_SEARCH_LINES` | 500 | Maximum distance between the first and last padded rows |
 | `KEY_SESSION_CAPACITY` | 200 | Minimum count retained when enough commands have been captured |
 | `MAX_RETENTION_SECONDS` | 120 | Age threshold for evicting entries above that count |
 

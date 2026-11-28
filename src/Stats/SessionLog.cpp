@@ -1,4 +1,6 @@
 module;
+#include <sys/file.h>
+#include <unistd.h>
 #include "proto/journal.pb.h"
 #include "proto/stats.pb.h"
 
@@ -160,6 +162,10 @@ expected<void, string> appendSession(string_view requestBytes) {
 
   static unordered_map<string, LoggedSoFar> seen;
   const auto& path = request.path();
+  RecordFileHandle out(fopen(path.c_str(), "a+b"));
+  if (!out) return unexpected("could not open " + path);
+  const int fd = fileno(out.get());
+  if (flock(fd, LOCK_EX) < 0) return unexpected("could not lock " + path);
   LoggedSoFar& logged = seen[path];
   error_code ec;
   const auto size = fs::file_size(path, ec);
@@ -168,12 +174,13 @@ expected<void, string> appendSession(string_view requestBytes) {
     if (record.has_stamp()) logged.stamps.insert(record.stamp_id());
   });
   if (!read) return unexpected(read.error());
-  if (!*read) return unexpected(format("{} at byte {}: incomplete session log record", path, logged.cursor.bytes));
+  if (!*read && ftruncate(fd, logged.cursor.bytes) < 0) {
+    return unexpected("could not truncate incomplete record in " + path);
+  }
 
   const vf::stats::Stamp stamp = versioned(request.stamp());
   const uint64_t id = stampId(stamp);
 
-  // Every record in one write, so a concurrent writer cannot split them.
   vf::stats::SessionLog log;
   if (logged.cursor.bytes == 0) {
     log.add_records()->mutable_header()->set_format(SESSION_LOG_FORMAT);
@@ -188,10 +195,9 @@ expected<void, string> appendSession(string_view requestBytes) {
   *record.mutable_session() = request.session();
 
   const string bytes = log.SerializeAsString();
-  ofstream out(path, ios::binary | ios::app);
-  out << bytes;
-  out.flush();
-  if (!out) return unexpected("could not append to " + path);
+  if (fwrite(bytes.data(), 1, bytes.size(), out.get()) != bytes.size() || fflush(out.get()) != 0) {
+    return unexpected("could not append to " + path);
+  }
   logged.writtenSize = logged.cursor.bytes + bytes.size();
   logged.stamps.insert(id);
   return {};

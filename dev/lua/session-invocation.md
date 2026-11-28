@@ -29,7 +29,7 @@ word. An alias is anything `store.lua` resolves to a session id, in one place
 | `recall_key`    | `5`    | ring entry N commands ago                    |
 | `recall_time`   | `3s`   | youngest ring entry at least N seconds old   |
 | `last_finished` | `@`    | `last_finished_id`                           |
-| `last_suggest`  | `$`    | `last_suggest_id` (set only on a toast)      |
+| `last_suggest`  | `$`    | Latest suggestion that passed its cost and deduplication gates, even if its toast was throttled |
 
 A filename names a result on disk, a pin or a saved session
 (`alias.is_valid_filename`, `^[%w_][%w._-]*$`). Each command declares the alias

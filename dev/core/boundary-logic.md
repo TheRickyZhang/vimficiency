@@ -162,6 +162,8 @@ The Lua `VF.Session.Result` therefore stores `prefix`/`suffix` (empty at the
 whole-buffer level, reserved for future per-edit views) plus `has_lines_above`/
 `below`.
 
+Transform and the Interpreter use `currentWord` for word text objects. Delete can promote a multiline selection to a linewise edit. The resolved edit must preserve the protected prefix and suffix.
+
 ## Endpoint Functions (VimEndpointUtils.cppm)
 
 Return sentinel values (`POSITION_OUTSIDE_BOUNDARY`, `LINE_OUTSIDE_BOUNDARY`, etc.) when crossing:
@@ -170,7 +172,6 @@ Return sentinel values (`POSITION_OUTSIDE_BOUNDARY`, `LINE_OUTSIDE_BOUNDARY`, et
 // Words - semantic public operations
 Position wordMotionEndpoint(cursor, lines, target, isBigWord, boundary);
 Range wordOperatorRange(cursor, lines, target, isBigWord, boundary);
-Range wordTextObjectRange(cursor, lines, kind, isBigWord, boundary);
 
 // Paragraphs - templated on Forward and LineEdgeType
 template<bool Forward, LineEdgeType Edge>

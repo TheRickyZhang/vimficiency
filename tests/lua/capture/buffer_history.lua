@@ -161,7 +161,8 @@ test("reload drops the buffer's recall records and reseeds on the next atom", fu
   session_store.ingest_recall_atom(atom)
   local rec = assert(session_store.get_active("1"))
   assert_eq(buffer_history.lines_at(buf, rec.start_seq), { "on disk" })
-  local recording = require("vimficiency.capture.recording").capture(named, { "on disk" }, capture.capture_state(buf, win))
+  local recording = require("vimficiency.capture.recording").capture(
+    named, session_store.captured_atoms(named), { "on disk" }, capture.capture_state(buf, win))
   assert_eq(recording.steps[1].deltas[1].lines, { "unsaved" })
   assert_eq(recording.steps[1].typed, "ccunsaved<Esc>")
   assert_eq(recording.steps[2].deltas[1].lines, { "on disk" })

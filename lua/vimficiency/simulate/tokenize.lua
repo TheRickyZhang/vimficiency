@@ -20,21 +20,16 @@ local function typed_chunks(text)
 
   local i = 1
   while i <= #text do
-    if text:sub(i, i) == "<" then
-      local close = text:find(">", i, true)
-      if close then
-        flush_chunk()
-        chunks[#chunks + 1] = text:sub(i, close)
-        i = close + 1
-      else
-        chunk = chunk .. text:sub(i, i)
-        chunk_units = chunk_units + 1
-        i = i + 1
-      end
+    local close = text:sub(i, i) == "<" and text:find(">", i, true)
+    if close then
+      flush_chunk()
+      chunks[#chunks + 1] = text:sub(i, close)
+      i = close + 1
     else
-      chunk = chunk .. text:sub(i, i)
+      local last = i + vim.str_utf_end(text, i)
+      chunk = chunk .. text:sub(i, last)
       chunk_units = chunk_units + 1
-      i = i + 1
+      i = last + 1
     end
 
     if chunk_units >= CHUNK_SIZE then

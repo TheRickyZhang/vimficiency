@@ -62,26 +62,6 @@ const unordered_set<string> TEXT_OBJECTS = {
     "it", "at",
 };
 
-// Parse a count prefix (digits, not starting with 0)
-// Returns the count (0 if no count) and advances i past the digits
-int parseCount(string_view sv, size_t& i) {
-  if (i >= sv.size() || !isAsciiDigit(sv[i]) || sv[i] == '0') {
-    return 0;
-  }
-  constexpr int INT_MAX_VALUE = std::numeric_limits<int>::max();
-  int cnt = 0;
-  while (i < sv.size() && isAsciiDigit(sv[i])) {
-    int digit = sv[i] - '0';
-    if (cnt > (INT_MAX_VALUE - digit) / 10) {
-      cnt = INT_MAX_VALUE;
-    } else {
-      cnt = cnt * 10 + digit;
-    }
-    i++;
-  }
-  return cnt;
-}
-
 // Check if position i starts a special key like <Esc>, <C-d>, etc.
 // Returns the full key string if found, empty string otherwise
 string tryParseSpecialKey(string_view sv, size_t i) {
@@ -358,6 +338,16 @@ parseSequence(string_view sv) {
     string countStr = count > 0 ? to_string(count) : "";
 
     if (i >= sv.size()) break;
+
+    size_t end = i;
+    int innerCount = 0;
+    if (!parseInfixCountedWordObject(sv, end, innerCount).empty()) {
+      bool change = sv[i] == 'c';
+      tokens.emplace_back(countStr + string(sv.substr(i, end - i)), change ? TokenKind::Change : TokenKind::Delete);
+      inInsertMode = change;
+      i = end;
+      continue;
+    }
 
     // Try to parse change command (enters insert mode)
     auto [changeCmd, changeLen] = tryParseChange(sv, i);

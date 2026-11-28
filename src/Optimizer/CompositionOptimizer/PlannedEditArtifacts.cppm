@@ -40,11 +40,18 @@ struct BracketQuoteContext {
     return false;
   }
 
-  inline char quoteModifier(char q) const {
-    return useAroundQuote.seen(q) ? 'a' : 'i';
-  }
-  inline char bracketModifier(char b) const {
-    return useAroundBracket.seen(b) ? 'a' : 'i';
+  template<class Emit>
+  void forEachTextObject(int beginCol, int endCol, Emit emit) const {
+    const auto visit = [&](const auto& masks, const auto& delimiters, const auto& around) {
+      for (int col = beginCol; col < endCol && col < std::ssize(masks); ++col) {
+        for (char delimiter : delimiters) {
+          if (masks[col].seen(delimiter))
+            emit(col, around.seen(delimiter) ? 'a' : 'i', delimiter);
+        }
+      }
+    };
+    visit(validQuoteMask, QuoteFlags::ALL_QUOTES, useAroundQuote);
+    visit(validBracketMask, BracketFlags::ALL_BRACKETS, useAroundBracket);
   }
 };
 

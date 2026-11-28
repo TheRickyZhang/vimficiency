@@ -2,7 +2,7 @@
 --
 -- Mirror of the explore settings pattern:
 --   - hardcoded defaults in config/init.lua's `fields.view`
---   - user setup declarations merged over by `config.apply`
+--   - user setup declarations merged over by `config.normalize`
 --   - sidecar file auto-layered on top, mutated on every toggle
 --
 -- The only things local to a view session are:
@@ -28,6 +28,10 @@ local M = {}
 local current_settings
 
 local VIEW_SCHEMA_VERSION = 1
+
+function M.invalidate_cache()
+  current_settings = nil
+end
 
 local function settings_store()
   if current_settings == nil then

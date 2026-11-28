@@ -43,7 +43,7 @@ local function harness(spec, fn)
     { config, "auto_suggest", spec.cfg or IDLE_CFG },
     { session_store, "get_active",     spec.active  or function() return ACTIVE end },
     { session_store, "convert_to_finished", spec.finish  or function() return true end },
-    { compute,       "capture_end_state", function() return {} end },
+    { compute,       "completed_end_state", function() return {} end },
     { compute,       "compute_result_for_active_async",
         function(_active, _end_state, _deadline_ms, on_done)
           on_done(compute_fn())
@@ -150,7 +150,7 @@ test("fire_idle: single-flight skips a second fire while one is in flight", func
     { config, "auto_suggest", IDLE_CFG },
     { session_store, "get_active",     function() return ACTIVE end },
     { session_store, "convert_to_finished", function() finish_count = finish_count + 1; return true end },
-    { compute, "capture_end_state", function() return {} end },
+    { compute, "completed_end_state", function() return {} end },
     { compute, "compute_result_for_active_async", function(_active, _end_state, _deadline_ms, on_done)
         pending_on_done = on_done
         return fake_handle

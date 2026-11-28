@@ -77,9 +77,7 @@ local fields = {
   auto_suggest = {
     cooldown_ms = 5000,
     -- Minimum gap between *shown* suggestion toasts. A suggestion suppressed
-    -- by this guard is still finished + stored (reachable via `@`), just not
-    -- toasted. Distinct from cooldown_ms, which throttles how often the
-    -- optimizer runs.
+    -- by this guard still updates `$`. cooldown_ms limits optimizer runs.
     notif_cooldown_ms = 2000,
     -- Wall-clock budget for the off-thread suggest analyze. The worker returns
     -- best-so-far past this; 0 = run to the natural caps. Responsiveness comes
@@ -117,7 +115,6 @@ local fields = {
   default_keyboard = CPP,
   weights = CPP,
   keys = CPP,
-  slice_buffer_amount = CPP,
   shiftwidth = CPP,
   use_count_penalty_overrides = CPP,
   count_penalty_overrides = CPP,
@@ -138,20 +135,13 @@ local function capture_defaults()
   return out
 end
 
-function fields.reset()
-  for name, value in pairs(fields._defaults) do
-    fields[name] = vim.deepcopy(value)
-  end
-end
-
---- Install the Lua-owned settings: defaults deep-merged with `user_config`, then
---- assigned onto this module so readers see live values. Returns the keys taken.
 ---@param user_config table
----@return table<string, true> consumed
-function fields.apply(user_config)
-  fields.reset()
-
+function fields.normalize(user_config)
   local merged = vim.tbl_deep_extend("force", vim.deepcopy(fields._defaults), user_config)
+  validate.scalar_settings(merged)
+  local err = require("vimficiency.ffi.optimizer").validate_optimizer_overrides("shared", merged.optimizer)
+  if err then error(err, 0) end
+  require("vimficiency.explore.settings").validate_view_settings(merged.explore)
   merged.watch = validate.normalize_watch(user_config.watch)
   merged.auto_suggest = validate.normalize_auto_suggest(user_config.auto_suggest, fields._defaults.auto_suggest)
   merged.lossy_mappings = validate.normalize_lossy_mappings(merged.lossy_mappings)
@@ -160,25 +150,15 @@ function fields.apply(user_config)
   merged.stats = validate.normalize_stats(merged.stats)
   merged.ui = validate.normalize_ui(merged.ui)
 
-  for name, value in pairs(merged) do
-    if fields._defaults[name] ~= nil then
-      fields[name] = value
-    end
-  end
+  return merged
+end
 
-  local consumed = {}
-  for name in pairs(user_config) do
-    if fields.is_lua_key(name) then
-      consumed[name] = true
-    end
-  end
-  return consumed
+function fields.install(merged)
+  for name in pairs(fields._defaults) do fields[name] = merged[name] end
 end
 
 fields._defaults = capture_defaults()
 fields._for_test = fields._for_test or {}
 fields._for_test.fields = fields
-
-fields.reset()
 
 return fields

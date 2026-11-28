@@ -75,6 +75,8 @@ JobRegistry<AnalyzeJob> g_analyze_jobs;
 
 } // namespace
 
+void VF::LuaExports::cancelAnalyzeJobs() { g_analyze_jobs.cancelAll(); }
+
 extern "C" {
 
 VFByteSlice vf_build_search_request(const char* request, size_t request_len) {
@@ -95,8 +97,12 @@ VFByteSlice vf_build_search_request(const char* request, size_t request_len) {
         if (untouched.above < 0 || untouched.below < 0) return unexpectedError("negative untouched rows");
         const SearchRegion region = computeSearchRegion(
             req.start_row(), req.end_row(), *initialLines, *goalLines, req.padding(), untouched);
-        if (region.paddedHeight() - 1 > req.max_search_lines())
-          return unexpectedError("search range exceeds MAX_SEARCH_LINES");
+        vf::search::BuildSearchResult result;
+        const int rowDistance = region.paddedHeight() - 1;
+        if (rowDistance > req.max_search_lines()) {
+          result.set_exceeded_row_distance(rowDistance);
+          return proto(result);
+        }
 
         const SearchSlice slice = sliceSearch(
             *initialLines, *goalLines,
@@ -111,7 +117,7 @@ VFByteSlice vf_build_search_request(const char* request, size_t request_len) {
             },
             req.user_seq(), req.user_typed(), region);
 
-        vf::search::SearchRequest msg;
+        vf::search::SearchRequest& msg = *result.mutable_search();
         for (const Line& line : slice.initialLines) msg.add_initial_lines(line);
         for (const Line& line : slice.goalLines) msg.add_goal_lines(line);
         msg.set_start_row(slice.ends.startRow);
@@ -127,7 +133,7 @@ VFByteSlice vf_build_search_request(const char* request, size_t request_len) {
         msg.set_user_typed(slice.userTyped);
         msg.mutable_query()->set_nav_only(slice.initialLines == slice.goalLines);
         msg.mutable_query()->set_query_size(region.querySize(*initialLines, *goalLines));
-        return proto(msg);
+        return proto(result);
       });
 }
 

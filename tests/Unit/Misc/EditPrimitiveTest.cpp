@@ -62,6 +62,21 @@ TEST_F(EditPrimitiveTest, ForwardSentenceDeleteIncludesLineEndCloser) {
       *oracle, {"MM ~ ~", "o 0", "S!)", "~   -]"}, {0, 2}, "d)");
 }
 
+TEST_F(EditPrimitiveTest, ChangeWordCountsWordEndsFromPunctuationAndWordCharacters) {
+  for (const auto& [lines, col] : vector<pair<Lines, int>>{
+           {{"++  next"}, 0}, {{"one two three"}, 0}, {{"one++two end"}, 2},
+           {{"one", "++", "three"}, 2}, {{"one  ", "two three"}, 3},
+           {{"", "two three"}, 0}, {{"last"}, 3}}) {
+    for (const string command : {"cw", "2cw", "3cw", "cW", "2cW"}) {
+      OracleReplay::expectModelMatchesOracle(*oracle, lines, {0, col}, command + "X<Esc>");
+    }
+  }
+}
+
+TEST_F(EditPrimitiveTest, AppendToAnEmptyLineStartsAtColumnZero) {
+  OracleReplay::expectModelMatchesOracle(*oracle, {""}, {0, 0}, "aX<Esc>");
+}
+
 TEST_F(EditPrimitiveTest, BracketObjectsUseQuoteContextWhenFindingTheCloser) {
   for (const auto& [lines, start] : vector<pair<Lines, CursorPos>>{
            {{R"src("(x"))src"}, {0, 2}},

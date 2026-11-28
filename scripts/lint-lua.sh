@@ -31,7 +31,6 @@ declare -A PCALL_CEILING=(
   [lua/vimficiency/capture/journal.lua]=1
   [lua/vimficiency/dev_reload.lua]=2
   [lua/vimficiency/explore/input/handlers.lua]=1
-  [lua/vimficiency/explore/runtime/lifecycle.lua]=1
   [lua/vimficiency/explore/runtime/init.lua]=1
   [lua/vimficiency/ffi/core.lua]=1
   [lua/vimficiency/ffi/explore.lua]=1

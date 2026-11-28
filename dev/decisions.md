@@ -38,7 +38,7 @@ to deeper docs when needed.
 - Two linewise-promotion rules with different cursor handling:
   - **Exclusive-linewise** (`:help exclusive-linewise`, e.g. `d)` `d}` `db` when end at col 0 of another line): cursor goes to first non-blank regardless of `'startofline'`.
   - **Result-is-blank** (`op_delete` ops.c:741-757, e.g. `dge` when join would be blank): cursor honors `'startofline'`. With `nostartofline`, preserves targetCol.
-- In our resolvers: result-is-blank promotion in both `resolveBackwardInclusiveWordEndDeleteRange` (`dge`/`dgE`) and `resolveForwardInclusiveWordEndDeleteRange` (`de`/`dE`) uses `LinewiseDeleteCursorPolicy::LinewiseCommand`, which routes to `deleteLineRangeAndUpdatePos` — that function already branches on `VimOptions::startOfLine()`. Exclusive-linewise paths continue using `OperatorMotion` policy.
+- `resolveBlankLinePromotion` examines the entire surviving prefix and suffix, including protected text. A promoted word deletion uses `LinewiseDeleteCursorPolicy::LinewiseCommand`, so `deleteLineRangeAndUpdatePos` honors `VimOptions::startOfLine()`.
 - Trip wires: `VerifyWordOperator.WordOperatorMatchesOracle` (e.g. `dge` on `[" ", "", " ,"]` cursor (1, 0) — Vim lands at (0, 0), not (0, 1)). `TransformOptimizerGeneratedPropertyTest.MultiLineFullBufferChangeTopResultsReplay` (de from blank-line start over `["", "E", "      ^"]`: the OperatorMotion cursor placement at (0, 6) caused the optimizer to emit a downstream `d{` that no longer matched Neovim's cursor; LinewiseCommand keeps cursor at (0, 0) and the planner converges).
 
 ## Exclusive-linewise forward cursor on blank line honors `'nostartofline'`
@@ -61,7 +61,7 @@ to deeper docs when needed.
 - Vim's `op_delete` (ops.c:741-757) promotes a multi-line char-wise OP_DELETE to linewise when the join-result would be a blank line — i.e., `hasOnlyBlankPrefix(begin.line, begin.col) AND hasOnlyBlankSuffix(end.line, end.col)`. Without this promotion, you delete only a slice of two non-blank lines and the residual is a partially-blank line, which doesn't match Vim's user-visible behavior.
 - Two resolvers must apply this rule:
   - `exclusiveDeletePromotesToLinewise` — for `d)`/`d(`/`d}`/`d{` and similar exclusive motions.
-  - `resolveBackwardInclusiveWordEndDeleteRange` — for `dge`/`dgE`.
+  - `resolveBlankLinePromotion` for inclusive word-end deletions and word text objects.
 - Both were earlier using STRICTER ad-hoc checks (e.g. `end.col >= line.size()` or per-line "isBlankLine" combos) added as patches for specific test failures. Unified to Vim's actual rule.
 - Trip wire: `VerifySentenceCommands.SentenceCommandsMatchOracle` (d() and `TransformOptimizerGeneratedPropertyTest.MultiLineEmbeddedTopResultsReplay` (dgE).
 
@@ -80,7 +80,7 @@ to deeper docs when needed.
 - `Edit::applyEdit` previously took `std::string* lastEditCmd` holding a formatted text command like `"5de"`. On every `.`, it called `parseEdits(*lastEditCmd)` to split count and base again. The optimizer side already carried `(lastEditCount_, lastEditBase_)` as separate fields, so the two sides described the same concept in two incompatible shapes — and `formatCountedCommand` + `matchesCountedCmd` existed solely to bridge them via text.
 - Now there's one shape: `struct DotRepeat { std::string base; int count; }` in `EditInterpreter.cppm` (next to `ParsedEdit`). `applyEdit` takes `DotRepeat* lastEdit`; on `.`, it constructs `ParsedEdit{base, count}` directly via `asEdit()` — no parse round-trip. `TransformState`/`TransformPathStep` store a `DotRepeat lastEdit_`. `ChangeGoalHandler::isDotRepeat`, `SuffixCache::canUseDot`, `TransformTransitionDispatcher::continueWithEdit`, and `afterGoalCommand` all consume `DotRepeat` instead of `(int, string_view)` pairs.
 - `countedCommandString` (`SequenceBinding.cppm`, formerly `ChangeGoalHandler::formatCountedCommand`) stays — `SuffixCache::matchesCountedCmd` still compares against an existing text token inside the program. That's a text↔text comparison, not a parse round-trip.
-- Verified by `Verify_DotRepeat.cpp` (oracle-pinned `.` after each of `x/dw/dW/de/dE/db/dB/dge/dgE` + controlled motion).
+- The interpreter replay keeps the inserted keystrokes through Escape and reapplies them when the repeated command enters Insert. `Verify_DotRepeat.cpp` and `EditReplayTest.cpp` compare deletions, insertions, changes, and count overrides with Neovim.
 
 ## Composition join plan picks J vs gJ per group via match score
 - `computeJoinPlanForDiff` (`PlannedEditArtifacts.cpp`) used to hardcode `J` (addSpace=true) for every join in every partition group. For pure-newline-deletion goals (e.g. `["abc","def"] → ["abcdef"]`) this forced a residual edit to delete the inserted space — and on top of TransformOptimizer's start-position iteration skipping the diff's `(L, lineEnd)` slot, the plan settled on heavy `J + ciw` cleanup instead of a bare `gJ`.
@@ -163,7 +163,7 @@ to deeper docs when needed.
 - Fixed on the way: the Guide sidebar was empty because `autogenerate: { directory: '.' }` never matched the glob loader's root-relative file paths. See `dev/web/how-it-works-site.md`.
 
 ## The user is costed by the keys pressed, the search runs on the keys that ran (2026-11-20)
-- Every atom carries `keys` (resolved, after mappings) and `typed` (pressed). Scoring costs `typed` and uses `keys` for the search bound. View labels each delivery with its captured presses when available. The optimizer can compare the observed endpoints even when a plugin's key sequence underdescribes its edits.
+- Every atom carries `keys` (resolved, after mappings) and `typed` (pressed). Scoring and the user effort bound use `typed`. View labels each delivery with its captured presses when available. The optimizer compares the observed endpoints even when a plugin's key sequence underdescribes its edits.
 - Before this, `keys` did both jobs, so a two-key mapping was charged as its whole expansion and `j`→`gj` needed a costing special case.
 - A mapping that beats the optimizer's best is real, not an artifact; the normalized score is capped at 100.
 - `typed` comes from `vim.on_key` plus wrappers around `vim.fn.getchar`/`getcharstr` and the feedkeys functions (`logic::typedKeys` cancels keys plugins fed as typed). Neovim has no complete source: `on_key` skips `getchar()` input and CmdAtom `lhs` is a rebuilt label. An `lhs`-based merge was tried first and replaced: it guessed alignments and double counted which-key's re-fed keys. `dev/lua/atom-stream.md` has the measurements.

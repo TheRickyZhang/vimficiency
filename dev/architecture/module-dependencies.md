@@ -41,10 +41,12 @@ the few remaining `#include "..."` lines are X-macro `.inc`/`.h` fragments.
 - `Boundary` -> `Types`, `Utils`
 - `Optimizer` -> `Types`, `Utils`, `Keyboard`, `VimCore`, `Boundary`, `Interpreter`, `Effort`
 - `Explore` -> `Types`, `Keyboard`, `Effort`, `Boundary`, `VimCore`, `Interpreter`, `Optimizer`
-- `LuaExports` -> `Types`, `Keyboard`, `Boundary`, `Interpreter`, `VimCore`, `Optimizer`, `Explore`, `Utils`, `Stats` and `Journal` (`StatsExports.cpp` only: `Stats` and `Journal` import the `vimfy_lua_common` modules, never the `*Exports.cpp` entry points, so there is no build cycle)
+- `LuaExports` -> `Types`, `Keyboard`, `Boundary`, `Interpreter`, `VimCore`, `Optimizer`, `Explore`, `Utils`, `Session.ResultView`, plus `Stats` and `Journal` from `StatsExports.cpp`.
 - `Wasm` -> `Types`, `Keyboard`, `Effort`, `Boundary`, `Optimizer` (DiffPlanner only), `Utils`
 - `Journal` -> `Types`, `Keyboard`, `Effort`, `Optimizer`, `Utils`, `LuaExports` (config and override decoding only), `Storage`, `Stats` (`Rollup` and `Run` only)
-- `Stats` -> `Interpreter` (`SequenceParser` and `SequenceDisplay` only), `Storage`, `Versions`
+- `Stats` -> `Types`, `Interpreter` (`SequenceParser` and `SequenceDisplay` only), `Storage`, `Versions`
+- The CLI in `src/main.cpp` -> `Types`, `Boundary`, `Keyboard`, `Optimizer`, `Session`, `Utils`.
+- Within `Optimizer`, `CompositionOptimizer` combines `NavOptimizer`, `TransformOptimizer`, and `DiffPlanner`. Those three have no direct dependencies on each other or on Composition. `TransformFrontier` lives in Composition because it combines the Transform search with composition strategies.
 
 ## Placement Rules
 
@@ -66,4 +68,4 @@ Run dependency lint locally:
 ./scripts/lint-module-deps.sh
 ```
 
-CI runs the same lint before build/tests. The lint reads `import vf.<Dir>...` lines (and any remaining quoted includes) and currently enforces the core domain modules and `Versions`; `Explore`, `LuaExports`, `Journal`, `Stats`, and the root FFI entrypoint are documented edge layers rather than linted core modules.
+CI runs the same lint before build/tests. It checks named module imports and project-qualified includes, treating `src/lua_exports.cpp` as part of `LuaExports`.

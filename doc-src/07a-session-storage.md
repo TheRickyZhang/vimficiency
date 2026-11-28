@@ -8,7 +8,7 @@ A finished session's result has three lifetimes:
 
 | Lifetime | Where | Named by | Ends when |
 |----------|-------|----------|-----------|
-| **Active** | memory, in this Neovim | its alias: `a`, `@`, `$`, `5`, `3s` | it is closed or rotates out, or Neovim exits |
+| **In memory** | this Neovim's workspace | its alias: `a`, `@`, `$`, `5`, `3s` | its name is replaced, its recall entry rotates out, it is discarded in the picker, or Neovim exits |
 | **Saved** | `sessions/<filename>.json`, written as it finishes | a filename made for it | `:Vimfy rm <filename>` |
 | **Pinned** | `pinned/<filename>.json`, a copy | the saved filename, or one you give | `:Vimfy unpin <filename>` |
 
@@ -79,10 +79,10 @@ pin stays reachable from `:Vimfy list`.
 
 Aliases are short-lived:
 
-- **Mark** and **Watch** sessions drop on their own when their window closes,
-  the cursor drifts away, or they idle too long. Reusing a name replaces the
-  previous session. A `NAMED_CAPACITY = 100` guard refuses further starts if
-  something runs away.
+- **Mark** and **Watch** can be dropped during capture when their window closes,
+  the cursor drifts away, or they idle too long. The 100-session cap counts
+  ongoing named captures. A finished result retains its name until you reuse
+  the name, discard the record in the picker, or exit Neovim.
 - **Recall** / **Suggest** entries age out of the rolling ring by the
   union of `KEY_SESSION_CAPACITY` and `MAX_RETENTION_SECONDS` — drop
   only when both say drop.

@@ -176,6 +176,17 @@ test("storage: a handle is the live alias, then a pin, then a saved session", fu
   end)
 end)
 
+test("storage: a failed replacement preserves the pin and cleans its temporary file", function()
+  in_temp_home(function()
+    disk.write_pin("existing", h.finished_result("original"))
+    h.with_patch({ { vim.uv, "fs_write", function() return nil, "write failed" end } }, function()
+      assert_error(function() disk.write_pin("existing", h.finished_result("replacement")) end, "write failed")
+    end)
+    assert_eq(assert(disk.load("pinned", "existing")).user_seq, "original")
+    assert_eq(vim.fn.readdir(disk.dir("pinned")), { "existing.json" })
+  end)
+end)
+
 test("storage: unpin and rm each delete from their own shelf", function()
   in_temp_home(function()
     local id = finish("stors", "dw")

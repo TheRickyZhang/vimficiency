@@ -160,22 +160,30 @@ inline bool cursorInInsertionRange(CursorPos cursor, int targetLine,
          cursor.col >= beginCol && cursor.col < endCol;
 }
 
+struct ProgressJoin {
+  Lines lines;
+  CursorPos cursor;
+  double distance;
+};
+
+inline std::optional<ProgressJoin> progressJoin(const Lines& lines, CursorPos cursor,
+                                                const DiffState& diff) {
+  if (cursor.line < diff.beginPos.line || cursor.line >= diff.endPos.line ||
+      cursor.line + 1 >= std::ssize(lines)) return std::nullopt;
+  Lines joined = lines;
+  VimCore::joinLineRange(joined, cursor, 2, /*addSpace=*/true);
+  const double remaining = residualDistanceAfter(lines, joined, diff);
+  if (remaining >= diffDistance(diff)) return std::nullopt;
+  return ProgressJoin{std::move(joined), cursor, remaining};
+}
+
 // Transform's explorer emits completing joins itself. Composition includes them here.
 inline void emitProgressJoin(const Lines& lines, CursorPos cursor,
                              const DiffState& diff, SuggestionEmitter& emitter,
                              bool includeCompletion = false) {
-  if (cursor.line < 0 || cursor.line + 1 >= static_cast<int>(lines.size())) return;
-
-  Lines afterLines = lines;
-  CursorPos afterPos = cursor;
-  VimCore::joinLineRange(afterLines, afterPos, 2, /*addSpace=*/true);
-  if (afterLines == lines) return;
-  if (!includeCompletion && afterLines == MyersDiff::applyDiffState(diff, lines)) return;
-
-  const double remaining = residualDistanceAfter(lines, afterLines, diff);
-  if (remaining >= diffDistance(diff)) return;
-
-  emitter.emit("J", afterPos, remaining);
+  auto join = progressJoin(lines, cursor, diff);
+  if (join && (includeCompletion || join->distance > 0))
+    emitter.emit("J", join->cursor, join->distance);
 }
 
 }  // export

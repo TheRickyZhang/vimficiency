@@ -19,10 +19,22 @@ template <> std::optional<bool> parseAs<bool>(std::string_view s) {
   return std::nullopt;
 }
 
+bool inRange(std::string_view key, int value) {
+  if (key == "minPrefixCount") return value >= CountPrefixLimits::MIN_PREFIX_COUNT;
+  if (key == "maxPrefixCount") return value >= 0 && value <= CountPrefixLimits::MAX_PREFIX_COUNT;
+  if (key == "diffAlgorithm") return value == 0 || value == 1;
+  if (key == "maxResults" || key == "maxResultsPerEndPos" ||
+      key == "maxResultsPerStartPos" || key == "transformMaxResultsPerStartPos") return value > 0;
+  return value >= 0;
+}
+
+bool inRange(std::string_view, double value) { return std::isfinite(value); }
+bool inRange(std::string_view, bool) { return true; }
+
 #define VF_PATCH_SET(type, name, withName, def)                        \
   if (key == #name) {                                                  \
     const auto v = parseAs<type>(value);                               \
-    if (!v) return SetStatus::BadValue;                                \
+    if (!v || !inRange(key, *v)) return SetStatus::BadValue;            \
     patch.values.name = *v;                                            \
     patch.set.set(size_t(Params::Field::name));                        \
     return SetStatus::Ok;                                              \

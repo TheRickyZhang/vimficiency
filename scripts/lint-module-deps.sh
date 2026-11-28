@@ -8,15 +8,22 @@ cd "$ROOT_DIR"
 command -v rg >/dev/null
 command -v gawk >/dev/null
 
-is_known_module() {
-  case "$1" in
-    Types|Optimizer|Interpreter|Session|Storage|Effort|Keyboard|VimCore|Boundary|Utils|Versions) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
 is_allowed_edge() {
   case "$1" in
+    *"->Versions") return 0 ;;
+    "Explore->Types"|"Explore->Keyboard"|"Explore->Effort"|"Explore->Boundary"|"Explore->VimCore"|"Explore->Interpreter"|"Explore->Optimizer") return 0 ;;
+    "LuaExports->Types"|"LuaExports->Keyboard"|"LuaExports->Boundary"|"LuaExports->Interpreter"|"LuaExports->VimCore"|"LuaExports->Optimizer"|"LuaExports->Explore"|"LuaExports->Utils") return 0 ;;
+    "LuaExports->Stats"|"LuaExports->Journal") [[ "$2" == src/LuaExports/StatsExports.cpp:* ]]; return ;;
+    "LuaExports->Session") [[ "$3" == vf.Session.ResultView ]]; return ;;
+    "Wasm->Types"|"Wasm->Keyboard"|"Wasm->Effort"|"Wasm->Boundary"|"Wasm->Utils") return 0 ;;
+    "Wasm->Optimizer") [[ "$3" == vf.Optimizer.DiffPlanner.* ]]; return ;;
+    "Journal->Types"|"Journal->Keyboard"|"Journal->Effort"|"Journal->Optimizer"|"Journal->Utils"|"Journal->Storage") return 0 ;;
+    "Journal->LuaExports") [[ "$3" == vf.LuaExports.Common || "$3" == vf.LuaExports.Logic ]]; return ;;
+    "Journal->Stats") [[ "$3" == vf.Stats.Rollup || "$3" == vf.Stats.Run ]]; return ;;
+    "Stats->Interpreter") [[ "$3" == vf.Interpreter.SequenceParser || "$3" == vf.Interpreter.SequenceDisplay ]]; return ;;
+    "Stats->Types"|"Stats->Storage") return 0 ;;
+    "CLI->Types"|"CLI->Boundary"|"CLI->Keyboard"|"CLI->Optimizer"|"CLI->Session"|"CLI->Utils") return 0 ;;
+    "CompositionOptimizer->DiffPlanner"|"CompositionOptimizer->TransformOptimizer"|"CompositionOptimizer->NavOptimizer") return 0 ;;
     "Optimizer->Types"|"Optimizer->Utils"|"Optimizer->Keyboard"|"Optimizer->VimCore"|"Optimizer->Boundary"|"Optimizer->Interpreter"|"Optimizer->Effort") return 0 ;;
     "Effort->Keyboard") return 0 ;;
     "Interpreter->Types"|"Interpreter->VimCore"|"Interpreter->Keyboard"|"Interpreter->Utils") return 0 ;;
@@ -25,7 +32,6 @@ is_allowed_edge() {
     "Keyboard->Types"|"Keyboard->Utils") return 0 ;;
     "Boundary->Types"|"Boundary->Utils") return 0 ;;
     "Utils->Types") return 0 ;;
-    "Storage->Versions") return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -35,12 +41,6 @@ declare -A bad_counts=()
 declare -A bad_details=()
 
 while IFS=$'\t' read -r src_mod dst_mod location include_path; do
-  if ! is_known_module "$src_mod"; then
-    continue
-  fi
-  if ! is_known_module "$dst_mod"; then
-    continue
-  fi
   if [[ "$src_mod" == "$dst_mod" ]]; then
     continue
   fi
@@ -48,23 +48,35 @@ while IFS=$'\t' read -r src_mod dst_mod location include_path; do
   edge="${src_mod}->${dst_mod}"
   seen_counts["$edge"]=$(( ${seen_counts["$edge"]:-0} + 1 ))
 
-  if ! is_allowed_edge "$edge"; then
+  if ! is_allowed_edge "$edge" "$location" "$include_path"; then
     bad_counts["$edge"]=$(( ${bad_counts["$edge"]:-0} + 1 ))
     bad_details["$edge"]+=$'\n'"  - ${location} -> ${include_path}"
   fi
 done < <(
-  rg -n -e '#include "([^"]+)"' -e '^\s*(export\s+)?import\s+vf\.' src | gawk '
-    match($0, /^([^:]+):([0-9]+):#include "([^"]+)"/, m) {
-      split(m[1], fparts, "/");
-      sub(/\.cppm?$/, "", fparts[2]);
-      split(m[3], iparts, "/");
-      printf "%s\t%s\t%s:%s\t%s\n", fparts[2], iparts[1], m[1], m[2], m[3];
+  rg -n -e '^\s*#include "([^"]+)"' -e '^\s*(export\s+)?import\s+vf\.' src | gawk '
+    function report(path, line, target, parts) {
+      split(path, fparts, "/");
+      src = fparts[2];
+      sub(/\.cppm?$/, "", src);
+      if (src == "lua_exports") src = "LuaExports";
+      if (src == "main") src = "CLI";
+      dst = parts[1];
+      if (src == "Optimizer" && dst == "Optimizer" &&
+          fparts[3] ~ /^(NavOptimizer|TransformOptimizer|CompositionOptimizer|DiffPlanner)$/ &&
+          parts[2] ~ /^(NavOptimizer|TransformOptimizer|CompositionOptimizer|DiffPlanner)$/) {
+        src = fparts[3];
+        dst = parts[2];
+      }
+      printf "%s\t%s\t%s:%s\t%s\n", src, dst, path, line, target;
+    }
+    match($0, /^([^:]+):([0-9]+):\s*#include "([^"]+)"/, m) {
+      if (split(m[3], parts, "/") > 1 && parts[1] != "proto")
+        report(m[1], m[2], m[3], parts);
       next;
     }
-    match($0, /^([^:]+):([0-9]+):\s*(export\s+)?import\s+vf\.([A-Za-z0-9_]+)\.([A-Za-z0-9_.]+)/, m) {
-      split(m[1], fparts, "/");
-      sub(/\.cppm?$/, "", fparts[2]);
-      printf "%s\t%s\t%s:%s\t%s\n", fparts[2], m[4], m[1], m[2], "vf." m[4] "." m[5];
+    match($0, /^([^:]+):([0-9]+):\s*(export\s+)?import\s+vf\.([A-Za-z0-9_.]+);/, m) {
+      split(m[4], parts, ".");
+      report(m[1], m[2], "vf." m[4], parts);
     }
   '
 )

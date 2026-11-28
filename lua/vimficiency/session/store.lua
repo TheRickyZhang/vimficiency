@@ -9,11 +9,12 @@
 ---@field session_type            fun(kind: VF.Session.Kind): VF.Session.Type
 ---
 --- Creating and storing active records
----@field new_active_session      fun(id: string, stream_sub: string|nil, win: integer, buf: integer, start_state: VF.ViewState, kind: "mark"|"watch"|"recall"): VF.Session.Active
+---@field new_active_session      fun(id: string, stream_sub: string|nil, win: integer, buf: integer, start_state: VF.ViewState, kind: "mark"|"watch"|"recall", started_mono_ns?: integer): VF.Session.Active
 ---@field has_room_for_named      fun(alias: string): boolean
 ---@field store_named             fun(alias: string, record: VF.Session.Active): boolean
 ---@field store_recall            fun(record: VF.Session.Active)
 ---@field append_atom             fun(record: VF.Session.Active, atom: VF.Atom)
+---@field captured_atoms          fun(record: VF.Session.Active): VF.Atom[]
 ---@field ingest_recall_atom      fun(atom: VF.Atom)
 ---@field abort_recall            fun(buf: integer, win: integer, tick: integer?)
 ---
@@ -106,8 +107,9 @@ end
 ---@field start_state  VF.ViewState      # Cursor/viewport at start. Mark/watch: a VF.BufferState, so the start text rides along
 ---@field start_seq    integer|nil       # Buffer history at the start
 ---@field history? VF.BufferHistory.State # Keeps a named session's history alive while its buffer is unloaded
----@field atoms        VF.Atom[]
----@field last_atom_mono_ns integer|nil # vim.uv.hrtime() of the last appended atom; nil until the first. Drives idle eviction
+---@field atoms?       VF.Atom[] # Mark/Watch actions
+---@field recall_start? VF.Session.AtomCursor
+---@field last_atom_mono_ns integer|nil # Last Mark/Watch action, for idle eviction
 ---@field stream_sub   string|nil        # Atom listener name this record owns (mark/watch); nil for recall (shared listener)
 ---@field lossy_warned boolean|nil       # Mark/watch only: the once-per-session lossy_mappings = "warn" notice has been shown
 ---@field watch_disarm fun()|nil         # Watch only: disarm for the idle end-trigger armed at :Vimfy watch. Called on finish/destroy so the timer and listener are released.
@@ -178,14 +180,40 @@ end
 -- Constructor
 --------------------------------------------------------------------------------
 
+---@class VF.Session.AtomCursor
+---@field index integer
+---@field atom? VF.Atom
+---@field next? VF.Session.AtomCursor
+
+---@class VF.Session.RecallStream
+---@field tail VF.Session.AtomCursor
+---@field burst_begin VF.Session.AtomCursor
+---@field tick? integer
+---@field burst_start? VF.Session.RecallMark
+---@field previous? VF.Session.RecallMark
+
+---@type table<integer, VF.Session.RecallStream>
+local recall_streams = {}
+
+local function recall_stream(buf)
+  local stream = recall_streams[buf]
+  if not stream then
+    local tail = { index = 1 }
+    stream = { tail = tail, burst_begin = tail }
+    recall_streams[buf] = stream
+  end
+  return stream
+end
+
 ---@param id string
 ---@param stream_sub string|nil  Atom listener this record owns (mark/watch); nil for recall
 ---@param win integer
 ---@param buf integer
 ---@param start_state VF.ViewState
 ---@param kind "mark"|"watch"|"recall"
+---@param started_mono_ns? integer
 ---@return VF.Session.Active
-function M.new_active_session(id, stream_sub, win, buf, start_state, kind)
+function M.new_active_session(id, stream_sub, win, buf, start_state, kind, started_mono_ns)
   assert(CREATABLE_KINDS[kind],
     "kind must be 'mark', 'watch', or 'recall', got: " .. tostring(kind))
 
@@ -199,17 +227,22 @@ function M.new_active_session(id, stream_sub, win, buf, start_state, kind)
     start_state = start_state,
     start_seq = start_seq,
     history = history,
-    started_mono_ns = vim.uv.hrtime(),
-    atoms = {},
+    started_mono_ns = started_mono_ns or vim.uv.hrtime(),
+    atoms = kind ~= "recall" and {} or nil,
+    recall_start = kind == "recall" and recall_stream(buf).tail or nil,
     kind = kind,
   }
+end
+
+local function capture_mark(buf, win)
+  return { mono_ns = vim.uv.hrtime(), view = capture_state.capture_view(buf, win), seq = buffer_history.mark(buf) }
 end
 
 ---@param atom VF.Atom
 ---@return VF.Session.RecallMark
 local function mark_atom(atom)
   if not atom.mark then
-    atom.mark = { view = capture_state.capture_view(atom.buf, atom.win), seq = buffer_history.mark(atom.buf) }
+    atom.mark = capture_mark(atom.buf, atom.win)
   end
   return atom.mark
 end
@@ -217,9 +250,25 @@ end
 ---@param record VF.Session.Active
 ---@param atom VF.Atom
 function M.append_atom(record, atom)
-  mark_atom(atom)
-  table.insert(record.atoms, atom)
-  record.last_atom_mono_ns = vim.uv.hrtime()
+  local mark = mark_atom(atom)
+  table.insert(assert(record.atoms), atom)
+  record.last_atom_mono_ns = mark.mono_ns
+end
+
+function M.captured_atoms(record)
+  if record.atoms then return record.atoms end
+  local cursor = assert(record.recall_start)
+  local atoms = {}
+  while cursor.atom do
+    atoms[#atoms + 1] = cursor.atom
+    cursor = assert(cursor.next)
+  end
+  return atoms
+end
+
+local function atom_count(active)
+  if active.atoms then return #active.atoms end
+  return recall_streams[active.buf].tail.index - active.recall_start.index
 end
 
 --------------------------------------------------------------------------------
@@ -650,7 +699,7 @@ function M.summarize(id)
     status        = active and "active" or "finished",
     started_mono_ns  = core.started_mono_ns,
     finished_mono_ns = finished and finished.finished_mono_ns or nil,
-    key_count     = active and #active.atoms or result.key_count,
+    key_count     = active and atom_count(active) or result.key_count,
     preview       = preview,
     result        = result,
   }
@@ -673,19 +722,21 @@ end
 --------------------------------------------------------------------------------
 
 ---@class VF.Session.RecallMark
+---@field mono_ns integer
 ---@field view VF.ViewState
 ---@field seq  integer        # `buffer_history` seq of the buffer text at this point
 
--- The last observed delivery seeds the next burst in this buffer.
----@type table<integer, VF.Session.RecallMark>
-local recall_prev_state = {}
-
----@type table<integer, {tick:integer?, start:VF.Session.RecallMark?, atoms:VF.Atom[]}>
-local bursts = {}
-
 local function trim_history(buf, through)
-  for _, session in pairs(active_sessions) do
-    if session.buf == buf and session.start_seq then through = math.min(through, session.start_seq) end
+  for _, id in ipairs(recall_id_order) do
+    local session = active_sessions[id]
+    if session and session.buf == buf then
+      through = math.min(through, session.start_seq)
+      break
+    end
+  end
+  for _, id in pairs(named_to_id) do
+    local session = active_sessions[id]
+    if session and session.buf == buf then through = math.min(through, session.start_seq) end
   end
   buffer_history.trim(buf, through)
 end
@@ -697,29 +748,26 @@ end
 ---@param atom VF.Atom
 function M.ingest_recall_atom(atom)
   local mark = mark_atom(atom)
-  -- Extend every still-active recall record in this buffer with this atom.
-  for _, id in ipairs(recall_id_order) do
-    local rec = active_sessions[id]
-    if rec and rec.buf == atom.buf then M.append_atom(rec, atom) end
+  local stream = recall_stream(atom.buf)
+  if not atom.tick or stream.tick ~= atom.tick then
+    stream.tick = atom.tick
+    stream.burst_begin = stream.tail
+    stream.burst_start = stream.previous
   end
-
-  local burst = bursts[atom.buf]
-  if not burst or not atom.tick or burst.tick ~= atom.tick then
-    burst = { tick = atom.tick, start = recall_prev_state[atom.buf], atoms = {} }
-    bursts[atom.buf] = burst
-  end
-  burst.atoms[#burst.atoms + 1] = atom
-  local prev = burst.start
-  recall_prev_state[atom.buf] = mark
+  local tail = { index = stream.tail.index + 1 }
+  stream.tail.atom = atom
+  stream.tail.next = tail
+  stream.tail = tail
+  stream.previous = mark
+  local prev = stream.burst_start
 
   -- Without a predecessor mark we can't frame "before this atom"; seed and wait.
   if not prev then return end
 
   local id = util.new_id(atom.buf)
-  local rec = M.new_active_session(id, nil, atom.win, atom.buf, prev.view, "recall")
+  local rec = M.new_active_session(id, nil, atom.win, atom.buf, prev.view, "recall", mark.mono_ns)
   rec.start_seq = prev.seq
-  rec.atoms = vim.list_slice(burst.atoms)
-  rec.last_atom_mono_ns = rec.started_mono_ns
+  rec.recall_start = stream.burst_begin
   M.store_recall(rec)
   trim_history(atom.buf, prev.seq)
 end
@@ -732,8 +780,7 @@ local function drop_recall(buf)
     local rec = active_sessions[id]
     if rec and rec.buf == buf then M.remove(id) end
   end
-  recall_prev_state[buf] = nil
-  bursts[buf] = nil
+  recall_streams[buf] = nil
 end
 
 buffer_history.set_reset_handler(function(buf)
@@ -751,10 +798,11 @@ end)
 ---@param win integer
 function M.abort_recall(buf, win, tick)
   drop_recall(buf)
-  local mark = { view = capture_state.capture_view(buf, win), seq = buffer_history.mark(buf) }
+  local mark = capture_mark(buf, win)
   trim_history(buf, mark.seq)
-  recall_prev_state[buf] = mark
-  bursts[buf] = { tick = tick, atoms = {} }
+  local stream = recall_stream(buf)
+  stream.previous = mark
+  stream.tick = tick
 end
 
 --------------------------------------------------------------------------------

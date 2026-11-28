@@ -72,7 +72,7 @@ local function finish()
   vim.cmd((failed == 0) and "cquit 0" or "cquit 1")
 end
 
-if not atom_stream.supported() then
+if not require("vimficiency.util").has_cmd_atom() then
   io.stdout:write("[==========] atoms: skipped — this Neovim has no ##CmdAtom\n")
   write_summary(0, 0)
   vim.cmd("cquit 0")
@@ -97,6 +97,7 @@ check("_classify verdict table", function()
   eq(c("excmd", ":s/e/E/<NL>", ":s/e/E/<NL>", true, true), "abort", "ex edit")
   eq(c("mouse", "<LeftMouse>", "<LeftMouse>", false, true), "abort", "mouse moved")
   eq(c("mouse", "<ScrollWheelDown>", "<ScrollWheelDown>", false, false), "skip", "mouse no-op")
+  eq(c("insert", "ionMouseDown\27", "ionMouseDown<Esc>", true, true), "record", "literal mouse text")
 end)
 
 check("_describe_abort names the culprit and its effect", function()
@@ -370,6 +371,39 @@ local function run_cases()
     eq(captured[2].atom.typed, "", "second carries none")
   end)
 
+  check("Watch finishes at its previous command during an unfinished insert", function()
+    local session = require("vimficiency.session")
+    local store = require("vimficiency.session.store")
+    local buf = reset_buf()
+    local previous = config.watch
+    config.watch = { idle = { ms = 160 }, cooldown_ms = 0 }
+    session.watch("midinsert")
+    feed("dw")
+    local watching = store.get_active("midinsert") ~= nil
+    local before_insert = vim.api.nvim_get_current_line()
+    vim.api.nvim_input("ipending")
+    for _ = 1, 50 do
+      sleep(20)
+      if store.get_result("midinsert") then break end
+    end
+    local mode = vim.api.nvim_get_mode().mode
+    local live_line = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
+    local result = store.get_result("midinsert")
+    if store.get_active("midinsert") then session.close("midinsert") end
+    config.watch = previous
+    feed("<Esc>")
+    truthy(watching, "the timer was still armed when the insert started")
+    eq(mode, "i", "Watch finished while the editor was still in Insert")
+    eq(live_line, "pending" .. before_insert, "partial text was already in the live buffer")
+    assert(result, "Watch finishes without waiting for Escape")
+    eq(result.user_seq, "dw", "only the completed command")
+    eq(result.user_typed, "dw", "only that command's input")
+    eq(result.goal_lines[result.end_row + 1], before_insert, "goal at the completed command")
+    local steps = assert(result.recording).steps
+    eq(#steps, 1, "no trailing frame for the unfinished text")
+    eq(steps[1].mode, "n", "observed Normal-mode landing")
+  end)
+
   check("recorded replay and search share visited lines and complete input bursts", function()
     local buf = reset_buf()
     local lines = {}
@@ -389,10 +423,10 @@ local function run_cases()
     feed("G8Gx")
     feed("ll")
     local recall = assert(store.get_active("1"))
-    eq(#recall.atoms, 2, "recall inside a burst includes both commands")
+    eq(#store.captured_atoms(recall), 2, "recall inside a burst includes both commands")
     eq(recall.start_state.col, 0, "start before the burst")
     local active = assert(store.get_active("observed"))
-    local result = compute.compute_result_for_active(active, compute.capture_end_state(active))
+    local result = assert(compute.compute_result_for_active(active, compute.capture_end_state(active)))
     local recording = assert(result.recording)
     eq(#recording.steps, 6, "one frame per delivered burst")
     eq(recording.steps[2].keys, "Vd", "record visual delete directly")
@@ -435,6 +469,37 @@ local function run_cases()
     end
     vim.keymap.del({ "n", "x" }, "j")
     config.lossy_mappings = lossy_mappings
+  end)
+
+  check("oversized windows retire Mark and Watch once and keep Suggest silent", function()
+    reset_buf()
+    local vimfy = require("vimficiency")
+    local store = require("vimficiency.session.store")
+    local suggest = require("vimficiency.capture.auto_suggest")
+    vimfy.setup({
+      MAX_SEARCH_LINES = 1, SLICE_PADDING = 5,
+      watch = { idle = { ms = 25 }, cooldown_ms = 0 },
+      auto_suggest = { keys = { every = 1 }, cooldown_ms = 0 },
+    })
+    vim.cmd("Vimfy start largeMark")
+    vim.cmd("Vimfy watch largeWatch")
+    local notices, notify = {}, vim.notify
+    ---@diagnostic disable-next-line: duplicate-set-field
+    vim.notify = function(msg) notices[#notices + 1] = msg end
+    feed("l")
+    feed("l")
+    vim.cmd("Vimfy finish largeMark")
+    feed("l")
+    vim.notify = notify
+    eq(#notices, 2, "one notice for each named record")
+    truthy(notices[1]:find("dropped [largeWatch]", 1, true), "Watch drops on its timer")
+    truthy(notices[2]:find("dropped [largeMark]", 1, true), "explicit finish drops the record")
+    for _, msg in ipairs(notices) do truthy(msg:find("MAX_SEARCH_LINES", 1, true), "reason") end
+    eq(store.get_active("largeMark"), nil, "Mark retired")
+    eq(store.get_active("largeWatch"), nil, "Watch retired")
+    truthy(store.get_active("1"), "oversized recall remains available to the user")
+    eq(suggest._for_test.is_in_flight(), false, "no oversized search worker")
+    vimfy.shutdown()
   end)
 
   finish()

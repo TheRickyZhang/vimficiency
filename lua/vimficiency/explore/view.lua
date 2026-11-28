@@ -22,6 +22,7 @@ local v = vim.api
 ---@field view_id integer|nil
 ---@field scratch VF.Explore.Scratch
 ---@field list_buf integer
+---@field panel VF.Explore.Panel|nil
 ---@field state VF.Explore.State
 ---@field recommendations VF.Explore.Recommendation[]
 ---@field header_rows VF.Explore.HeaderRows

@@ -224,23 +224,10 @@ void enumerateBracketQuotes(const DiffState& diff,
     goalPos = typedCommandsExitCursor(diff.beginPos, inserted, suffix, options);
   }
 
-  auto emit = [&](int col, char modifier, char delimiter) {
+  bqContext.forEachTextObject(0, lines.getSize(bqContext.line), [&](int col, char modifier, char delimiter) {
     std::string structural{textObjOp, modifier, delimiter};
     cb(BracketQuote{bqContext.line, col, structural, structural + typed.str(), goalPos});
-  };
-
-  for (int col = 0; col < static_cast<int>(bqContext.validQuoteMask.size()); col++) {
-    for (char q : QuoteFlags::ALL_QUOTES) {
-      if (!bqContext.validQuoteMask[col].seen(q)) continue;
-      emit(col, bqContext.quoteModifier(q), q);
-    }
-  }
-  for (int col = 0; col < static_cast<int>(bqContext.validBracketMask.size()); col++) {
-    for (char b : BracketFlags::ALL_BRACKETS) {
-      if (!bqContext.validBracketMask[col].seen(b)) continue;
-      emit(col, bqContext.bracketModifier(b), b);
-    }
-  }
+  });
 }
 
 }  // namespace CompositionStrategies

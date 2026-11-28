@@ -46,6 +46,24 @@ function M.get_optimizer_defaults()
   return optimizer_defaults_cache
 end
 
+---@param scope string
+---@return string? error
+function M.validate_optimizer_overrides(scope, settings)
+  if type(settings) ~= "table" then return "optimizer must be a table" end
+  if next(settings) == nil then return end
+  local defaults = M.get_optimizer_defaults()[scope]
+  if not defaults then return "unknown optimizer scope '" .. scope .. "'" end
+  for key, value in pairs(settings) do
+    if defaults[key] == nil then return "unknown optimizer key '" .. scope .. ":" .. tostring(key) .. "'" end
+    if type(value) ~= type(defaults[key]) then
+      return "optimizer." .. key .. " must be a " .. type(defaults[key])
+    end
+  end
+  local bytes = core.encode("vf.Text", { text = M.encode_optimizer_overrides({ [scope] = settings }) })
+  local _, err = core.decode(lib.vf_validate_optimizer_overrides(bytes, #bytes), "vf.Empty")
+  return err
+end
+
 --- A session over its whole buffers; rows and columns are 0-indexed.
 ---@class VF.Optimizer.SessionSpan
 ---@field untouched_above? integer
@@ -62,19 +80,23 @@ end
 ---@field user_seq string
 ---@field user_typed string
 
---- Cuts `span` to the rows a search needs. Raises when that region is taller
---- than `max_search_lines`.
+--- Cuts `span` to the rows a search needs. An oversized span returns a reason.
 ---@param span VF.Optimizer.SessionSpan
 ---@param padding integer
 ---@param max_search_lines integer
----@return VF.SearchRequest
+---@return VF.SearchRequest?, string? reason
 function M.build_search_request(span, padding, max_search_lines)
   local request = vim.tbl_extend("error", span, {
     padding = padding,
     max_search_lines = max_search_lines,
   })
-  return core.call(lib.vf_build_search_request, "vf.search.BuildSearchRequest",
-    request, "vf.search.SearchRequest")
+  local result = core.call(lib.vf_build_search_request, "vf.search.BuildSearchRequest",
+    request, "vf.search.BuildSearchResult")
+  if result.outcome == "exceeded_row_distance" then
+    return nil, ("padded row distance %d exceeds MAX_SEARCH_LINES (%d)"):format(
+      result.exceeded_row_distance, max_search_lines)
+  end
+  return result.search
 end
 
 ---@param req VF.SearchRequest

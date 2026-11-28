@@ -26,7 +26,8 @@ test("has_callback: false for plain and special keys", function()
 end)
 
 test("is_mouse: false for keyboard tokens", function()
-  for _, tok in ipairs({ "a", "M", "<BS>", "<Esc>", "<C-d>", "<C-u>", "w", "" }) do
+  for _, tok in ipairs({ "a", "M", "<BS>", "<Esc>", "<C-d>", "<C-u>", "w", "",
+      "ionMouseDown<Esc>", "/Release<CR>", "i<lt>LeftDrag><Esc>" }) do
     assert_true(not keynorm.is_mouse(tok), "expected non-mouse: " .. tok)
   end
 end)

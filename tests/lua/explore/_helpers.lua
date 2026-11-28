@@ -154,7 +154,7 @@ function M.open_flow(label, result, fn)
     explore_mod.open(label, result)
     scratch_tab = vim.api.nvim_get_current_tabpage()
 
-    local scratch_win, scratch_buf = M.find_window_by_name("vimficiency://explore/" .. label)
+    local scratch_win, scratch_buf = M.find_window_by_name(("vimficiency://explore/%d/%s"):format(scratch_tab, label))
     assert_true(scratch_buf ~= nil, "missing scratch buffer")
     scratch_win = assert(scratch_win, "missing scratch window")
     vim.api.nvim_set_current_win(scratch_win)

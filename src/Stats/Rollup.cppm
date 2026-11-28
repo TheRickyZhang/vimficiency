@@ -59,7 +59,7 @@ struct RolledJournal {
 };
 
 // Rollups in append order. Newer formats supply only the journal name for deduplication.
-std::vector<RolledJournal> readRollups(const std::filesystem::path& path);
+std::vector<RolledJournal> readRollups(const std::filesystem::path& path, bool repairTail = false);
 
 std::expected<void, std::string> appendRollup(const std::filesystem::path& path,
                                               const RolledJournal& rolled);

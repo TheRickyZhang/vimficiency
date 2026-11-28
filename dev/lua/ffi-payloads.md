@@ -32,7 +32,7 @@ return core.call(lib.vf_build_search_request, "vf.search.BuildSearchRequest",
   vim.tbl_extend("error", span, {
     padding = padding,
     max_search_lines = max_search_lines,
-  }), "vf.search.SearchRequest")
+  }), "vf.search.BuildSearchResult")
 ```
 
 `core.call` encodes the table, calls the export, and unwraps the result. The

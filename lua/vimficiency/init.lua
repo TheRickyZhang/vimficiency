@@ -9,6 +9,7 @@ local ffi_config = require("vimficiency.ffi.config")
 local ui_windows = require("vimficiency.ui.windows")
 
 local M = {}
+local configured = false
 
 M.config = config
 
@@ -178,15 +179,20 @@ end
 ---@param user_config? table  Keys from `config/init.lua` and `ffi/config.lua`; unknown keys warn
 function M.setup(user_config)
   -- Require CmdAtom for our capture semantics to work
-  if not atom_stream.supported() then
+  if not require("vimficiency.util").has_cmd_atom() then
     error("vimfy: this Neovim lacks the CmdAtom event; session capture needs 0.13-dev / nightly", 0)
   end
-  user_config = user_config or {}
-  -- A repeated setup() must not keep triggers armed by the previous config.
+  user_config = vim.deepcopy(user_config or {})
+  local merged = config.normalize(user_config)
+  local cpp_consumed = ffi_config.apply_globals(user_config)
+  require("vimficiency.explore.runtime.lifecycle").shutdown()
   auto_suggest.disable()
   journal.stop()
   sampling.stop_background()
-  config.reset()
+  config.install(merged)
+  if configured then require("vimficiency.session").rearm_watches() end
+  require("vimficiency.explore.settings").invalidate_cache()
+  require("vimficiency.simulate.settings").invalidate_cache()
 
   -- Stash config so reload can re-run `setup()` with the same values.
   _G.__vimficiency_last_user_config = user_config
@@ -202,15 +208,11 @@ function M.setup(user_config)
   local plugin_dir = source:sub(2):match("(.*)/lua/")
   vim.cmd.helptags(plugin_dir .. "/doc")
 
-  -- Lua is for runtime concerns
-  local lua_consumed = config.apply(user_config)
   require("vimficiency.ui.highlights").refresh_selection()
-  -- C++ is for per-process globals (keyboard cost model, Vim options), pushed once here.
-  local cpp_consumed = ffi_config.apply_globals(user_config)
 
   local unknown = {}
   for key in pairs(user_config) do
-    if not lua_consumed[key] and not cpp_consumed[key] then
+    if not config.is_lua_key(key) and not cpp_consumed[key] then
       table.insert(unknown, tostring(key))
     end
   end
@@ -233,17 +235,19 @@ function M.setup(user_config)
   end
 
   -- Capture: recall always listens; auto-suggest only if the user configured a trigger.
-  recall_capture.start_continuous_capture()
+  if not configured then recall_capture.start_continuous_capture() end
   if config.journal.enabled then journal.start() end
   -- Journals from when it was on still get scored.
   sampling.start_background()
 
   auto_suggest.enable_configured()
+  configured = true
 end
 
 --- Tear down runtime state that should not outlive a Lua reload.
 ---@return { dropped_active: integer, sim_closed: boolean }
 function M.shutdown()
+  configured = false
   local simulate = require("vimficiency.simulate")
   local session_store = require("vimficiency.session.store")
 

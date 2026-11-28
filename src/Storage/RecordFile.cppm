@@ -5,7 +5,13 @@ import std.compat;
 // Field 1, length-delimited: the `records` field of every appended-record file.
 constexpr char RECORDS_TAG = 0x0A;
 
+struct CloseRecordFile {
+  inline void operator()(std::FILE* file) const noexcept { std::fclose(file); }
+};
+
 export {
+
+using RecordFileHandle = std::unique_ptr<std::FILE, CloseRecordFile>;
 
 enum class RecordError { Incomplete, Malformed };
 
@@ -34,6 +40,10 @@ inline std::expected<void, RecordError> nextRecord(std::string_view& in, std::st
 // The file from byte `offset` on; empty when it is missing.
 inline std::string readFrom(const std::filesystem::path& path, uintmax_t offset) {
   std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    if (!std::filesystem::exists(path)) return {};
+    throw std::runtime_error("could not read " + path.string());
+  }
   in.seekg(offset);
   return std::string(std::istreambuf_iterator<char>(in), {});
 }

@@ -21,14 +21,16 @@ local function render_computing(list_buf)
 end
 
 local function install_teardown(view, layout)
+  local destroy = util.entry(function() lifecycle.destroy(view) end)
   v.nvim_create_autocmd("WinClosed", {
     group = view.augroup,
     pattern = { tostring(layout.scratch_win), tostring(layout.list_win) },
-    callback = util.entry(function()
-      lifecycle.destroy(view)
-    end),
+    callback = destroy,
     desc = "vimfy explore: tear down view when a primary pane closes",
   })
+  for _, buf in ipairs({ layout.scratch_buf, layout.list_buf }) do
+    v.nvim_create_autocmd("BufWipeout", { group = view.augroup, buffer = buf, callback = destroy })
+  end
 end
 
 ---@param label string

@@ -44,6 +44,16 @@ test("explore settings: a false override is not collapsed to the spec default", 
   end)
 end)
 
+test("explore settings: a malformed sidecar entry leaves its default available", function()
+  local saved = settings.load_saved_settings({
+    view = { recommendation_count = "five", display_mode = "below" },
+    shared = { maxNodePopped = 5, maxPrefixCount = 100, maxNodesPopped = 500 },
+  })
+  assert_eq(saved.view.recommendation_count, settings.default_settings().view.recommendation_count)
+  assert_eq(saved.view.display_mode, "below")
+  assert_eq(saved.shared, { maxNodesPopped = 500 })
+end)
+
 test("explore settings: settings_profile.load handles missing sidecar", function()
   -- The XDG_DATA_HOME the runner sets up may have a sidecar from a
   -- prior test; remove it so this exercises the cold path.

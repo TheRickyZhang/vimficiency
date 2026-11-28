@@ -2,6 +2,7 @@
 
 import std.compat;
 import vf.tests.Unit.Explore.TestHelpers;
+import vf.tests.Utils.OracleReplay;
 
 using namespace std;
 
@@ -359,6 +360,91 @@ TEST(TransformFrontier, LinewiseDeletePreservesRequestedLineCount) {
   EXPECT_FALSE(suggests(lines, {1, 0}, {2, 3}, "dj"));
   EXPECT_TRUE(suggests(lines, {1, 0}, {3, 0}, "dj"));
   EXPECT_TRUE(suggests(Lines{"one"}, {0, 0}, {0, 3}, "dd"));
+}
+
+TEST(TransformFrontier, WordEndDeleteExaminesTheWholePrefixForLinewisePromotion) {
+  const Config config = Config::uniform();
+  const EffortBank bank(config);
+  NeovimOracle oracle;
+  const CursorPos begin{1, 3}, end{2, 1};
+  for (const string prefix : {"YXX", "   "}) {
+    const Lines before{"d", prefix + " ", "d"};
+    const DiffState diff(begin, end, before.getSpan(begin, end).flatten(), "",
+                         TransformBoundary(before, begin, end));
+    const auto suggestions = collectTransformEdits(
+        TransformFrontierQuery{FrontierQuery{.lines = before, .cursor = begin}, diff}, config, bank);
+    const bool preservesPrefix = prefix == "YXX";
+    for (const string command : {"de", "dE"}) {
+      SCOPED_TRACE(command + " with prefix '" + prefix + "'");
+      const Lines expected = preservesPrefix ? Lines{"d", prefix} : Lines{"d"};
+      const CursorPos landing = preservesPrefix ? CursorPos(1, 2) : CursorPos(0, 0);
+      EXPECT_TRUE(OracleReplay::matches(oracle, before, begin, command, expected, landing));
+      const auto rec = ranges::find(suggestions, command, &Suggestion::token);
+      EXPECT_EQ(rec != suggestions.end(), preservesPrefix);
+      if (rec != suggestions.end()) EXPECT_EQ(rec->landingPos, landing);
+    }
+  }
+}
+
+TEST(TransformFrontier, AroundWordFromBlankLineMatchesDeleteAndChangeInNeovim) {
+  const Lines before{"first", "", "one", "  two", "third"};
+  const CursorPos start{1, 0};
+  const Config config = Config::uniform();
+  const EffortBank bank(config);
+  NeovimOracle oracle;
+  for (bool change : {false, true}) {
+    const CursorPos end = change ? CursorPos(2, 3) : CursorPos(3, 0);
+    const string inserted = change ? "#" : "";
+    const DiffState diff(start, end, before.getSpan(start, end).flatten(), inserted,
+                         TransformBoundary(before, start, end));
+    const auto suggestions = collectTransformEdits(
+        TransformFrontierQuery{FrontierQuery{.lines = before, .cursor = start}, diff}, config, bank);
+    const Lines expected = change ? Lines{"first", "#", "  two", "third"}
+                                  : Lines{"first", "  two", "third"};
+    for (char word : {'w', 'W'}) {
+      const string command = string(change ? "ca" : "da") + word;
+      SCOPED_TRACE(command);
+      const string replay = change ? command + "#<Esc>" : command;
+      EXPECT_TRUE(OracleReplay::matches(oracle, before, start, replay, expected, start));
+      const auto rec = ranges::find(suggestions, command, &Suggestion::token);
+      EXPECT_NE(rec, suggestions.end());
+      if (rec != suggestions.end()) EXPECT_EQ(rec->landingPos, start);
+    }
+  }
+}
+
+TEST(TransformFrontier, CountedAroundWordFinishesExactlyTheProtectedRegion) {
+  const Lines before{"keep alpha beta gamma delta after"};
+  const CursorPos cursor{0, 7};
+  const Config config = Config::uniform();
+  const EffortBank bank(config);
+  NeovimOracle oracle;
+  auto suggestions = [&](int begin, int end, string replacement,
+                         const OptimizerParamOverrides* overrides = nullptr) {
+    const CursorPos first{0, begin}, last{0, end};
+    const DiffState diff(first, last, before.getSpan(first, last).flatten(), replacement,
+                         TransformBoundary(before, first, last));
+    return collectTransformEdits(
+        TransformFrontierQuery{FrontierQuery{.lines = before, .cursor = cursor, .overrides = overrides},
+                               diff}, config, bank);
+  };
+  for (bool change : {false, true}) {
+    const string token = change ? "4caw" : "4daw";
+    const auto recs = suggestions(5, 28, change ? "X" : "");
+    const auto rec = ranges::find(recs, token, &Suggestion::token);
+    ASSERT_NE(rec, recs.end()) << token;
+    EXPECT_EQ(rec->landingPos, CursorPos(0, 5));
+    EXPECT_TRUE(OracleReplay::matches(oracle, before, cursor, token + (change ? "X<Esc>" : ""),
+                                      Lines{change ? "keep Xafter" : "keep after"}, CursorPos(0, 5)));
+  }
+  for (auto [begin, end] : {pair{6, 28}, pair{5, 27}, pair{5, 29}}) {
+    EXPECT_FALSE(ranges::contains(suggestions(begin, end, ""), "4daw", &Suggestion::token));
+  }
+  const auto minTwo = *OptimizerParamOverrides::parse("transform:minPrefixCount=2");
+  EXPECT_FALSE(ranges::contains(suggestions(5, 16, ""), "2daw", &Suggestion::token));
+  EXPECT_TRUE(ranges::contains(suggestions(5, 16, "", &minTwo), "2daw", &Suggestion::token));
+  const auto maxThree = *OptimizerParamOverrides::parse("transform:maxPrefixCount=3");
+  EXPECT_FALSE(ranges::contains(suggestions(5, 28, "", &maxThree), "4daw", &Suggestion::token));
 }
 
 // A replacement whose edit region is two empty lines ("\n"): a bare J joins

@@ -294,7 +294,7 @@ track a multi-step structural token across `acceptSnapshot` calls, or
 (b) a benchmark / activity-log case demonstrates that a real session is
 losing ground because the visual-delete shortcut isn't surfaced
 interactively. Pointer to the current skip site:
-`src/Optimizer/TransformOptimizer/TransformFrontier.cpp` ("Visual deletion
+`src/Optimizer/CompositionOptimizer/TransformFrontier.cpp` ("Visual deletion
 is a multi-token structural macro" comment).
 
 ---

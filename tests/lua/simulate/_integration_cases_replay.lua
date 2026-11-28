@@ -10,6 +10,22 @@ return function(ctx)
 
   return {
   {
+    name = "View stops a failed change before its insert text can run in Normal mode",
+    run = function(next)
+      with_replay({ "9cawx<Esc>dd", "2cawX<Esc>" }, { "alpha beta" }, function()
+        local suggestions = sim._debug_get_pool().suggestions
+        assert_eq(#suggestions[1].tokens, 1, "only the attempted change is shown")
+        assert_eq(#suggestions[1].states, 2, "initial and failed change snapshots")
+        assert_true(suggestions[1].tokens[1].error ~= nil, "pane explains why replay stopped")
+        assert_eq(get_snapshot(1, 1), { lines = { "alpha beta" }, cursor = { 1, 9 }, mode = "n" },
+          "failed selection preserves Neovim's cursor and returns to Normal")
+        assert_eq(get_snapshot(2, 1).mode, "i", "successful change enters Insert mode")
+        assert_eq(get_snapshot(2, 3), { lines = { "X" }, cursor = { 1, 0 }, mode = "n" },
+          "successful change replays its text and escape")
+      end, next)
+    end,
+  },
+  {
     name = "View shows observed plugin edits and groups commands in the same delivery",
     run = function(next)
       with_replay({}, { "abc" }, function()

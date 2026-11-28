@@ -54,7 +54,7 @@ inline int phaseIndex(const Phase& p) {
 // cost of ~128 bytes per snapshot. Equality compares only the active prefix
 // `[0, size)` so trailing zero-initialized entries don't break State equality.
 struct EditSpanList {
-  std::array<EditSequenceSpan, 16> spans{};
+  std::array<EditSequenceSpan, CompositionOptimizer::MAX_PLANNED_EDITS> spans{};
   uint8_t size = 0;
 
   inline bool operator==(const EditSpanList& other) const {
@@ -63,7 +63,7 @@ struct EditSpanList {
   }
 
   inline void push(EditSequenceSpan s) {
-    assert(size < spans.size() && "EditSpanList overflow (>16 edits)");
+    assert(size < spans.size());
     spans[size++] = s;
   }
 };

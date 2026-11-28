@@ -7,8 +7,8 @@ title: "Known limitations"
 - **Needs Neovim nightly (0.13-dev).** Capture runs off the `CmdAtom`
   event; `setup()` raises on older Neovim.
 
-- **Screen-line motions.** The optimizer approximates `gj`/`gk` as `j`/`k`.
-  The recorded pane shows the cursor position Neovim observed.
+- **Screen-line motions.** Capture preserves `gj` and `gk`. The optimizer
+  searches for ways to reach the observed position using the motions it models.
 
 - **Multi-buffer edits** aren't supported within a single session. If you
   finish a session while a different buffer is focused, it is rejected.

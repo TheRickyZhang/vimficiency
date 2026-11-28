@@ -640,6 +640,29 @@ TEST_F(StatsFormatTest, ANewLogStartsWithItsHeaderOnce) {
   EXPECT_TRUE(records[3].has_session());
 }
 
+TEST_F(StatsFormatTest, AppendAfterATornSessionPreservesWholeRecords) {
+  append(stamp, session(10, 5));
+  appendFile(log(), "\x0a\x7f");
+  EXPECT_EQ(summarize().sessions().sessions(), 1);
+  append(stamp, session(20, 5));
+  const auto file = sessionLog();
+  ASSERT_EQ(file.records_size(), 4);
+  EXPECT_EQ(file.records(3).session().user_cost(), 20);
+}
+
+TEST_F(StatsFormatTest, RetentionAfterATornRollupKeepsBothJournalsTotals) {
+  rolledUpJournal();
+  appendFile(rollupPath(), "\x0a\xff");
+  journal("second", 10, params, {sample(4, 10, 5)});
+  age("second");
+  ASSERT_EQ(rollUp(params), 1);
+  const auto file = rollups();
+  ASSERT_EQ(file.records_size(), 2);
+  EXPECT_EQ(file.records(0).journal(), "old.vfj");
+  EXPECT_EQ(file.records(1).journal(), "second.vfj");
+  EXPECT_EQ(summarize().journal().score().spans(), 2);
+}
+
 TEST_F(StatsFormatTest, ALogWithoutAHeaderStillReadsAndGainsNone) {
   append(stamp, session(10, 5));
   append(stamp, session(10, 10));

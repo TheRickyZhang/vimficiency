@@ -32,14 +32,14 @@ message CountPenaltyOverride {
   optional double span_slope = 5;
 }
 
-// Unset fields keep their current value. A non-empty count_penalty_overrides
-// replaces the previous overrides and enables them unless
-// use_count_penalty_overrides says otherwise.
+// Unset fields use their built-in defaults. Supplying count penalties enables
+// them unless use_count_penalty_overrides says otherwise.
 message Config {
   optional int32 default_keyboard = 1;
   Weights weights = 2;
   repeated KeyInfo keys = 3;
-  optional int32 slice_buffer_amount = 4;
+  reserved 4;
+  reserved "slice_buffer_amount";
   optional int32 shiftwidth = 5;
   optional bool use_count_penalty_overrides = 6;
   repeated CountPenaltyOverride count_penalty_overrides = 7;

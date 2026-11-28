@@ -17,16 +17,20 @@ require('vimficiency').setup()
 
 Unknown keys produce a loud warning at setup — typos don't silently no-op.
 
+Calling `setup()` again replaces the configuration. Invalid optimizer overrides
+are reported before it takes effect. A successful reload cancels pending
+in-process searches and closes Explore tabs, including their undo history.
+Reopen Explore to start a plan with the new settings.
+
 ## Search and performance
 
-The optimizer runs **synchronously on Neovim's main thread**, so each run
-blocks the editor until it returns. These knobs bound how much work a run
-does — reach for them first if [Suggest](06-suggest.md) or interactive Explore
-ever feels laggy. All are optional and default as shown.
+Finish, Recall, and Watch run the optimizer on Neovim's main thread.
+Suggest and Explore's opening search run on workers. These settings bound
+the work for both paths.
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `MAX_SEARCH_LINES` | `500` | Hard ceiling on the analyzed slice height. A region taller than this is skipped entirely instead of analyzed — the strongest guard against a runaway search. Lower it to cap worst-case latency. |
+| `MAX_SEARCH_LINES` | `500` | Maximum distance in rows from the first padded row to the last. A limit of 500 admits 501 rows. Suggest skips an oversized window. Finish and Watch discard an oversized capture and report why. |
 | `SLICE_PADDING` | `5` | Context lines included above and below the detected edit region before searching. More padding means a larger search. |
 | `RESULTS_CALCULATED` | `20` | How many candidate sequences the search computes per run. |
 | `RESULTS_SAVED` | `5` | How many of those candidates are kept and shown. |
@@ -147,9 +151,10 @@ its own timer and cooldown, configured under its own key.
 | `auto_suggest.cost.ms`                           | Same semantic as `idle.ms` but dedicated to the cost trigger.          |
 | `watch.cooldown_ms` / `auto_suggest.cooldown_ms` | Minimum time between consecutive fires. Safety rail for low `idle.ms`. |
 
-"Real command" excludes cmdline input and Vimfy admin actions, so
-`:Vimfy` commands and `<Cmd>Vimfy`-routed bindings don't reset
-the idle timer.
+Each delivered command atom resets the idle timer, including an inert
+`:Vimfy` command. Watch listens to its own window. An idle finish uses
+the last observed Normal-mode action, even if you have started typing
+another command.
 
 A bare `ms` inside any trigger object universally means "idle
 threshold" — fire only after N ms of no activity. `keys.every` is the

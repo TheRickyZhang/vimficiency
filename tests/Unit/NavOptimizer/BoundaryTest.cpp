@@ -186,6 +186,20 @@ TEST_F(NavBoundaryTest, SentenceParagraphCandidatesNeedContextBehindTopSliceEdge
   EXPECT_FALSE(hasStaticCandidate(candidates, "}"));
 }
 
+TEST_F(NavBoundaryTest, CountedParagraphMotionsDoNotTreatSliceEdgesAsFileEnds) {
+  const Lines full = {"above", "top", "a", "", "b", "", "c", "end", "below"};
+  const Lines slice(full.begin() + 1, full.end() - 1);
+  const NavBoundary embedded(full, {1, 0}, {7, 3});
+  const auto check = [&](CursorPos start, CursorPos goal, const string& seq) {
+    EXPECT_TRUE(hasCountedCandidate(collectCountedCandidates(slice, start, goal, {}),
+                                    seq, goal));
+    EXPECT_FALSE(hasCountedCandidate(collectCountedCandidates(slice, start, goal, embedded),
+                                     seq, goal));
+  };
+  check({1, 0}, {6, 2}, "3}");
+  check({5, 0}, {0, 0}, "3{");
+}
+
 TEST_F(NavBoundaryTest, LeftColOffset_FiltersPrefixPositions) {
   // NOTE: CursorPos-based column filtering was removed because it was ineffective
   // for motions that clamp to buffer edges (paragraph, sentence jumps).
