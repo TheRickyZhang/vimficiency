@@ -10,13 +10,16 @@ One of the biggest challenges with Vim is knowing which of the many ways to perf
 
 Vimficiency tracks your everyday vim usage and identifies more efficient keystroke sequences that would have produced the same result, with awareness of customizable per-key effort and Vim's entire grammar. The plugin is highly customizable and data-driven with the goal of making it incredibly easy to improve on your mastery of vim.
 
-- Check out these [presentation slides](https://therickyzhang.github.io/vimficiency/docs/talk.pdf) for a concise introduction into the motivation and algorithmic ideas of the plugin.
 
-The benchmark dashboard with details on the search process is here:
-https://therickyzhang.github.io/vimficiency/
+## Start here: [Presentation slides](https://therickyzhang.github.io/vimficiency/docs/talk.pdf)
 
-More specific information about the algorithm design of partitioning buffer changes and shortest-path search, with interactive walkthroughs:
-https://therickyzhang.github.io/vimficiency/docs/how-it-works/
+A short talk on why Vimficiency exists and how it finds more efficient ways to make the same edit.
+
+**Go deeper:**
+- [Benchmark dashboard](https://therickyzhang.github.io/vimficiency/) — Explore benchmark results and inspect what happens during a search.
+- [Interactive algorithm walkthrough](https://therickyzhang.github.io/vimficiency/docs/how-it-works/) — See how Vimficiency partitions buffer changes and finds shortest paths.
+
+## Contents
 
 - [Requirements](#requirements)
 - [Installation](#installation)
