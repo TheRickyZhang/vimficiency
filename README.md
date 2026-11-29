@@ -6,17 +6,16 @@
 
 https://github.com/user-attachments/assets/d32cb577-8b72-4301-85ea-dc2c3d706a04
 
-One of the biggest challenges with Vim is knowing which of the many ways to perform an edit is the most efficient — or what all the applicable motions even are.
+One of the biggest challenges with Vim is knowing which of the many ways to perform an edit is the most efficient, or what all the possible commands even are.
 
-vimficiency watches how you edit and surfaces shorter keystroke sequences that would have produced the same result, with awareness of customizable per-key effort and the algorithmically-tractable subset of Vim's grammar. You keep editing the way you already do; the plugin runs in the background and lets you replay suggestions side-by-side to learn.
+Vimficiency tracks your everyday vim usage and identifies more efficient keystroke sequences that would have produced the same result, with awareness of customizable per-key effort and Vim's entire grammar. The plugin is highly customizable and data-driven with the goal of making it incredibly easy to improve on your mastery of vim.
+
+- Check out these [presentation slides](https://therickyzhang.github.io/vimficiency/docs/talk.pdf) for a concise introduction into the motivation and algorithmic ideas of the plugin.
 
 The benchmark dashboard with details on the search process is here:
 https://therickyzhang.github.io/vimficiency/
 
-For the two algorithms underneath — how a buffer change is partitioned into
-planned edits, and how each plan is turned into keystrokes by shortest-path
-search — see [How it works](#how-it-works) below, or the interactive
-walkthrough on the docs site:
+More specific information about the algorithm design of partitioning buffer changes and shortest-path search, with interactive walkthroughs:
 https://therickyzhang.github.io/vimficiency/docs/how-it-works/
 
 - [Requirements](#requirements)
