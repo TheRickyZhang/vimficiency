@@ -14,6 +14,7 @@ local config = require("vimficiency.config")
 local highlights = require("vimficiency.ui.highlights")
 local sequence_display = require("vimficiency.ui.sequence_display")
 local pool = require("vimficiency.simulate.pool")
+local tokenize = require("vimficiency.simulate.tokenize")
 
 --- The column a run list is sorted by; without one it lists the worst first.
 ---@class VF.Stats.RunSort
@@ -1518,19 +1519,25 @@ end
 function M.run_preview(row, detail, err, width)
   local lines = {}
   push_keys(lines, " id:", M.run_name(row), width)
-  local user
-  if detail and detail.recording then
-    local tokens = pool.recorded_tokens(detail.recording)
-    pool.number_folds(tokens, 1)
-    user = sequence_display.inline_for_tokens(tokens)
+  -- Labeled as View labels them.
+  local found = row.best_seq ~= "" and { tokens = tokenize.for_animation(row.best_seq) } or nil
+  local user = detail and detail.recording and { tokens = pool.recorded_tokens(detail.recording) } or nil
+  local entries = {}
+  if user then entries[#entries + 1] = user end
+  if found then entries[#entries + 1] = found end
+  pool.label(entries)
+  local labels = pool.insert_labels(entries)
+  local user_text
+  if user then
+    user_text = sequence_display.inline_for_tokens(user.tokens, labels)
   else
     local resolved = detail and detail.user_seq or row.user_keys
     local typed = detail and detail.user_typed
-    user = typed and typed ~= "" and typed ~= resolved and sequence_display.typed_text_inline(typed)
+    user_text = typed and typed ~= "" and typed ~= resolved and sequence_display.typed_text_inline(typed)
       or sequence_display.inline(resolved)
   end
-  push_keys(lines, " you:", user, width, 2)
-  push_keys(lines, " found:", row.best_seq == "" and "—" or sequence_display.inline(row.best_seq), width, 2)
+  push_keys(lines, " you:", user_text, width, 2)
+  push_keys(lines, " found:", found and sequence_display.inline_for_tokens(found.tokens, labels) or "—", width, 2)
   lines[#lines + 1] = ""
   local marks = {}
   if not detail then

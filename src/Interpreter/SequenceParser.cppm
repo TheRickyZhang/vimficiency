@@ -48,6 +48,8 @@ std::string formatSequenceParseError(const SequenceParseError& error, std::strin
 //   - d{motion}, d{text-object}, D, dd, x, X, J, gJ
 //
 // After a Change token, everything until <Esc> is captured as TypedText.
+// After v, V or <C-v>, motions and text objects are Movement until an operator,
+// which takes no motion, <Esc>, or the same key ends Visual mode.
 //
 // Fallible at the command-mode layer only. Insert-mode typed text is
 // tolerant: a `<` without a closing `>` is treated as a literal char.

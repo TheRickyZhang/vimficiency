@@ -7,6 +7,8 @@ local min = math.min
 
 local M = {}
 
+local VISUAL_MODES = { v = true, V = true, ["\22"] = true }
+
 ---@param token VF.Sequence.Token
 ---@return boolean
 local function enters_modal_state(token)
@@ -58,6 +60,10 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
   ---@type VF.Replay.Snapshot[]
   local states = {}
   local failed_change
+  -- The state before the current Visual selection and the keys that made it.
+  -- Restoring a snapshot leaves Visual mode, so a change on the selection
+  -- replays from here.
+  local selection
   local entered_mode
   v.nvim_create_autocmd("InsertEnter", {
     buffer = buf,
@@ -129,10 +135,11 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
     local function replay_edit(token)
       local parts = assert(token.parts)
       local entry = parts[1]
-      local base = snap()
+      local base, prefix = snap(), ""
+      if selection then base, prefix = selection.base, selection.keys end
       entered_mode = nil
 
-      local state = replay_from(base, entry.text)
+      local state = replay_from(base, prefix .. entry.text)
       state.mode = entered_mode or state.mode
       if not capture_state.is_insert_mode(state.mode) then
         token.text, token.parts = entry.text, nil
@@ -142,7 +149,7 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
       if #parts > 1 then
         local closed = parts[#parts].kind == "escape"
         local mode = state.mode
-        state = replay_from(base, token.text)
+        state = replay_from(base, prefix .. token.text)
         if closed then
           coroutine.yield()
           coroutine.yield()
@@ -168,14 +175,23 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
       if tok.kind == "unavailable" then break end
       if tok.kind == "change" then
         local state, ok = replay_edit(tok)
+        selection = nil
         table.insert(states, state)
         if not ok then
           failed_change = i
           break
         end
       else
+        local before = states[#states]
         feed_and_yield(v.nvim_replace_termcodes(tok.text, true, true, true), tok)
         table.insert(states, snap())
+        if not VISUAL_MODES[states[#states].mode] then
+          selection = nil
+        elseif selection then
+          selection.keys = selection.keys .. tok.text
+        else
+          selection = { base = before, keys = tok.text }
+        end
       end
       i = i + 1
     end

@@ -159,12 +159,13 @@ function M.chunked_lines_for_tokens(tokens, opts)
   return chunked_token_lines(display_tokens, resolved.tokenize, resolved.sectionize)
 end
 
---- `tokens` on one line, without insert labels.
+--- `tokens` on one line.
 ---@param tokens VF.Sequence.Token[]
+---@param insert_labels table<string, string>
 ---@return string
-function M.inline_for_tokens(tokens)
+function M.inline_for_tokens(tokens, insert_labels)
   local text = {}
-  for _, chunk in ipairs(M.chunked_lines_for_tokens(tokens, { insert_labels = {}, sectionize = false })[1]) do
+  for _, chunk in ipairs(M.chunked_lines_for_tokens(tokens, { insert_labels = insert_labels, sectionize = false })[1]) do
     text[#text + 1] = chunk[1]
   end
   return table.concat(text)

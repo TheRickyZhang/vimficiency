@@ -49,26 +49,58 @@ function M.recorded_tokens(recording)
   return tokens
 end
 
---- Marks each fold in `tokens` with ↶ and its number, counting from `next_fold`.
----@param tokens VF.Sequence.Token[]
----@param next_fold integer
----@return VF.Sequence.InsertPart[] folds
----@return integer next_fold
-function M.number_folds(tokens, next_fold)
-  local folds = {}
-  for step_index, token in ipairs(tokens) do
-    for _, part in ipairs(token.recorded_parts or token.parts or {}) do
-      for _, span in ipairs(part.insert_parts or {}) do
-        if span.correction then
-          span.fold = "↶" .. subscripted(next_fold)
-          span.first_step = step_index
-          folds[#folds + 1] = span
-          next_fold = next_fold + 1
+--- Numbers the entries' folds and inserted text, in order. Each gets the spans
+--- it marks: `folds`, and `inserts` with the first of each text. Equal text
+--- shares a number across entries.
+---@param entries { tokens: VF.Sequence.Token[], inserts?: VF.Sequence.InsertPart[], folds?: VF.Sequence.InsertPart[] }[]
+function M.label(entries)
+  local by_text, next_label, next_fold = {}, 1, 1
+  for _, entry in ipairs(entries) do
+    entry.inserts, entry.folds = {}, {}
+    local seen = {}
+    for step_index, token in ipairs(entry.tokens) do
+      for _, part in ipairs(token.recorded_parts or token.parts or {}) do
+        for _, span in ipairs(part.insert_parts or {}) do
+          if span.correction then
+            span.fold = "↶" .. subscripted(next_fold)
+            span.first_step = step_index
+            entry.folds[#entry.folds + 1] = span
+            next_fold = next_fold + 1
+          elseif span.literal and vim.fn.strchars(span.text) > 2 then
+            if not by_text[span.text] then
+              local lowered = subscripted(next_label)
+              by_text[span.text] = { "◆" .. lowered, "◇" .. lowered }
+              if next_label == 31 then
+                vim.notify("vimfy: this View contains more than 30 distinct insert labels", vim.log.levels.WARN)
+              end
+              next_label = next_label + 1
+            end
+            span.label = by_text[span.text]
+            if not seen[span.text] then
+              span.first_step = step_index
+              entry.inserts[#entry.inserts + 1] = span
+              seen[span.text] = true
+            end
+          end
         end
       end
     end
   end
-  return folds, next_fold
+end
+
+--- The label each inserted text shows: ◆ when more than one of `entries` has
+--- it, else ◇.
+---@param entries VF.Replay.PoolEntry[]
+---@return table<string, string>
+function M.insert_labels(entries)
+  local labels = {}
+  for _, entry in ipairs(entries) do
+    for _, span in ipairs(entry.inserts) do
+      local pair = assert(span.label)
+      labels[span.text] = labels[span.text] and pair[1] or pair[2]
+    end
+  end
+  return labels
 end
 
 ---@param pool_arg VF.Replay.PoolArg
@@ -103,37 +135,9 @@ function M.build(pool_arg, initial_lines)
       states = nil,
     }
   end
-  local by_text, next_label = {}, 1
-  local next_fold = 1
-  local function index(entry)
-    entry.inserts = {}
-    entry.folds, next_fold = M.number_folds(entry.tokens, next_fold)
-    local seen = {}
-    for step_index, token in ipairs(entry.tokens) do
-      for _, part in ipairs(token.recorded_parts or token.parts or {}) do
-        for _, span in ipairs(part.insert_parts or {}) do
-          if not span.correction and span.literal and vim.fn.strchars(span.text) > 2 then
-            if not by_text[span.text] then
-              local lowered = subscripted(next_label)
-              by_text[span.text] = { "◆" .. lowered, "◇" .. lowered }
-              if next_label == 31 then
-                vim.notify("vimfy: this View contains more than 30 distinct insert labels", vim.log.levels.WARN)
-              end
-              next_label = next_label + 1
-            end
-            span.label = by_text[span.text]
-            if not seen[span.text] then
-              span.first_step = step_index
-              entry.inserts[#entry.inserts + 1] = span
-              seen[span.text] = true
-            end
-          end
-        end
-      end
-    end
-  end
-  if pool.user then index(pool.user) end
-  for _, entry in ipairs(pool.suggestions) do index(entry) end
+  local entries = pool.user and { pool.user } or {}
+  vim.list_extend(entries, pool.suggestions)
+  M.label(entries)
   return pool
 end
 

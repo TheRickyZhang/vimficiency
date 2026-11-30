@@ -34,7 +34,9 @@ uses the two-yield path so the probe can observe the selection.
 ## Edit transactions
 
 The probe observes `InsertEnter` during the entry command before feeding the
-full edit from the pre-edit snapshot. If the
+full edit from the pre-edit snapshot. Restoring a snapshot leaves Visual mode, so
+an edit on a Visual selection starts from the snapshot before the selection and
+feeds its keys again. If the
 selection fails, replay ends at Neovim's resulting cursor in Normal mode and
 the suggestion pane marks the failed step. After the closing `<Esc>`, precompute lets InsertLeave settle and
 reapplies the recorded snapshot, since the probe can inherit a delayed cursor

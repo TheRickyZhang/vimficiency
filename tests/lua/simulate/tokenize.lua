@@ -58,7 +58,7 @@ end)
 
 test("replay errors show whole keys and identify incomplete notation", function()
   for _, case in ipairs({
-    { "Vd", 'unrecognized key "d" at byte 2 of "Vd"' },
+    { "Vy", 'unrecognized key "y" at byte 2 of "Vy"' },
     { "w<F12>", 'unrecognized key "<F12>" at byte 2 of "w<F12>"' },
     { "w<F12", 'incomplete special key "<F12" at byte 2 of "w<F12"' },
     { "wé", 'unrecognized key "é" at byte 2 of "wé"' },

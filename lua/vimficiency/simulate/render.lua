@@ -191,16 +191,13 @@ end
 
 ---@param ctx table
 function M.update_cursor_highlights(ctx)
-  local labels, seen = {}, {}
+  local shown, seen = {}, {}
   local focus = ctx.get_focus_state()
   local function compare(window)
     local entry = ctx.pool_entry_for(window)
     if not entry or seen[entry] then return end
     seen[entry] = true
-    for _, span in ipairs(entry.inserts or {}) do
-      local pair = assert(span.label)
-      labels[span.text] = labels[span.text] and pair[1] or pair[2]
-    end
+    shown[#shown + 1] = entry
   end
   if focus then
     for i, window in ipairs(focus.saved_entries) do
@@ -208,6 +205,7 @@ function M.update_cursor_highlights(ctx)
     end
   end
   for _, window in ipairs(ctx.state.windows) do compare(window) end
+  local labels = pool_mod.insert_labels(shown)
 
   ctx.state.legend_max_offset = 0
   local cached = {}

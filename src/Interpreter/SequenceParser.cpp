@@ -196,13 +196,8 @@ pair<string, size_t> tryParseDelete(string_view sv, size_t i) {
 
 // Try to parse a visual-mode-entering token at position i.
 // Returns (token string, length consumed) or ("", 0).
-// Recognizes `v`, `V`, `gh`, `gH`, `<C-v>`. Intentionally stateless — the
-// parser doesn't track visual mode, it just emits the entering token. The
-// replay layer feeds tokens to nvim one-by-one, which handles actual mode
-// transitions; subsequent tokens inside the selection (motions, operators,
-// text objects after `v`) can be semantically misclassified here, but they
-// still feed correctly because feedkeys is tag-agnostic and the fast-path
-// gate consults live `nvim_get_mode()`.
+// Recognizes `v`, `V`, `gh`, `gH`, `<C-v>`. Select mode (`gh`, `gH`) is not
+// tracked: what follows it parses as if in Normal mode.
 pair<string, size_t> tryParseVisual(string_view sv, size_t i) {
   if (i >= sv.size()) return {"", 0};
 
@@ -270,6 +265,20 @@ pair<string, size_t> tryParseChange(string_view sv, size_t i) {
   return {"", 0};
 }
 
+// An operator on the Visual selection: it takes no motion and ends Visual
+// mode. `I` and `A` start Insert in every Visual mode, not only blockwise.
+pair<TaggedToken, size_t> tryParseVisualOperator(string_view sv, size_t i) {
+  const char c = sv[i];
+  if (string_view("csCSRIA").contains(c)) return {TaggedToken(string(1, c), TokenKind::Change), 1};
+  if (string_view("dxXD~J").contains(c)) return {TaggedToken(string(1, c), TokenKind::Delete), 1};
+  if (sv.substr(i).starts_with("<Del>")) return {TaggedToken("<Del>", TokenKind::Delete), 5};
+  if (sv.substr(i).starts_with("gJ") || c == 'r') {
+    auto [edit, len] = tryParseDelete(sv, i);
+    if (len > 0) return {TaggedToken(edit, TokenKind::Delete), len};
+  }
+  return {TaggedToken("", TokenKind::Delete), 0};
+}
+
 // Parse typed text until <Esc> is found
 // Returns (typed text, length consumed including <Esc>)
 // If no <Esc> found, returns all remaining text. Malformed `<...>` (no
@@ -309,6 +318,8 @@ parseSequence(string_view sv) {
   vector<TaggedToken> tokens;
   size_t i = 0;
   bool inInsertMode = false;
+  // The key that entered Visual mode; empty outside it.
+  string visual;
 
   while (i < sv.size()) {
     if (inInsertMode) {
@@ -339,6 +350,48 @@ parseSequence(string_view sv) {
 
     if (i >= sv.size()) break;
 
+    if (!visual.empty()) {
+      // Pressing the same Visual key ends it; another switches to its mode.
+      if (auto [key, len] = tryParseVisual(sv, i); key == "v" || key == "V" || key == "<C-v>") {
+        tokens.push_back(TaggedToken(countStr + key, TokenKind::Visual));
+        visual = key == visual ? "" : key;
+        i += len;
+        continue;
+      }
+      if (auto [op, len] = tryParseVisualOperator(sv, i); len > 0) {
+        op.token = Token(countStr + string(op.token));
+        inInsertMode = op.kind == TokenKind::Change;
+        tokens.push_back(std::move(op));
+        visual.clear();
+        i += len;
+        continue;
+      }
+      if (sv.substr(i).starts_with("<Esc>")) {
+        tokens.push_back(TaggedToken("<Esc>", TokenKind::Escape));
+        visual.clear();
+        i += 5;
+        continue;
+      }
+      // Text objects and `o`/`O` (to the other end) change the selection.
+      auto [selection, len] = tryParseMotion(sv, i);
+      if (const string textObject = tryParseTextObject(sv, i); !textObject.empty()) {
+        selection = textObject;
+        len = textObject.size();
+      } else if (sv[i] == 'o' || sv[i] == 'O') {
+        selection = string(1, sv[i]);
+        len = 1;
+      }
+      if (len == 0) {
+        return unexpected(SequenceParseError{
+            .kind = sv[i] == '<' ? SequenceParseErrorKind::MalformedSpecialKey : SequenceParseErrorKind::UnknownCharacter,
+            .offset = i,
+        });
+      }
+      tokens.push_back(TaggedToken(countStr + selection, TokenKind::Movement));
+      i += len;
+      continue;
+    }
+
     size_t end = i;
     int innerCount = 0;
     if (!parseInfixCountedWordObject(sv, end, innerCount).empty()) {
@@ -358,10 +411,11 @@ parseSequence(string_view sv) {
       continue;
     }
 
-    // Try to parse visual-entering command. Stateless — see `tryParseVisual`.
+    // Try to parse visual-entering command.
     auto [visualCmd, visualLen] = tryParseVisual(sv, i);
     if (!visualCmd.empty()) {
       tokens.push_back(TaggedToken(countStr + visualCmd, TokenKind::Visual));
+      if (visualCmd != "gh" && visualCmd != "gH") visual = visualCmd;
       i += visualLen;
       continue;
     }

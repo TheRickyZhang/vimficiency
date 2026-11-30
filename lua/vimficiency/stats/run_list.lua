@@ -177,9 +177,15 @@ local function pin_run(view)
     vim.notify("only a saved session can be pinned", vim.log.levels.WARN)
     return
   end
+  -- Loaded from its shelf: by filename alone, a pin of that name comes first.
+  local result, err = stats_query.saved_result(row)
+  if not result then
+    vim.notify("run not available: " .. err, vim.log.levels.WARN)
+    return
+  end
   vim.ui.input({ prompt = "Pin as: ", default = row.saved_filename }, util.entry(function(input)
     if not input or input == "" then return end
-    archive.pin(row.saved_filename, input)
+    archive.pin_result(result, input)
   end))
 end
 

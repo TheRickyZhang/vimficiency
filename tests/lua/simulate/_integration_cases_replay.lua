@@ -44,6 +44,16 @@ return function(ctx)
     end,
   },
   {
+    name = "View replays an operator on a Visual selection",
+    run = function(next)
+      with_replay({ "vjd", "Vjcxy<Esc>" }, { "abc def", "ghi jkl", "mno" }, function()
+        local suggestions = sim._debug_get_pool().suggestions
+        assert_eq(get_snapshot(1, #suggestions[1].tokens), { lines = { "hi jkl", "mno" }, cursor = { 1, 0 }, mode = "n" })
+        assert_eq(get_snapshot(2, #suggestions[2].tokens), { lines = { "xy", "mno" }, cursor = { 1, 1 }, mode = "n" })
+      end, next)
+    end,
+  },
+  {
     name = "simulate replays insert and visual sequence with fixed header",
     run = function(next)
       with_replay({ "jf;i<BS>3<Esc><Space>ve", "j" }, {

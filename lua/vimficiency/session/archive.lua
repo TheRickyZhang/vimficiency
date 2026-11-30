@@ -12,6 +12,7 @@ local session_store = require("vimficiency.session.store")
 ---@field resolve_result   fun(alias_or_filename: string): VF.Session.Result
 --- Disk
 ---@field pin              fun(alias_or_filename: string, filename: string|nil)
+---@field pin_result       fun(result: VF.Session.Result, filename: string)
 ---@field unpin            fun(filename: string)
 ---@field rm               fun(filename: string)
 --- Workspace only
@@ -89,6 +90,13 @@ function M.pin(alias_or_filename, filename)
       filename = alias_or_filename
     end
   end
+  M.pin_result(result, filename)
+end
+
+--- Copies `result` to the pins as `filename`.
+---@param result VF.Session.Result
+---@param filename string
+function M.pin_result(result, filename)
   validate_filename(filename)
   local path = disk.write_pin(filename, result)
   vim.notify("vimfy pinned [" .. filename .. "] → " .. vim.fn.fnamemodify(path, ":~"), vim.log.levels.INFO)

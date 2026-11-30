@@ -97,6 +97,29 @@ TEST(ErrorHandlingTest, ParseSequenceAcceptsCanonicalLiteralLtTargets) {
   EXPECT_EQ((*replace)[0].token, "r<lt>");
 }
 
+// Inside Visual mode an operator takes no motion, `i`/`a` start a text object
+// and `o` moves to the other end; modes checked against Neovim.
+TEST(ErrorHandlingTest, ParseSequenceTracksVisualMode) {
+  using enum TokenKind;
+  const vector<pair<string_view, vector<pair<string_view, TokenKind>>>> cases = {
+      {"v2jd", {{"v", Visual}, {"2j", Movement}, {"d", Delete}}},
+      {"vf;d", {{"v", Visual}, {"f;", Movement}, {"d", Delete}}},
+      {"viwcfoo<Esc>", {{"v", Visual}, {"iw", Movement}, {"c", Change}, {"foo", TypedText}, {"<Esc>", Escape}}},
+      {"Vjcab<Esc>", {{"V", Visual}, {"j", Movement}, {"c", Change}, {"ab", TypedText}, {"<Esc>", Escape}}},
+      {"vapo<Esc>x", {{"v", Visual}, {"ap", Movement}, {"o", Movement}, {"<Esc>", Escape}, {"x", Delete}}},
+      {"vjIab<Esc>", {{"v", Visual}, {"j", Movement}, {"I", Change}, {"ab", TypedText}, {"<Esc>", Escape}}},
+      {"vVjrx", {{"v", Visual}, {"V", Visual}, {"j", Movement}, {"rx", Delete}}},
+      {"vvx", {{"v", Visual}, {"v", Visual}, {"x", Delete}}},
+  };
+  for (const auto& [seq, expected] : cases) {
+    auto result = parseSequence(seq);
+    ASSERT_TRUE(result.has_value()) << seq << ": " << formatSequenceParseError(result.error(), seq);
+    vector<pair<string_view, TokenKind>> got;
+    for (const TaggedToken& token : *result) got.emplace_back(token.token, token.kind);
+    EXPECT_EQ(got, expected) << seq;
+  }
+}
+
 TEST(ErrorHandlingTest, ParseSequenceSplitsCharFindRepeats) {
   auto result = parseSequence("fa2;");
   ASSERT_TRUE(result.has_value());

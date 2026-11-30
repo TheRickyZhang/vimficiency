@@ -3,6 +3,7 @@
 ---@field journal_coverage fun(): VF.Stats.JournalCoverage
 ---@field runs        fun(scope: VF.Stats.Scope, order: VF.Stats.Order, ascending: boolean, offset: integer, limit: integer): VF.Stats.RunList
 ---@field run         fun(row: VF.Stats.RunRow): VF.Session.Viewable|nil, string|nil
+---@field saved_result fun(row: VF.Stats.RunRow): VF.Session.Result|nil, string|nil
 local M = {}
 
 local disk = require("vimficiency.session.disk")
@@ -65,6 +66,17 @@ function M.runs(scope, order, ascending, offset, limit)
   })
 end
 
+--- A session row's result as it was saved, or why it is unavailable.
+---@param row VF.Stats.RunRow
+---@return VF.Session.Result|nil result
+---@return string|nil err
+function M.saved_result(row)
+  if row.saved_filename == "" then return nil, "this session was not saved" end
+  local result, err, is_missing = disk.load("sessions", row.saved_filename)
+  if is_missing then return nil, "its saved result was removed" end
+  return result, err
+end
+
 --- A listed run's text and keys, or why they are unavailable. Sessions and
 --- journal runs differ only here: a session's result was saved as it finished,
 --- a journal run is cut from its journal again.
@@ -72,12 +84,7 @@ end
 ---@return VF.Session.Viewable|nil run
 ---@return string|nil err
 function M.run(row)
-  if row.id.run == "session" then
-    if row.saved_filename == "" then return nil, "this session was not saved" end
-    local result, err, is_missing = disk.load("sessions", row.saved_filename)
-    if is_missing then return nil, "its saved result was removed" end
-    return result, err
-  end
+  if row.id.run == "session" then return M.saved_result(row) end
   local detail, err = ffi_stats.run({ id = row.id, journal_dir = journal.dir(), sample_params = sampling.params() })
   if not detail then return nil, err end
   return {

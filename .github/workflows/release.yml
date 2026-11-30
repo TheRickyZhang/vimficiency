@@ -98,14 +98,15 @@ jobs:
 
       - name: Journal scorer smoke test
         # Runs the scorer the way `:Vimfy stats` does, over an empty journal
-        # directory: the request is encoded by the library just built.
+        # directory: the request is encoded by the library just built, with
+        # the plugin's default sampling params.
         run: |
           mkdir smoke-journal
           nvim -u NONE --cmd "set rtp+=." -l - <<'EOF'
           local out = assert(io.open("smoke-request", "wb"))
           out:write(require("vimficiency.ffi.core").encode("vf.journal.SampleRequest", {
             journal_dir = "smoke-journal",
-            params = { window_sizes = { 4 } },
+            params = require("vimficiency.stats.sampling").params(),
             keep_days = 1,
           }))
           out:close()

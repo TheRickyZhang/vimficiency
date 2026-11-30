@@ -5,6 +5,7 @@
 -- tested in tests/Unit/Stats/, and on a real journal in sampling.lua.
 
 local config = require("vimficiency.config")
+local disk = require("vimficiency.session.disk")
 local highlights = require("vimficiency.ui.highlights")
 local sequence_display = require("vimficiency.ui.sequence_display")
 local stats_query = require("vimficiency.stats.query")
@@ -550,6 +551,30 @@ test("stats view: s sorts by the current column, down, up, then off", function()
     press("runs", "s")
     assert_match(runs_title(), "sort: newest ▼")
   end)
+end)
+
+test("stats view: p pins the run's saved session, not a pin of the same filename", function()
+  h.use_temp_data_home()
+  local function result(user_seq)
+    return h.finished_result(user_seq, {
+      user_cost = 3.0, key_count = 2, finished_wall_epoch = os.time(),
+      commands = { { keys = user_seq, kind = "operator" } },
+      optimal_results = { { seq = "de", cost = 2.0 } },
+    })
+  end
+  -- Like `seed()`: one session is too few for the Commands section to list.
+  for _ = 1, 12 do
+    local filename = assert(disk.save_new("mark", result("dw")))
+    stats_log.append("mark", result("dw"), filename)
+    disk.write_pin(filename, result("x"))
+  end
+  in_view(function()
+    open_runs("dw|db (you only)")
+    h.with_patch({ { vim.ui, "input", function(_, on_confirm) on_confirm("copy") end } }, function()
+      press("runs", "p")
+    end)
+  end)
+  assert_eq(assert(disk.load("pinned", "copy")).user_seq, "dw")
 end)
 
 test("stats view: w and v re-query", function()
