@@ -1,8 +1,8 @@
 {
-  "generated": 1795990351347,
+  "generated": 1796026579572,
   "binaries": {
     "Property": {
-      "totalCases": 41,
+      "totalCases": 43,
       "failures": 0,
       "suites": [
         {
@@ -228,6 +228,10 @@
             {
               "name": "WordOperatorMatchesOracle",
               "passed": true
+            },
+            {
+              "name": "ChangeWordMatchesOracle",
+              "passed": true
             }
           ]
         },
@@ -245,6 +249,10 @@
           "name": "TransformExplorerBoundaryPropertyTest",
           "failures": 0,
           "cases": [
+            {
+              "name": "WordObjectSuggestionsReplayInFullBuffer",
+              "passed": true
+            },
             {
               "name": "EmittedDeletesPreserveBoundaries",
               "passed": true
