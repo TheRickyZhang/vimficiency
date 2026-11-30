@@ -27,6 +27,7 @@ test("sequence_display groups contiguous edit tokens into one row", function()
 end)
 
 test("sequence_display pretty-prints key notation in command tokens", function()
+  assert_eq(sequence_display.typed_text_inline("<Left><Right><Up><Down><lt>BS>"), "←→↑↓<BS>")
   assert_eq(sequence_display.inline("f<Space>l"), "f␣ l")
   assert_eq(sequence_display.inline("f<lt>l"), "f< l")
   assert_eq(sequence_display.inline("r<Tab>"), "r⇥")
@@ -50,7 +51,7 @@ test("sequence_display pretty-prints mixed insert continuation chunks", function
   assert_eq(sequence_display.typed_chunks_inline({
     { kind = "key", text = "<BS>" },
     { kind = "literal", text = " * i" },
-  }), "<BS> ␣*␣i")
+  }), "⌫ ␣*␣i")
 end)
 
 test("sequence_display chunked replay keeps typed chunks contiguous", function()

@@ -172,12 +172,18 @@ expected<string, string> detailOf(const Window& window, const EvaluateParams& pa
   recording.set_mode("n");
   size_t command = 0;
   size_t typedBegin = 0;
+  size_t fold = 0;
   SharedLines previous = window.start.lines;
   for (const Window::Step& step : window.steps) {
     auto& frame = *recording.add_steps();
     while (command < step.commandEnd) *frame.mutable_keys() += window.commands[command++].keys;
+    frame.set_command_end(step.commandEnd);
     const auto typed = string_view(window.typed).substr(typedBegin, step.typedEnd - typedBegin);
     if (!typed.empty() && typed != frame.keys()) frame.set_typed(typed);
+    while (fold + 1 < window.foldOffsets.size() && window.foldOffsets[fold + 1] <= step.typedEnd) {
+      frame.add_fold_offsets(window.foldOffsets[fold++] - typedBegin);
+      frame.add_fold_offsets(window.foldOffsets[fold++] - typedBegin);
+    }
     typedBegin = step.typedEnd;
     frame.set_row(step.state.row - above);
     frame.set_col(step.state.col);

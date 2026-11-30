@@ -18,7 +18,7 @@ return function(ctx)
           return table.concat(out, "|")
         end
         assert_eq(texts("jf;i<BS>3<Esc><Space>ve"),
-          "j|f;|i|<BS>|3|<Esc>|<Space>|v|e", "tokenized insert/visual sequence")
+          "j|f;|i<BS>3<Esc>|<Space>|v|e", "tokenized insert/visual sequence")
         assert_eq(texts("3wfa;ww"),
           "3w|fa|;|w|w", "tokenized motion sequence")
         assert_eq(texts("f;;"),
@@ -26,11 +26,11 @@ return function(ctx)
         assert_eq(texts("<Space>ww"),
           "<Space>|w|w", "tokenized leading space")
         assert_eq(texts("Axyz<Esc>"),
-          "A|xyz|<Esc>", "tokenized append-at-eol")
+          "Axyz<Esc>", "tokenized append-at-eol")
         assert_eq(texts("A2<Space>*<Space>i<Esc>"),
-          "A|2|<Space>|*|<Space>|i|<Esc>", "tokenized insert-mode spaces")
+          "A2<Space>*<Space>i<Esc>", "tokenized insert-mode spaces")
         assert_eq(texts("Afoo<CR>bar<Esc>"),
-          "A|foo|<CR>|bar|<Esc>", "tokenized insert-mode CR")
+          "Afoo<CR>bar<Esc>", "tokenized insert-mode CR")
       end))
     end,
   },

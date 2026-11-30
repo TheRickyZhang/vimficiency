@@ -19,10 +19,10 @@ inline constexpr int SESSION_LOG_FORMAT = 2;
 inline constexpr int SCORING_VERSION = 11 | (VIMF_LEGACY_VIM << 30);
 
 // Recorded signatures of what each version above guards.
-inline constexpr std::string_view JOURNAL_SCHEMA = "e0929505d4b873ea";
+inline constexpr std::string_view JOURNAL_SCHEMA = "33e5df5b5b052bf2";
 inline constexpr std::string_view SAMPLES_SCHEMA = "4d711bee4bea1612";
 inline constexpr std::string_view ROLLUP_SCHEMA = "682df1809976163a";
-inline constexpr std::string_view SESSION_LOG_SCHEMA = "d12ddbfd34a98954";
+inline constexpr std::string_view SESSION_LOG_SCHEMA = "638a58dfe28d1f8b";
 inline constexpr std::string_view SCORING_SIGNATURE =
     VIMF_LEGACY_VIM ? "f8cb2c25cccaa3c1" : "2c29fcc17536b4cd";
 

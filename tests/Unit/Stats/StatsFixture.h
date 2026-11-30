@@ -110,11 +110,12 @@ protected:
 
   std::string log() const { return (dir / "sessions.vfs").string(); }
 
-  void append(const vf::stats::Stamp& under, const vf::stats::Session& s) {
+  void append(const vf::stats::Stamp& under, const vf::stats::Session& s, const vf::stats::Recording& recording = {}) {
     vf::stats::AppendSessionRequest request;
     request.set_path(log());
     *request.mutable_stamp() = under;
     *request.mutable_session() = s;
+    *request.mutable_recording() = recording;
     ASSERT_TRUE(Stats::appendSession(request.SerializeAsString()));
   }
 

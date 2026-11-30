@@ -7,6 +7,7 @@ module;
 module vf.Stats.SessionLog;
 
 import std.compat;
+import vf.Stats.Commands;
 import vf.Stats.Run;
 import vf.Stats.Score;
 import vf.Storage.RecordFile;
@@ -96,6 +97,24 @@ struct LoggedSoFar {
   unordered_set<uint64_t> stamps;
 };
 
+// Each step is one tick; only a command alone in its tick has a move of its own.
+expected<void, string> markWithinLine(vf::stats::Session& session, const vf::stats::Recording& recording) {
+  Pos before(recording.row(), recording.col());
+  int begin = 0;
+  for (const auto& step : recording.steps()) {
+    if (step.command_end() < begin || step.command_end() > session.commands_size()) {
+      return unexpected("malformed recording: command_end out of order");
+    }
+    const Pos after(step.row(), step.col());
+    if (step.command_end() == begin + 1 && movedWithinLine(session.commands(begin).keys(), before, after)) {
+      session.add_within_line(begin);
+    }
+    before = after;
+    begin = step.command_end();
+  }
+  return {};
+}
+
 LoggedSession sessionRun(const vf::stats::Session& session, int index) {
   const double user = session.user_cost();
   Run run{.source = Source::Session,
@@ -121,7 +140,7 @@ LoggedSession sessionRun(const vf::stats::Session& session, int index) {
     default:
       run.outcome = Sample::scored;
   }
-  tallyCommands(run, session);
+  tallyCommands(run, session, {session.within_line().data(), size_t(session.within_line_size())});
   return {std::move(run), session.kind(), session.key_count()};
 }
 
@@ -192,7 +211,9 @@ expected<void, string> appendSession(string_view requestBytes) {
   }
   vf::stats::LogRecord& record = *log.add_records();
   record.set_stamp_id(id);
-  *record.mutable_session() = request.session();
+  vf::stats::Session& session = *record.mutable_session();
+  session = request.session();
+  if (const auto marked = markWithinLine(session, request.recording()); !marked) return marked;
 
   const string bytes = log.SerializeAsString();
   if (fwrite(bytes.data(), 1, bytes.size(), out.get()) != bytes.size() || fflush(out.get()) != 0) {

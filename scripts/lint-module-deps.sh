@@ -19,7 +19,7 @@ is_allowed_edge() {
     "Wasm->Optimizer") [[ "$3" == vf.Optimizer.DiffPlanner.* ]]; return ;;
     "Journal->Types"|"Journal->Keyboard"|"Journal->Effort"|"Journal->Optimizer"|"Journal->Utils"|"Journal->Storage") return 0 ;;
     "Journal->LuaExports") [[ "$3" == vf.LuaExports.Common || "$3" == vf.LuaExports.Logic ]]; return ;;
-    "Journal->Stats") [[ "$3" == vf.Stats.Rollup || "$3" == vf.Stats.Run ]]; return ;;
+    "Journal->Stats") [[ "$3" == vf.Stats.Rollup || "$3" == vf.Stats.Run || "$3" == vf.Stats.Commands ]]; return ;;
     "Stats->Interpreter") [[ "$3" == vf.Interpreter.SequenceParser || "$3" == vf.Interpreter.SequenceDisplay ]]; return ;;
     "Stats->Types"|"Stats->Storage") return 0 ;;
     "CLI->Types"|"CLI->Boundary"|"CLI->Keyboard"|"CLI->Optimizer"|"CLI->Session"|"CLI->Utils") return 0 ;;

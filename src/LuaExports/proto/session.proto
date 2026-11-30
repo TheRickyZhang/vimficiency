@@ -8,6 +8,9 @@ option optimize_for = LITE_RUNTIME;
 
 message SequenceRequest {
   bytes seq = 1;
+  bool fold_corrections = 2;
+  optional bytes resolved_seq = 3;
+  repeated uint32 fold_offsets = 4;
 }
 
 message Token {
@@ -22,6 +25,12 @@ message Token {
   }
   bytes text = 1;
   Kind kind = 2;
+  message InsertPart {
+    bytes text = 1;
+    bool literal = 2;
+    bool correction = 3;
+  }
+  repeated InsertPart insert_parts = 3;
 }
 
 message Tokens {

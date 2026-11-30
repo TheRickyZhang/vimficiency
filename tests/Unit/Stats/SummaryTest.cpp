@@ -294,7 +294,7 @@ TEST_F(StatsSummaryTest, EachSourceHasItsOwnCommandTableOfItsScoredSpans) {
     auto charted = sample(4, 10, 5);
     charted.set_last_atom(i);
     addCommand(charted, "l");
-    charted.set_best_seq("h");
+    charted.set_best_seq("j");
     samples.push_back(charted);
   }
   auto other = sample(8, 10, 5);
@@ -308,21 +308,21 @@ TEST_F(StatsSummaryTest, EachSourceHasItsOwnCommandTableOfItsScoredSpans) {
   const auto& sessions = summary.sessions().commands();
   EXPECT_EQ(sessions.spans(), 10);
   ASSERT_EQ(sessions.never_size(), 1);
-  EXPECT_EQ(sessions.never(0).text(), "w");
+  EXPECT_EQ(sessions.never(0).text(), "w|b");
   EXPECT_EQ(sessions.never(0).user(), 10);
   EXPECT_EQ(sessions.never(0).drill().source(), vf::stats::Filter::sessions);
   ASSERT_EQ(sessions.less_size(), 1);
-  EXPECT_EQ(sessions.less(0).text(), "e");
+  EXPECT_EQ(sessions.less(0).text(), "e|ge");
   EXPECT_EQ(sessions.less(0).optimizer(), 10);
 
   const auto& runs = summary.journal().commands();
   EXPECT_EQ(runs.spans(), 10);
   ASSERT_EQ(runs.never_size(), 1);
-  EXPECT_EQ(runs.never(0).text(), "l");
+  EXPECT_EQ(runs.never(0).text(), "h|l");
   EXPECT_EQ(runs.never(0).user(), 10);
   EXPECT_EQ(runs.never(0).drill().source(), vf::stats::Filter::journal);
   ASSERT_EQ(runs.less_size(), 1);
-  EXPECT_EQ(runs.less(0).text(), "h");
+  EXPECT_EQ(runs.less(0).text(), "j|k");
   EXPECT_EQ(runs.less(0).optimizer(), 10);
 }
 
@@ -334,7 +334,7 @@ TEST_F(StatsSummaryTest, SummaryDetailsAndTheirDrillsCoverTheChartsBuckets) {
     run.set_wall_epoch(NOW - ages[i / 10]);
     run.set_last_atom(i);
     addCommand(run, "l");
-    run.set_best_seq("h");
+    run.set_best_seq("j");
     samples.push_back(run);
 
     auto s = session(10, 5);

@@ -1,5 +1,5 @@
 ---@class (exact) VF.FfiStats
----@field append_session fun(path: string, stamp: table, session: VF.Stats.Session): string|nil
+---@field append_session fun(path: string, stamp: table, session: VF.Stats.Session, recording: VF.Replay.Recording): string|nil
 ---@field summary        fun(request: VF.Stats.SummaryRequest): VF.Stats.Summary
 ---@field stats_journal_coverage fun(request: table): VF.Stats.JournalCoverage
 ---@field runs           fun(request: VF.Stats.RunsRequest): VF.Stats.RunList
@@ -237,13 +237,15 @@ local lib = core.lib
 --- Appends a finished session to the log at `path`, under `stamp` (a
 --- `vf.stats.Stamp`; the library adds its version). Returns the error rather
 --- than raising it, so a failed write cannot stop a session from finishing.
+--- `recording` is read for the session's `within_line`, not logged.
 ---@param path string
 ---@param stamp table
 ---@param session VF.Stats.Session
+---@param recording VF.Replay.Recording
 ---@return string|nil err
-function M.append_session(path, stamp, session)
+function M.append_session(path, stamp, session, recording)
   local bytes = core.encode("vf.stats.AppendSessionRequest",
-    { path = path, stamp = stamp, session = session })
+    { path = path, stamp = stamp, session = session, recording = recording })
   local _, err = core.decode(lib.vf_append_session(bytes, #bytes), "vf.Empty")
   return err
 end

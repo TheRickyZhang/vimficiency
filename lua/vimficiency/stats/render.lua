@@ -13,6 +13,7 @@ local log = require("vimficiency.stats.log")
 local config = require("vimficiency.config")
 local highlights = require("vimficiency.ui.highlights")
 local sequence_display = require("vimficiency.ui.sequence_display")
+local pool = require("vimficiency.simulate.pool")
 
 --- The column a run list is sorted by; without one it lists the worst first.
 ---@class VF.Stats.RunSort
@@ -977,7 +978,7 @@ end
 ---@return string[]
 local function command_cells(row)
   return {
-    row.text, format_ratio(row.ratio), format_share(row.user_share), format_share(row.optimizer_share),
+    sequence_display.inline(row.text, { tokenize = false }), format_ratio(row.ratio), format_share(row.user_share), format_share(row.optimizer_share),
   }
 end
 
@@ -1023,9 +1024,9 @@ local function push_command_rows(out, source, rows, side, section, expanded, wid
     push(out, PROSE_INDENT .. pad(fit(cells[1], widths[1]), widths[1]) .. COMMAND_CELL_GAP .. right(cells[2], widths[2])
       .. COMMAND_CELL_GAP .. right(cells[3], widths[3]) .. " vs " .. right(cells[4], widths[4]))
     -- A merged row's split goes with its runs.
-    local name = row.text .. " " .. side
+    local name = cells[1] .. " " .. side
     local label = SOURCE_TITLES[source] .. " › " .. name
-    drillable(out, row.drill, row.split ~= "" and label .. " · " .. row.split or label, source .. ":" .. name)
+    drillable(out, row.drill, row.split ~= "" and label .. " · " .. row.split or label, source .. ":" .. row.text .. " " .. side)
     if index == COMMAND_LIMIT and #rows > COMMAND_LIMIT then
       push(out, expanded and "    Show fewer" or string.format("    … and %d more", #rows - COMMAND_LIMIT))
       local toggle_row = #out.lines - 1
@@ -1517,10 +1518,17 @@ end
 function M.run_preview(row, detail, err, width)
   local lines = {}
   push_keys(lines, " id:", M.run_name(row), width)
-  local resolved = detail and detail.user_seq or row.user_keys
-  local typed = detail and detail.user_typed
-  local user = typed and typed ~= "" and typed ~= resolved and sequence_display.typed_text_inline(typed)
-    or sequence_display.inline(resolved)
+  local user
+  if detail and detail.recording then
+    local tokens = pool.recorded_tokens(detail.recording)
+    pool.number_folds(tokens, 1)
+    user = sequence_display.inline_for_tokens(tokens)
+  else
+    local resolved = detail and detail.user_seq or row.user_keys
+    local typed = detail and detail.user_typed
+    user = typed and typed ~= "" and typed ~= resolved and sequence_display.typed_text_inline(typed)
+      or sequence_display.inline(resolved)
+  end
   push_keys(lines, " you:", user, width, 2)
   push_keys(lines, " found:", row.best_seq == "" and "—" or sequence_display.inline(row.best_seq), width, 2)
   lines[#lines + 1] = ""

@@ -145,7 +145,8 @@ change either setting.
 - Command tables count each stored command (`Stats::countKeys`): a parser token
   with `f`/`t`/`r` targets collapsed to `_`, an unparsed command as itself, and
   an insert split into its entry command, editing keys such as `<BS>`, and a
-  typed-character count. `ce`/`cw` and `cE`/`cW` share a row.
+  typed-character count. A row is a twin family (`j|k`, `dw|db`) and a count
+  bucket (`Stats::rowName`); the unmodeled-command tags are sets of families.
 - Each source has its own tables: `SessionSummary.commands` covers the scored
   sessions, `JournalSummary.commands` the scored journal runs of the charted
   size. The two are never added together (`dev/decisions.md`).
@@ -153,9 +154,12 @@ change either setting.
   `scored` outcome. `score` also includes `unbeaten` spans with positive
   user effort. Journal day and week buckets include archived daily command
   tallies. Minute and hour buckets use individual timestamped runs.
-- `gj`/`gk` share a row with `j`/`k`, except a journal sample's `within_line`
-  commands (`Stats::countWithinLine`): the window cutter marks a `gj`/`gk`
-  alone in its tick that moved the cursor without leaving its row.
+- `gj`/`gk` share a row with `j`/`k`, except the `within_line` commands of a
+  journal sample or session (`Stats::countWithinLine`): a `gj`/`gk` alone in
+  its tick that moved the cursor without leaving its row
+  (`Stats::movedWithinLine`). The window cutter marks a sample's; `appendSession`
+  marks a session's from the recording Lua sends with it, whose steps are ticks
+  ending at `command_end`. Sessions logged before have none.
 - A command the optimizer never used is listed in `never`, by the user's
   count, and kept out of `more`.
 - The user's insert text is counted from `typed_insert` (`Stats::countInsertKeys`),

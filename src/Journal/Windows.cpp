@@ -3,6 +3,7 @@ module vf.Journal.Windows;
 import std.compat;
 import vf.Journal.Replay;
 import vf.Optimizer.Analyze;
+import vf.Stats.Commands;
 import vf.Types.Lines;
 
 using namespace std;
@@ -90,8 +91,8 @@ void WindowCutter::closeGroup(vector<Window>& out) {
     }
     untouched.include(last.row, last.lines->size() - last.row - 1);
     // Only an atom alone in its tick has a state of its own to judge by.
-    const bool withinLine = group.size() == 1 && last.row == anchor.row &&
-                            last.col != anchor.col && isScreenLineMotion(last.keys);
+    const bool withinLine = group.size() == 1 &&
+        Stats::movedWithinLine(last.keys, Pos(anchor.row, anchor.col), Pos(last.row, last.col));
     for (size_t i = 0; i < group.size(); ++i) {
       const Event& event = group[i];
       if (event.decision != Decision::Record) continue;
@@ -108,6 +109,9 @@ void WindowCutter::closeGroup(vector<Window>& out) {
         window.atomCount++;
         window.commands.push_back({event.keys, event.atomKind, withinLine});
         window.keys += event.keys;
+        if (keepSteps) {
+          for (const auto offset : input.foldOffsets) window.foldOffsets.push_back(window.typed.size() + offset);
+        }
         window.typed += input.typed;
         window.typedInsert += input.typedInsert;
         window.typedInsertKnown &= input.typedInsertKnown;

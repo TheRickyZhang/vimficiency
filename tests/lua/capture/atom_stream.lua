@@ -185,6 +185,57 @@ local function run_cases()
     eq(captured[1].atom.win, win, "atom.win")
   end)
 
+  check("a settled insert round trip produces one outer View fold", function()
+    local buf, win = reset_buf(), vim.api.nvim_get_current_win()
+    local state = require("vimficiency.capture.state")
+    local start = state.capture_state(buf, win)
+    for _, key in ipairs({ "o", "<CR>", "<BS>", "each", "<C-w>", "<Esc>" }) do feed(key) end
+    local atom = captured[1].atom
+    local body = "<CR><BS>each<C-w>"
+    eq(atom.fold_offsets, { 1, 1 + #body }, "fold across both returns")
+    local active = { start_state = start, buf = buf, win = win, id = "fold", kind = "mark", started_mono_ns = 0 }
+    local recording = require("vimficiency.capture.recording").capture(
+      active, { atom }, start.lines, state.capture_state(buf, win))
+    local user = assert(require("vimficiency.simulate.pool").build({
+      user = { recording = recording }, suggestions = {},
+    }, start.lines).user)
+    eq(#user.tokens, 1, "one playback step")
+    local parts = assert(user.tokens[1].recorded_parts)
+    eq(assert(parts[2].insert_parts)[1].fold, "↶₁", "one numbered fold")
+    eq(parts[2].text, body, "expanded fold preserves every key")
+  end)
+
+  check("sessions recover the matching skipped input with its observed fold", function()
+    local buf = reset_buf()
+    local records = {}
+    atom_stream.add_listener("session_input", function(atom, decision)
+      if decision == "record" then records[#records + 1] = atom end
+    end, true)
+    for _, key in ipairs({ "o", "word", "<C-w>" }) do feed(key) end
+    local emit = vim.api.nvim_exec_autocmds
+    emit("CmdAtom", { buffer = buf, data = { type = "mapping" } })
+    local skipped = captured[#captured].atom
+    emit("CmdAtom", { buffer = buf, data = { type = "insert", keys = vim.keycode("oword<C-w>"), changed = true } })
+    local raw = captured[#captured].atom
+    atom_stream.remove_listener("session_input")
+    feed("<Esc>")
+    eq(raw.typed, "", "journal retains raw attribution")
+    eq(skipped.typed, "oword<C-w>", "physical input on skipped event")
+    eq(records[1].typed, skipped.typed, "recovered session input")
+    eq(records[1].typed_insert, "word<C-w>", "insert input")
+    eq(records[1].fold_offsets, { 1, #skipped.typed }, "outer fold")
+  end)
+
+  check("a matching cursor line cannot hide a change elsewhere in the buffer", function()
+    local buf = reset_buf()
+    feed("o")
+    feed("word")
+    vim.api.nvim_buf_set_lines(buf, 2, 3, false, { "changed by a callback" })
+    feed("<C-w>")
+    feed("<Esc>")
+    eq(captured[1].atom.fold_offsets, nil, "full buffer differs")
+  end)
+
   check("an atom carries the event's type as its kind", function()
     for typed, kind in pairs({ dw = "operator", w = "motion", ["ifoo<Esc>"] = "insert" }) do
       reset_buf(); feed(typed)
@@ -433,6 +484,7 @@ local function run_cases()
     eq(recording.steps[2].keys, "Vd", "record visual delete directly")
     eq(recording.steps[6].keys, "ll", "keep the burst together")
     eq(recording.steps[6].col, 2, "only the observed landing")
+    eq(recording.steps[6].command_end, result.key_count, "the last frame ends after every command")
     eq(result.lines[#result.lines], "line 40", "visit and return within an editing burst")
     eq(result.lines[recording.steps[1].row + 1], "line 30", "the search includes the excursion")
     local user = assert(require("vimficiency.simulate.pool").build({

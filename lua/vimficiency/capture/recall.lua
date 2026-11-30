@@ -22,7 +22,7 @@ end
 
 ---@return boolean started  true if the listener was newly attached
 function M.start_continuous_capture()
-  local ok = atom_stream.add_listener(LISTENER_NAME, recall_listener)
+  local ok = atom_stream.add_listener(LISTENER_NAME, recall_listener, true)
   if not ok then
     vim.notify(
       "vimfy: recall capture already installed (listener name " ..

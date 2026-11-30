@@ -2,6 +2,7 @@
 ---@field DEFAULT_SIDE_PANE_WIDTH    integer
 ---@field configure_scratch_window   fun(win: integer, overrides?: table<string, any>)
 ---@field configure_side_pane        fun(win: integer, overrides?: table<string, any>)
+---@field show_buffer                fun(win: integer, buf: integer)
 ---@field hide_cursor_while_active   fun(win: integer, buf: integer): fun()
 ---@field centered_popup_geometry    fun(content_width: integer, content_height: integer, opts?: { min_width?: integer, min_height?: integer }): integer, integer, integer, integer
 ---@field show_output                fun(title: string, text?: string, opts?: VF.Ui.OutputOpts): integer, integer
@@ -28,6 +29,10 @@ local v = vim.api
 -- need exceptions (cursorline on a selectable list, winfixheight on a status
 -- bar, a custom statusline/winhighlight, etc.) pass them as overrides — those
 -- merge on top and also cover keys not in the default set.
+--
+-- 'winfixbuf' keeps the user's buffer commands (`:bnext`, `<C-o>`, a picker)
+-- from replacing a pane's buffer, which would wipe it out from under its view;
+-- `show_buffer` is how vimfy itself swaps one.
 ---@type table<string, any>
 local SCRATCH_WINDOW_DEFAULTS = {
   number         = false,
@@ -41,6 +46,7 @@ local SCRATCH_WINDOW_DEFAULTS = {
   list           = false,
   spell          = false,
   winbar         = "",
+  winfixbuf      = true,
 }
 
 M.DEFAULT_SIDE_PANE_WIDTH = 40
@@ -53,6 +59,18 @@ function M.configure_scratch_window(win, overrides)
   for name, value in pairs(merged) do
     v.nvim_set_option_value(name, value, { win = win })
   end
+  -- A split copies the jumps of the user's window; `<C-o>` would head back there.
+  vim.fn.win_execute(win, "clearjumps")
+end
+
+---Put `buf` in `win`, past the window's 'winfixbuf'.
+---@param win integer
+---@param buf integer
+function M.show_buffer(win, buf)
+  local fixed = vim.wo[win].winfixbuf
+  vim.wo[win].winfixbuf = false
+  v.nvim_win_set_buf(win, buf)
+  vim.wo[win].winfixbuf = fixed
 end
 
 ---Apply shared chrome for fixed left/right side panes.

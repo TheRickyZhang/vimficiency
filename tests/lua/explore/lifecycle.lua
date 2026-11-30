@@ -82,7 +82,7 @@ test("explore: a failed compute closes the pending tab and surfaces the error", 
     assert_eq(last.level, vim.log.levels.ERROR)
   end)
 
-  vim.cmd("silent! tabonly")
+  vim.cmd("silent! tabfirst | silent! tabonly")
 end)
 
 test("Explore teardown in the last tab releases owned panes and preserves user files", function()

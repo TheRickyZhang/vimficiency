@@ -26,6 +26,8 @@ local M = {}
 ---@field mode string
 
 ---@class VF.Replay.PoolEntry
+---@field inserts? VF.Sequence.InsertPart[]
+---@field folds? VF.Sequence.InsertPart[]
 ---@field tokens VF.Sequence.Token[]
 ---@field cost string?
 ---@field states VF.Replay.Snapshot[]?
@@ -57,6 +59,9 @@ local M = {}
 ---@field filetype string   # "": no highlighting
 
 local multi_sim = {
+  insert_legend = false,
+  fold_legend = false,
+  legend_offset = 0,
   global_step = 0,
   windows = {},
   pool = { user = nil, user_is_top = false, suggestions = {} },
@@ -234,6 +239,12 @@ local function ensure_states_for_ranks(ranks, cb)
         if multi_sim.precompute_gen ~= my_gen then return end
         if failed_change then
           for j = #pool_entry.tokens, failed_change + 1, -1 do pool_entry.tokens[j] = nil end
+          for _, spans in ipairs({ pool_entry.inserts or {}, pool_entry.folds or {} }) do
+            for j = #spans, 1, -1 do
+              if spans[j].first_step < failed_change then break end
+              table.remove(spans, j)
+            end
+          end
           pool_entry.tokens[failed_change].error = "change did not enter Insert mode"
         end
         pool_entry.states = states
@@ -277,6 +288,9 @@ function M.simulate_compare(lines, row, col, pool_arg, opts)
   end
 
   opts = opts or {}
+  multi_sim.insert_legend = false
+  multi_sim.fold_legend = false
+  multi_sim.legend_offset = 0
   multi_sim.global_step = 0
   multi_sim.replay_label = opts.label
   multi_sim.start_row = row

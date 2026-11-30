@@ -88,7 +88,7 @@ end
 function M.append(kind, result, saved_filename)
   vim.fn.mkdir(dir(), "p")
   retire_v1()
-  local err = ffi_stats.append_session(M.path(), M.stamp(), session_of(kind, result, saved_filename))
+  local err = ffi_stats.append_session(M.path(), M.stamp(), session_of(kind, result, saved_filename), result.recording)
   if err then
     vim.schedule(function()
       vim.notify("vimfy stats: could not append to the session log: " .. err, vim.log.levels.WARN)

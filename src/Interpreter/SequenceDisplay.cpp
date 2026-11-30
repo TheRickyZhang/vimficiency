@@ -12,6 +12,11 @@ namespace {
 
 // A named character as its glyph; any other name as written.
 string glyphForKeyName(string_view name) {
+  if (name == "<BS>") return "⌫";
+  if (name == "<Left>") return "←";
+  if (name == "<Right>") return "→";
+  if (name == "<Up>") return "↑";
+  if (name == "<Down>") return "↓";
   const optional<char> named = parseDisplayChar(name);
   return named ? prettify(string_view(&*named, 1)) : string(name);
 }

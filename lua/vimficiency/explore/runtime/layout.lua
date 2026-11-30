@@ -43,6 +43,9 @@ function M.build(label, initial_lines, source_buf, source_win, indent)
   buf_window.copy_buffer_options(source_buf, scratch_buf)
   require("vimficiency.indent").apply(scratch_buf, indent)
   buf_window.copy_window_options(source_win, scratch_win)
+  -- As `ui.windows` scratch chrome: no buffer switches, no jumps back to the source.
+  vim.wo[scratch_win].winfixbuf = true
+  vim.fn.win_execute(scratch_win, "clearjumps")
 
   local list_buf, list_win = buf_window.create_side_pane(
     scratch_win,

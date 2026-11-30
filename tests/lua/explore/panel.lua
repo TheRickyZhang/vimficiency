@@ -37,7 +37,7 @@ end
 
 local function teardown(view)
   pcall(panel.close, view)
-  vim.cmd("silent! tabonly")
+  vim.cmd("silent! tabfirst | silent! tabonly")
   vim.cmd("silent! %bwipeout!")
 end
 

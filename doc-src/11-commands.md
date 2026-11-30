@@ -255,11 +255,17 @@ Sections:
   list starts with five rows. Press `<CR>` on
   *… and N more* to reveal the remaining rows in place or on *Show fewer*
   to collapse them again. The target of `f`/`F`/`t`/`T`/`r`/`R` is
-  collapsed to `_`, an insert counts its entry command and editing keys
-  such as `<BS>` (typed characters are only totalled), and `ce`/`cw`
-  share a row, as do `cE`/`cW`; the row's run list names your split. A `gj` or `gk`
-  that crossed to another line shares a row with `j` or `k`; one that
-  moved along a wrapped line is listed apart, as `gj (same line)`.
+  collapsed to `_`, and an insert counts its entry command and editing keys
+  such as `<BS>` (typed characters are only totalled).
+  A command shares a row with its opposite-direction twin, as `j|k`,
+  `w|b`, `e|ge`, `{|}`, `f_|F_`, `n|N` or `dw|db` do, and with the
+  commands of the same count size: none or 1, `×2–3`, `×4–6` or `×7+`.
+  The whole count is used, so `2d3w` is `dw|db ×4–6`. A count that is a
+  position (`5G`, `3|`, `50%`) gives one row, such as `gg|G (line number)`.
+  `ce` counts as `cw`, and `cE` as `cW`. A `gj` or `gk`
+  that crossed to another line counts as `j` or `k`; one that
+  moved along a wrapped line is listed apart, as `gj|gk (same line)`.
+  A row's run list names your split.
   Under the lists, *Extra typed text* is how much more you typed in insert
   mode than the best sequences did; `<CR>` lists the runs where you typed
   more.

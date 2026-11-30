@@ -50,7 +50,7 @@ function M.new(ctx)
       local new_idx = ((focus_state.focused_idx - 1 + step) % n + n) % n + 1
       local entry = ctx.state.windows[1]
       local saved = focus_state.saved_entries[new_idx]
-      v.nvim_win_set_buf(entry.win, saved.buf)
+      ui_windows.show_buffer(entry.win, saved.buf)
       entry.buf = saved.buf
       entry.is_user = saved.is_user
       entry.seq_idx = saved.seq_idx
@@ -243,6 +243,13 @@ function M.new(ctx)
     end)
   end
 
+  local function scroll_legend(delta)
+    if ctx.state.insert_legend or ctx.state.fold_legend then
+      ctx.state.legend_offset = max(0, min(ctx.state.legend_max_offset, ctx.state.legend_offset + delta))
+      ctx.refresh()
+    end
+  end
+
   actions.keymaps = ui_windows.with_standard_ui_keymaps({
     { lhs = "<Left>",  handler = actions.step_left,  desc = "Step backward",
       summary_group = "step", summary_desc = "Step backward / forward" },
@@ -266,6 +273,18 @@ function M.new(ctx)
       summary_group = "pane_count", summary_desc = "Add / remove a pane (+ / -)" },
     { lhs = "u",       handler = actions.toggle_include_user,
       desc = "Toggle user-sequence pane" },
+    { lhs = "C", handler = function()
+      ctx.state.fold_legend = not ctx.state.fold_legend
+      ctx.state.legend_offset = 0
+      ctx.refresh()
+    end, desc = "Toggle fold legend" },
+    { lhs = "I", handler = function()
+      ctx.state.insert_legend = not ctx.state.insert_legend
+      ctx.state.legend_offset = 0
+      ctx.refresh()
+    end, desc = "Toggle insert legend" },
+    { lhs = "<C-d>", handler = function() scroll_legend(1) end, desc = "Scroll legends down" },
+    { lhs = "<C-u>", handler = function() scroll_legend(-1) end, desc = "Scroll legends up" },
     { lhs = "<CR>",    handler = actions.toggle_focus, desc = "Focus / unfocus current buffer" },
     { lhs = "<leader>y", handler = actions.yank_sequence, desc = "Yank this window's sequence" },
     { lhs = "D",         handler = actions.debug_dump,    desc = "Dump replay state to :messages" },

@@ -248,7 +248,7 @@ function M.open()
   local placeholder = v.nvim_get_current_buf()
   local buf = buf_window.create_scratch_buffer(string.format("vimficiency://stats/%d/overview", tab),
     { filetype = "vimficiency_stats" })
-  v.nvim_win_set_buf(win, buf)
+  ui_windows.show_buffer(win, buf)
   v.nvim_buf_delete(placeholder, { force = true })
   ui_windows.configure_scratch_window(win)
   ---@type VF.Stats.View

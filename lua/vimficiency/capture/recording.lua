@@ -13,6 +13,8 @@ local history = require("vimficiency.capture.buffer_history")
 ---@class VF.Replay.Step : VF.Replay.Position
 ---@field keys string
 ---@field typed? string   # Pressed keys when available and different from the resolved keys
+---@field fold_offsets? integer[]   # Half-open byte pairs in the displayed keys
+---@field command_end? integer   # The commands through this step, each step one tick of them; unset in older saves
 ---@field deltas VF.Replay.Delta[]
 
 ---@class VF.Replay.Recording : VF.Replay.Position
@@ -41,7 +43,15 @@ function M.capture(active, atoms, initial, final)
   local steps = recording.steps
   local height = #initial
   local above, below = start.row, height - start.row - 1
-  local function append(keys, typed, view, deltas)
+  local fold_offsets, typed_bytes = nil, 0
+  local function collect(atom)
+    for _, offset in ipairs(atom.fold_offsets or {}) do
+      fold_offsets = fold_offsets or {}
+      fold_offsets[#fold_offsets + 1] = typed_bytes + offset
+    end
+    typed_bytes = typed_bytes + #(atom.typed or "")
+  end
+  local function append(keys, typed, command_end, view, deltas)
     for _, delta in ipairs(deltas) do
       above = math.min(above, delta.first)
       below = math.min(below, height - delta.first - delta.old_count)
@@ -50,7 +60,8 @@ function M.capture(active, atoms, initial, final)
     above = math.min(above, view.row)
     below = math.min(below, height - view.row - 1)
     steps[#steps + 1] = { keys = keys, typed = typed ~= "" and typed ~= keys and typed or nil,
-      row = view.row, col = view.col, mode = view.mode, deltas = deltas }
+      fold_offsets = fold_offsets, command_end = command_end, row = view.row, col = view.col, mode = view.mode, deltas = deltas }
+    fold_offsets, typed_bytes = nil, 0
   end
   local seq = active.start_seq
   if seq then
@@ -58,6 +69,7 @@ function M.capture(active, atoms, initial, final)
     local keys, typed = {}, {}
     local first = 1
     for i, atom in ipairs(atoms) do
+      collect(atom)
       keys[#keys + 1] = atom.keys
       typed[#typed + 1] = atom.typed
       local next_atom = atoms[i + 1]
@@ -65,7 +77,7 @@ function M.capture(active, atoms, initial, final)
         local mark = assert(atom.mark)
         local deltas, min_height = history.changes(active.buf, seq, mark.seq)
         min_height = math.min(min_height, height)
-        append(table.concat(keys), table.concat(typed), mark.view, deltas)
+        append(table.concat(keys), table.concat(typed), i, mark.view, deltas)
         for j = first, i do
           for _, row in ipairs(atoms[j].visited_rows or {}) do
             above = math.min(above, row)
@@ -78,12 +90,15 @@ function M.capture(active, atoms, initial, final)
     end
     local last = steps[#steps] or start
     if final_seq ~= seq or last.row ~= final.row or last.col ~= final.col or last.mode ~= final.mode then
-      append("", "", final, history.changes(active.buf, seq, final_seq))
+      append("", "", #atoms, final, history.changes(active.buf, seq, final_seq))
     end
   else
     local keys, typed = {}, {}
-    for i, atom in ipairs(atoms) do keys[i], typed[i] = atom.keys, atom.typed end
-    append(table.concat(keys), table.concat(typed), final, { history.difference(initial, final.lines) })
+    for i, atom in ipairs(atoms) do
+      collect(atom)
+      keys[i], typed[i] = atom.keys, atom.typed
+    end
+    append(table.concat(keys), table.concat(typed), #atoms, final, { history.difference(initial, final.lines) })
   end
   return recording, above, below
 end

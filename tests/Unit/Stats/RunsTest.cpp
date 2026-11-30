@@ -439,7 +439,7 @@ TEST_F(StatsRunsTest, UnbeatenTagsCountTheRunsHoldingTheirCommands) {
   EXPECT_EQ(runs(sessionTags[0].drill()).total(), 1);
 }
 
-TEST_F(StatsRunsTest, UserBetterTagsIncludeScreenLineMotionsAcrossBufferLines) {
+TEST_F(StatsRunsTest, UserBetterTagsLeaveScreenLineMotionsAcrossBufferLinesOut) {
   auto wrapped = sample(4, 3, 6);
   addCommand(wrapped, "2gk");
   wrapped.add_within_line(0);
@@ -465,17 +465,17 @@ TEST_F(StatsRunsTest, UserBetterTagsIncludeScreenLineMotionsAcrossBufferLines) {
   const auto& tags = summary.journal().beats_tags();
   ASSERT_EQ(tags.size(), 3);
   EXPECT_EQ(tags[0].name(), "screen-line movement (gj/gk)");
-  EXPECT_EQ(tags[0].runs(), 2);
+  EXPECT_EQ(tags[0].runs(), 1);
   EXPECT_EQ(tags[1].name(), "paste");
   EXPECT_EQ(tags[1].runs(), 1);
   EXPECT_EQ(tags[2].name(), "other");
-  EXPECT_EQ(tags[2].runs(), 1);
+  EXPECT_EQ(tags[2].runs(), 2);
   for (const auto& tag : tags) {
     const auto list = runs(tag.drill());
     ASSERT_EQ(list.runs_size(), tag.runs());
     for (const auto& row : list.runs()) {
       if (tag.name() == "other") {
-        EXPECT_EQ(row.id().journal().last_atom(), 12);
+        EXPECT_NE(row.id().journal().last_atom(), 0);
       } else {
         EXPECT_TRUE(row.tag().contains(tag.name()));
       }
@@ -484,9 +484,9 @@ TEST_F(StatsRunsTest, UserBetterTagsIncludeScreenLineMotionsAcrossBufferLines) {
   for (bool ascending : {false, true}) {
     const auto list = runs({}, RunsRequest::tag, 0, 5, false, ascending);
     ASSERT_EQ(list.runs_size(), 5);
-    EXPECT_EQ(list.runs(ascending ? 0 : 2).tag(), "screen-line movement (gj/gk)");
-    EXPECT_EQ(list.runs(1).tag(), "screen-line movement (gj/gk), paste");
-    EXPECT_EQ(list.runs(ascending ? 2 : 0).tag(), "undo or redo");
+    EXPECT_EQ(list.runs(ascending ? 0 : 1).tag(), "screen-line movement (gj/gk), paste");
+    EXPECT_EQ(list.runs(ascending ? 1 : 0).tag(), "undo or redo");
+    EXPECT_TRUE(list.runs(2).tag().empty());
     EXPECT_TRUE(list.runs(3).tag().empty());
     EXPECT_TRUE(list.runs(4).tag().empty());
   }
@@ -496,11 +496,47 @@ TEST_F(StatsRunsTest, UserBetterTagsIncludeScreenLineMotionsAcrossBufferLines) {
   EXPECT_EQ(runs(sessions[0].drill()).total(), 1);
 }
 
+TEST_F(StatsRunsTest, ASessionsRecordingMarksAScreenLineMotionAloneInItsTickThatStayedOnItsLine) {
+  // Three ticks: 2gj alone, gj with w, gj alone.
+  auto stepped = [](array<int, 3> rows) {
+    vf::stats::Recording recording;
+    recording.set_row(3);
+    for (int i = 0; i < 3; i++) {
+      auto& step = *recording.add_steps();
+      step.set_row(rows[i]);
+      step.set_col(10 * (i + 1));
+      step.set_command_end(array{1, 3, 4}[i]);
+    }
+    return recording;
+  };
+  auto s = session(2, 4);
+  for (const string keys : {"2gj", "gj", "w", "gj"}) addCommand(s, keys);
+  // Only the first gj, alone and on its row, moved along its line.
+  append(stamp, s, stepped({3, 3, 4}));
+  // The 2gj and the last gj crossed lines; the gj that stayed shares its tick.
+  append(stamp, s, stepped({4, 4, 5}));
+
+  const auto summary = summarize();
+  const auto& tags = summary.sessions().beats_tags();
+  ASSERT_EQ(tags.size(), 2);
+  EXPECT_EQ(tags[0].name(), "screen-line movement (gj/gk)");
+  EXPECT_EQ(tags[0].runs(), 1);
+  EXPECT_EQ(tags[1].name(), "other");
+  EXPECT_EQ(tags[1].runs(), 1);
+
+  vf::stats::AppendSessionRequest request;
+  request.set_path(log());
+  *request.mutable_session() = s;
+  *request.mutable_recording() = stepped({3, 3, 3});
+  request.mutable_recording()->mutable_steps(2)->set_command_end(5);
+  EXPECT_FALSE(Stats::appendSession(request.SerializeAsString()));
+}
+
 TEST_F(StatsRunsTest, AMergedRowDrillsIntoEitherVariant) {
   populate();
   const auto summary = summarize();
   const auto& more = summary.sessions().commands().more();
-  const auto merged = ranges::find(more, "ce|cw", &vf::stats::CommandRow::text);
+  const auto merged = ranges::find(more, "cw|cb", &vf::stats::CommandRow::text);
   ASSERT_NE(merged, more.end());
   EXPECT_EQ(merged->split(), "ce 6");
   const auto list = runs(merged->drill());

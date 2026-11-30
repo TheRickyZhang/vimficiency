@@ -51,6 +51,14 @@ you later undid. A step advances each pane to its next available state.
 Opening an older v1 save shows a warning. Its user pane has one step between
 the two states that file contains. Suggestions still animate normally.
 
+Insert text of one or two characters appears literally. For longer inserts,
+a filled diamond (◆₁) marks shared insert text. A hollow diamond (◇₁) marks
+text exclusive to one compared sequence. The subscript identifies the text.
+View warns once if it contains more than 30 distinct insert labels. Press `I` to toggle the insert
+legend beneath each sequence.
+A marker such as ↶₁ folds Insert-mode keys that returned the buffer and cursor to an earlier observed state. A single fold can cover a newline and backspace followed by a word and Ctrl-W. Older recordings and uninterrupted input bursts can still fold matching printable ASCII and backspaces.
+Press `C` to toggle the fold legend, which lists the keys behind each marker. Open legends stack beneath the sequence; scroll them with `<C-d>` and `<C-u>`. Surplus backspaces appear as ⌫.
+
 Each replay pane keeps its header visible while you scroll the buffer or step
 through the sequence. The header shows:
 

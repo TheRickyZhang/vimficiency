@@ -10,6 +10,48 @@ return function(ctx)
 
   return {
   {
+    name = "View lists folds in a legend that stacks under the insert legend",
+    run = function(next)
+      local keys = "iab<BS>c<BS><BS><BS>xyz<Left><BS>é<BS><Esc>"
+      with_replay({}, { "" }, function()
+        local pane = get_window(1)
+        local sequence = "Sequence i↶₁⌫◇₁←⌫é⌫<Esc>"
+        assert_eq(header_lines(pane)[4], sequence)
+        sim._debug_seek_to(1)
+        vim.fn.maparg("C", "n", false, true).callback()
+        assert_eq(vim.list_slice(header_lines(pane), 2, 6),
+          { "[you] Recorded 1/1", "Mode NORMAL", sequence, "Fold legend:", "↶₁  ab⌫c⌫⌫" })
+        vim.fn.maparg("I", "n", false, true).callback()
+        assert_eq(vim.list_slice(header_lines(pane), 4, 8),
+          { sequence, "Insert legend:", "◇₁  xyz", "Fold legend:", "↶₁  ab⌫c⌫⌫" })
+        vim.fn.maparg("C", "n", false, true).callback()
+        assert_true(not vim.tbl_contains(header_lines(pane), "Fold legend:"))
+      end, next, { recording = { row = 0, col = 0, mode = "n", steps = { {
+        keys = keys, row = 0, col = 0, mode = "n", deltas = {},
+      } } } })
+    end,
+  },
+  {
+    name = "View wraps long buffer lines in both replay panes",
+    run = function(next)
+      local line = string.rep("x", vim.o.columns + 8)
+      with_replay({ "$" }, { line }, function()
+        sim._debug_seek_to(1)
+        vim.cmd("redraw")
+        for i = 1, 2 do
+          local win = get_window(i).win
+          assert_true(vim.fn.screenpos(win, 1, #line).row > vim.fn.screenpos(win, 1, 1).row)
+          assert_eq(vim.api.nvim_win_get_cursor(win), { 1, #line - 1 })
+          assert_true(vim.wo[win].number)
+          assert_eq(vim.wo[win].relativenumber, false)
+          assert_eq(vim.wo[win].showbreak, "NONE")
+        end
+      end, next, { recording = { row = 0, col = 0, mode = "n", steps = { {
+        keys = "$", row = 0, col = #line - 1, mode = "n", deltas = {},
+      } } } })
+    end,
+  },
+  {
     name = "simulate header stays above a scrolled replay buffer",
     run = function(next)
       local lines = {}
@@ -31,14 +73,29 @@ return function(ctx)
     end,
   },
   {
-    name = "simulate header keeps typed replay chunks visually contiguous",
+    name = "View identifies shared and exclusive inserts across recorded and simulated steps",
     run = function(next)
-      with_replay({ "A2<Space>*<Space>i<Esc>" }, { "cout << endl;" }, function()
-        local seq1 = get_window(1)
-        local lines = header_lines(seq1)
-        assert_eq(lines[4], "Sequence A 2␣*␣i <Esc>",
-          "typed replay chunks should render as one contiguous typed section")
-      end, next)
+      with_replay({ "ARead input<Left>!<CR>界é<Left>end<Esc>" }, { "source" }, function()
+        local user, suggestion = get_window(1), get_window(2)
+        local recorded = header_lines(user)
+        assert_eq(recorded[4], "Sequence w")
+        assert_eq(recorded[5], "         i◆₁<Esc>")
+        assert_eq(recorded[6], "         j")
+        assert_eq(header_lines(suggestion)[4], "Sequence A ◆₁←!↵界é←◇₂ <Esc>")
+        assert_true(not vim.tbl_contains(header_lines(suggestion), "Insert legend:"))
+        vim.fn.maparg("I", "n", false, true).callback()
+        local rows = header_lines(suggestion)
+        assert_eq(rows[5], "Insert legend:")
+        assert_eq(rows[6], "◆₁  Read input")
+        assert_eq(rows[7], "◇₂  end")
+        sim.focus(2)
+        assert_eq(header_lines(get_window(1))[6], "◆₁  Read input")
+        sim.escape()
+        vim.fn.maparg("I", "n", false, true).callback()
+        assert_true(not vim.tbl_contains(header_lines(get_window(2)), "Insert legend:"))
+      end, next, { recording = { row = 0, col = 0, mode = "n", steps = { {
+        keys = "wiRead<Space>input<Esc>j", row = 0, col = 9, mode = "n", deltas = {},
+      } } } })
     end,
   },
   {
@@ -68,7 +125,7 @@ return function(ctx)
         local lines = header_lines(seq1)
         assert_true(lines[4]:find("Sequence 3w", 1, true) ~= nil,
           "first sequence row should show the first section")
-        assert_eq(lines[5], "         ciw foo <Esc>", "edit section should align under sequence")
+        assert_eq(lines[5], "         ciw ◇₁ <Esc>", "edit section should align under sequence")
         assert_eq(lines[6], "         2j", "final motion section should align under sequence")
       end, next)
     end,
@@ -86,8 +143,7 @@ return function(ctx)
         assert_true(not header_has_chunk(seq1, "3w", highlights.REPLAY_CURRENT),
           "previous token should not be highlighted")
 
-        sim._debug_seek_to(3)
-        assert_true(header_has_chunk(seq1, "foo", highlights.REPLAY_CURRENT),
+        assert_true(header_has_chunk(seq1, "◇₁", highlights.REPLAY_CURRENT),
           "current typed token should be highlighted")
       end, next)
     end,

@@ -2,67 +2,31 @@ local ffi_sequence = require("vimficiency.ffi.sequence")
 
 local M = {}
 
-local CHUNK_SIZE = 4
-
----@param text string
----@return string[]
-local function typed_chunks(text)
-  local chunks = {}
-  local chunk = ""
-  local chunk_units = 0
-
-  local function flush_chunk()
-    if chunk == "" then return end
-    chunks[#chunks + 1] = chunk
-    chunk = ""
-    chunk_units = 0
-  end
-
-  local i = 1
-  while i <= #text do
-    local close = text:sub(i, i) == "<" and text:find(">", i, true)
-    if close then
-      flush_chunk()
-      chunks[#chunks + 1] = text:sub(i, close)
-      i = close + 1
-    else
-      local last = i + vim.str_utf_end(text, i)
-      chunk = chunk .. text:sub(i, last)
-      chunk_units = chunk_units + 1
-      i = last + 1
-    end
-
-    if chunk_units >= CHUNK_SIZE then
-      flush_chunk()
-    end
-  end
-
-  flush_chunk()
-  return chunks
-end
-
 --- Tokenize a sequence for animation. Returns kinded tokens; consumers use
 --- `.text` for feeding nvim and `.kind` for modal behavior.
 ---@param seq string
 ---@return VF.Sequence.Token[] tokens
 function M.for_animation(seq)
-  local tokens, err = ffi_sequence.tokenize_sequence(seq)
+  local tokens, err = ffi_sequence.tokenize_sequence(seq, true)
   if err then
     local movements, movement_error = ffi_sequence.tokenize_movements(seq)
     if movement_error then return { { text = seq, kind = "unavailable", error = err } } end
     tokens = movements
   end
-  local expanded = {}
-  for _, tok in ipairs(tokens) do
-    if tok.kind == "typed" then
-      for _, chunk in ipairs(typed_chunks(tok.text)) do
-        expanded[#expanded + 1] = { text = chunk, kind = "typed" }
-      end
+  local steps = {}
+  for _, token in ipairs(tokens) do
+    local step = steps[#steps]
+    if step and step.parts and (token.kind == "typed" or token.kind == "escape")
+        and step.parts[#step.parts].kind ~= "escape" then
+      table.insert(step.parts, token)
+      step.text = step.text .. token.text
+    elseif token.kind == "change" then
+      table.insert(steps, { text = token.text, kind = token.kind, parts = { token } })
     else
-      expanded[#expanded + 1] = tok
+      table.insert(steps, token)
     end
   end
-  return expanded
+  return steps
 end
 
 return M

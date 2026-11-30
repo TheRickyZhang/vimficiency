@@ -13,23 +13,6 @@ local function enters_modal_state(token)
   return token.kind == "change" or token.kind == "visual"
 end
 
----@param token_text string
----@return string
-local function bare_command(token_text)
-  return (token_text:gsub("^%d+", ""))
-end
-
-local PLAIN_INSERT_ENTRY = {
-  i = true, I = true, a = true, A = true,
-  o = true, O = true, R = true,
-}
-
----@param token_text string
----@return boolean
-local function is_plain_insert_entry(token_text)
-  return PLAIN_INSERT_ENTRY[bare_command(token_text)] == true
-end
-
 --- Precompute replay snapshots by feeding tokens through a hidden probe window.
 ---@param tokens VF.Sequence.Token[]
 ---@param lines string[]
@@ -108,14 +91,11 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
 
   ---@param base VF.Replay.Snapshot
   ---@param seq string
-  ---@param mode_override string?
   ---@return VF.Replay.Snapshot
-  local function replay_from(base, seq, mode_override)
+  local function replay_from(base, seq)
     restore_snapshot(base)
     v.nvim_feedkeys(v.nvim_replace_termcodes(seq, true, true, true), "nx", false)
-    local state = snap()
-    if mode_override then state.mode = mode_override end
-    return state
+    return snap()
   end
 
   local function teardown()
@@ -145,52 +125,38 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
       coroutine.yield()
     end
 
-    ---@param start_i integer
-    ---@return integer next_i
-    local function replay_edit_transaction(start_i)
+    ---@param token VF.Sequence.Token
+    local function replay_edit(token)
+      local parts = assert(token.parts)
+      local entry = parts[1]
       local base = snap()
-      local entry_token = tokens[start_i]
-      local parts = { entry_token.text }
       entered_mode = nil
 
-      if is_plain_insert_entry(entry_token.text) then
-        feed_and_yield(v.nvim_replace_termcodes(entry_token.text, true, true, true),
-          entry_token)
-        table.insert(states, snap())
-      else
-        -- Synchronous feedkeys leaves Insert mode when typeahead drains.
-        local entry = replay_from(base, entry_token.text)
-        entry.mode = entered_mode or entry.mode
-        table.insert(states, entry)
-      end
-      local mode = states[#states].mode
-      if not capture_state.is_insert_mode(mode) then
-        failed_change = start_i
-        return #tokens + 1
+      local state = replay_from(base, entry.text)
+      state.mode = entered_mode or state.mode
+      if not capture_state.is_insert_mode(state.mode) then
+        token.text, token.parts = entry.text, nil
+        return state, false
       end
 
-      local i = start_i + 1
-      while i <= #tokens and tokens[i].kind == "typed" do
-        parts[#parts + 1] = tokens[i].text
-        table.insert(states, replay_from(base, table.concat(parts), mode))
-        i = i + 1
+      if #parts > 1 then
+        local closed = parts[#parts].kind == "escape"
+        local mode = state.mode
+        state = replay_from(base, token.text)
+        if closed then
+          coroutine.yield()
+          coroutine.yield()
+        else
+          state.mode = mode
+        end
+        restore_snapshot(state)
+        if closed then
+          coroutine.yield()
+          coroutine.yield()
+          apply_probe_snapshot(state)
+        end
       end
-
-      if i <= #tokens and tokens[i].kind == "escape" then
-        parts[#parts + 1] = tokens[i].text
-        local final = replay_from(base, table.concat(parts), nil)
-        table.insert(states, final)
-        coroutine.yield()
-        coroutine.yield()
-        restore_snapshot(final)
-        coroutine.yield()
-        coroutine.yield()
-        apply_probe_snapshot(final)
-        return i + 1
-      end
-
-      restore_snapshot(states[#states])
-      return i
+      return state, true
     end
 
     table.insert(states, snap())
@@ -201,12 +167,17 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
       local tok = tokens[i]
       if tok.kind == "unavailable" then break end
       if tok.kind == "change" then
-        i = replay_edit_transaction(i)
+        local state, ok = replay_edit(tok)
+        table.insert(states, state)
+        if not ok then
+          failed_change = i
+          break
+        end
       else
         feed_and_yield(v.nvim_replace_termcodes(tok.text, true, true, true), tok)
         table.insert(states, snap())
-        i = i + 1
       end
+      i = i + 1
     end
 
     feed_and_yield(esc, { text = "<Esc>", kind = "escape" })

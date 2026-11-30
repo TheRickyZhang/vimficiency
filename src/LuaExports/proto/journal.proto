@@ -85,6 +85,7 @@ message Atom {
   ViewState view = 8;
   // Extremes of the starting rows reported by this atom and its subatoms.
   repeated int32 visited_rows = 13;
+  repeated uint32 fold_offsets = 14; // Half-open byte pairs in typed.
 }
 
 // The tick of the records before it is complete. Absent after a tick the

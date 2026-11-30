@@ -467,7 +467,7 @@ function M.open()
   vim.bo[prompt_buf].bufhidden = "wipe"
   vim.bo[prompt_buf].swapfile = false
   vim.bo[prompt_buf].filetype = "vimficiency_picker_prompt"
-  v.nvim_win_set_buf(prompt_win, prompt_buf)
+  ui_windows.show_buffer(prompt_win, prompt_buf)
   v.nvim_win_resize(prompt_win, -1, 1)
   ui_windows.configure_scratch_window(prompt_win, {
     winfixheight = true,
@@ -483,7 +483,7 @@ function M.open()
   vim.bo[prev_buf].bufhidden = "wipe"
   vim.bo[prev_buf].swapfile = false
   vim.bo[prev_buf].filetype = "vimficiency_picker_preview"
-  v.nvim_win_set_buf(prev_win, prev_buf)
+  ui_windows.show_buffer(prev_win, prev_buf)
   ui_windows.configure_scratch_window(prev_win)
   local prev_width = math.floor(width * 0.4)
   v.nvim_win_resize(prev_win, prev_width, -1)

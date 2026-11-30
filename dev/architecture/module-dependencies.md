@@ -43,7 +43,7 @@ the few remaining `#include "..."` lines are X-macro `.inc`/`.h` fragments.
 - `Explore` -> `Types`, `Keyboard`, `Effort`, `Boundary`, `VimCore`, `Interpreter`, `Optimizer`
 - `LuaExports` -> `Types`, `Keyboard`, `Boundary`, `Interpreter`, `VimCore`, `Optimizer`, `Explore`, `Utils`, `Session.ResultView`, plus `Stats` and `Journal` from `StatsExports.cpp`.
 - `Wasm` -> `Types`, `Keyboard`, `Effort`, `Boundary`, `Optimizer` (DiffPlanner only), `Utils`
-- `Journal` -> `Types`, `Keyboard`, `Effort`, `Optimizer`, `Utils`, `LuaExports` (config and override decoding only), `Storage`, `Stats` (`Rollup` and `Run` only)
+- `Journal` -> `Types`, `Keyboard`, `Effort`, `Optimizer`, `Utils`, `LuaExports` (config and override decoding only), `Storage`, `Stats` (`Rollup`, `Run` and `Commands` only)
 - `Stats` -> `Types`, `Interpreter` (`SequenceParser` and `SequenceDisplay` only), `Storage`, `Versions`
 - The CLI in `src/main.cpp` -> `Types`, `Boundary`, `Keyboard`, `Optimizer`, `Session`, `Utils`.
 - Within `Optimizer`, `CompositionOptimizer` combines `NavOptimizer`, `TransformOptimizer`, and `DiffPlanner`. Those three have no direct dependencies on each other or on Composition. `TransformFrontier` lives in Composition because it combines the Transform search with composition strategies.

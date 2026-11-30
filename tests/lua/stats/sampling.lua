@@ -201,6 +201,33 @@ test("ffi.stats.run: a listed journal run is cut again as it was scored", functi
   end)
 end)
 
+test("journal run keeps insert folds relative to the grouped playback step", function()
+  h.use_temp_data_home()
+  local buf = h.new_buf({ "alpha" })
+  local win = vim.api.nvim_get_current_win()
+  journal.start()
+  journal._for_test.resync()
+  journal._for_test.close_tick()
+  vim.api.nvim_win_set_cursor(win, { 1, 1 })
+  journal._for_test.listener({ keys = "l", typed = "l", kind = "motion", buf = buf, win = win, typed_insert = "", lossy = false }, "record")
+  local body = "word<C-w>"
+  local keys = "i" .. body .. "<Esc>"
+  journal._for_test.listener({ keys = "", typed = keys, kind = "mapping", buf = buf, win = win,
+    typed_insert = body, lossy = false, fold_offsets = { 1, 1 + #body } }, "skip")
+  journal._for_test.listener({ keys = keys, typed = "", kind = "insert", buf = buf, win = win,
+    typed_insert = "", lossy = false }, "record")
+  local file = vim.fs.basename(assert(journal.path()))
+  journal.stop()
+  local params = sampling.params()
+  params.window_sizes = { 2 }
+  local run = assert(ffi_stats.run({ id = { run = "journal", journal = { file = file, window_size = 2, last_atom = 2 } },
+    journal_dir = journal.dir(), sample_params = params }))
+  local steps = run.recording.steps
+  assert_eq(#steps, 1)
+  assert_eq(steps[1].keys, "l" .. keys)
+  assert_eq(steps[1].fold_offsets, { 2, 2 + #body })
+end)
+
 test("stats view: narrows to the movement-only journal runs", function()
   h.use_temp_data_home()
   journal_moves(6)
@@ -246,7 +273,7 @@ test("stats view: narrows to the movement-only journal runs", function()
     title = vim.api.nvim_win_get_config(runs_win).title[1][1]
     assert_true(title:find("Stats › Movement only · 1–64 positions", 1, true) ~= nil, title)
     assert_eq(runs[#runs], "runs 1–3 of 3")
-    vim.cmd("silent! tabonly")
+    vim.cmd("silent! tabfirst | silent! tabonly")
   end)
 end)
 
@@ -266,7 +293,7 @@ local function in_nav_runs(fn)
     local runs_win = stats_pane("runs")
     vim.api.nvim_set_current_win(runs_win)
     local ok, err = pcall(fn, runs_win, rows)
-    vim.cmd("silent! tabonly")
+    vim.cmd("silent! tabfirst | silent! tabonly")
     if not ok then error(err, 0) end
   end)
 end
@@ -330,13 +357,16 @@ test("journal and session View show the same recorded edits regardless of their 
     detail.end_row, detail.end_col = 0, 4
     detail.recording.steps = {
       { keys = "l", row = detail.start_row, col = detail.start_col + 1, mode = "n", deltas = {} },
-      { keys = "==<Right>", typed = "iconst<Esc>", row = 0, col = 4, mode = "n",
+      { keys = "==<Right>", typed = "iword<C-w>const<Esc>", fold_offsets = { 1, 10 }, row = 0, col = 4, mode = "n",
         deltas = { { first = 0, old_count = #detail.lines, lines = detail.goal_lines } } },
     }
     local function user_states()
       assert_true(vim.wait(5000, function() return #simulate._debug_get_windows() > 0 end))
       local user = assert(simulate._debug_get_pool().user)
-      assert_eq(user.tokens[2].text, "iconst<Esc>")
+      assert_eq(user.tokens[2].text, "iword<C-w>const<Esc>")
+      local parts = assert(user.tokens[2].recorded_parts)
+      assert_eq(assert(parts[2].insert_parts)[1].fold, "↶₁")
+      assert_eq(parts[2].text, "word<C-w>")
       assert_eq(user.tokens[2].kind, "recorded")
       assert_eq(#user.states, 3)
       assert_eq(user.states[2].cursor, { detail.start_row + 1, detail.start_col + 1 })
@@ -407,7 +437,7 @@ test("stats view: right on the run length row switches the chart and runs", func
     assert_eq(nav_runs(), "runs 1–1 of 1")
     _, overview = stats_pane("overview")
     assert_true(line_with(overview, " [4]") ~= nil)
-    vim.cmd("silent! tabonly")
+    vim.cmd("silent! tabfirst | silent! tabonly")
   end)
 end)
 
@@ -488,7 +518,7 @@ test("sampling background: scores new journal content, then waits out the interv
   _, overview = stats_pane("overview")
   assert_eq(line_with(overview, "Scoring journal…"), nil)
   assert_true(line_with(overview, "average | 2 samples") ~= nil)
-  vim.cmd("silent! tabonly")
+  vim.cmd("silent! tabfirst | silent! tabonly")
 
   journal_moves(4)
   sampling._for_test.maybe_run()

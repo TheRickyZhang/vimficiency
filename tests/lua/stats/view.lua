@@ -176,7 +176,7 @@ local HEADER = " Stats    all scorings · weight: effort"
 local function in_view(fn)
   stats_view.open()
   local ok, err = pcall(fn)
-  vim.cmd("silent! tabonly")
+  vim.cmd("silent! tabfirst | silent! tabonly")
   if not ok then error(err, 0) end
 end
 
@@ -221,8 +221,8 @@ test("stats pages: command rows show the ratio and the shares, and a merged row'
   local lines = build(s)
   assert_line(lines, "    Commands · 1 scored session")
   -- Each list is its own table, the numbers right-aligned.
-  assert_line(lines, "w       2.50×    5.0% vs 20.0%")
-  assert_line(lines, "<BS>   12.00×   24.0% vs  2.0%")
+  assert_line(lines, "w    2.50×    5.0% vs 20.0%")
+  assert_line(lines, "⌫   12.00×   24.0% vs  2.0%")
   assert_line(lines, "ce|cw   ∞×   12.5% vs 0.0%")
   assert_eq(item(render.build_page(s, TOP, IDLE).items, "sessions:ce|cw (you only)").label,
     "Sessions › ce|cw (you only) · ce 5 · cw 7")
@@ -479,7 +479,7 @@ end)
 test("stats view: clicks snap to the nearest run cell and preview shortcuts preserve the selection", function()
   seed()
   in_view(function()
-    open_runs("dw (you only)")
+    open_runs("dw|db (you only)")
     local p = panes()
     press("runs", "3l")
     local saved = v.nvim_win_get_cursor(p.runs.win)
@@ -513,7 +513,7 @@ end)
 test("stats view: s sorts by the current column, down, up, then off", function()
   seed()
   in_view(function()
-    open_runs("dw (you only)")
+    open_runs("dw|db (you only)")
     ---@param column string
     ---@param title string
     local function press_s_on(column, title)
@@ -581,7 +581,7 @@ test("stats view: ] and [ page the run list and stop at its ends", function()
   h.use_temp_data_home()
   for i = 1, 60 do finish("dw", "de", 2.0, os.time() - i) end
   in_view(function()
-    open_runs("dw (you only)")
+    open_runs("dw|db (you only)")
     assert_eq(footer(), "runs 1–50 of 60")
     assert_match(runs_title(), "page 1/2")
     press("runs", "G")

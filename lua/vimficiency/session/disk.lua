@@ -216,6 +216,16 @@ local function valid_recording(recording, height)
     if type(step) ~= "table" or type(step.keys) ~= "string"
         or (step.typed ~= nil and type(step.typed) ~= "string")
         or type(step.deltas) ~= "table" or not vim.islist(step.deltas) then return false end
+    if step.fold_offsets ~= nil then
+      local offsets = step.fold_offsets
+      if type(offsets) ~= "table" or not vim.islist(offsets) or #offsets % 2 ~= 0 then return false end
+      local limit, previous = #(step.typed or step.keys), 0
+      for i = 1, #offsets, 2 do
+        local first, finish = offsets[i], offsets[i + 1]
+        if not index(first) or not index(finish) or first < previous or finish <= first or finish > limit then return false end
+        previous = finish
+      end
+    end
     for _, delta in ipairs(step.deltas) do
       if type(delta) ~= "table" or not index(delta.first) or not index(delta.old_count)
           or delta.first + delta.old_count > height or not valid_lines(delta.lines) then return false end

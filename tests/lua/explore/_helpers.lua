@@ -175,7 +175,7 @@ function M.open_flow(label, result, fn)
       return not vim.api.nvim_tabpage_is_valid(scratch_tab)
     end, 10)
   end
-  vim.cmd("silent! tabonly")
+  vim.cmd("silent! tabfirst | silent! tabonly")
 
   if not ok then error(err, 0) end
 end

@@ -383,23 +383,3 @@ message RunDetail {
   Recording recording = 11;
   vf.IndentOptions indent = 12;
 }
-
-message Recording {
-  message Delta {
-    int32 first = 1;
-    int32 old_count = 2;
-    repeated bytes lines = 3;
-  }
-  message Step {
-    bytes keys = 1;
-    int32 row = 2;
-    int32 col = 3;
-    string mode = 4;
-    repeated Delta deltas = 5;
-    optional bytes typed = 6;
-  }
-  int32 row = 1;
-  int32 col = 2;
-  string mode = 3;
-  repeated Step steps = 4;
-}

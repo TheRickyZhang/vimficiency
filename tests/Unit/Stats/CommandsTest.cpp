@@ -19,6 +19,16 @@ Stats::CommandCounts repeated(string_view keys, int times) {
   return counts;
 }
 
+// The sorted texts of the rows `commands`, each used ten times, make.
+vector<string> rowTexts(initializer_list<string_view> commands) {
+  Stats::CommandCounts user;
+  for (const string_view keys : commands) user.merge(repeated(keys, 10));
+  vector<string> texts;
+  for (const auto& row : Stats::compareCommands(user, {}).never) texts.push_back(row.text);
+  ranges::sort(texts);
+  return texts;
+}
+
 }  // namespace
 
 TEST(StatsCommands, TargetCharactersCollapse) {
@@ -61,8 +71,8 @@ TEST(StatsCommands, PressedInsertKeysCountLikeInsertText) {
 
 TEST(StatsCommands, DisplayCollapsesTypedTextAndKeepsEveryKey) {
   // é, <Space> and d are one stretch.
-  EXPECT_EQ(Stats::displayKeys("ciwab<BS>c<C-w>é<Space>d<Esc>"), "ciw⟨2⟩<BS>⟨1⟩<C-w>⟨3⟩<Esc>");
-  EXPECT_EQ(Stats::displayKeys("o<CR><BS>So_we<CR>x<Esc>2j"), "o↵<BS>⟨5⟩↵⟨1⟩<Esc>2j");
+  EXPECT_EQ(Stats::displayKeys("ciwab<BS>c<C-w>é<Space>d<Esc>"), "ciw⟨2⟩⌫⟨1⟩<C-w>⟨3⟩<Esc>");
+  EXPECT_EQ(Stats::displayKeys("o<CR><BS>So_we<CR>x<Esc>2j"), "o↵⌫⟨5⟩↵⟨1⟩<Esc>2j");
   EXPECT_EQ(Stats::displayKeys("f<Space>dw"), "f␣dw");
   EXPECT_EQ(Stats::displayKeys("/foo<CR>"), "/foo↵");
   EXPECT_EQ(Stats::displayKeys(""), "");
@@ -76,10 +86,10 @@ TEST(StatsCommands, ASequenceCountsEachCommand) {
 
 TEST(StatsCommands, RarelyUsedCommandsAreLeftOut) {
   auto user = repeated("w", 5);
-  Stats::countKeys(user, "b", true);
-  const auto optimizer = repeated("b", 4);
+  Stats::countKeys(user, "e", true);
+  const auto optimizer = repeated("e", 4);
   const auto compared = Stats::compareCommands(user, optimizer);
-  // `w` 5 + 0 and `b` 1 + 4 both fall short of ten uses.
+  // `w|b` 5 + 0 and `e|ge` 1 + 4 both fall short of ten uses.
   EXPECT_TRUE(compared.more.empty());
   EXPECT_TRUE(compared.less.empty());
 }
@@ -88,19 +98,19 @@ TEST(StatsCommands, RatiosCompareSharesAndOrderByDistance) {
   Stats::CommandCounts user = repeated("w", 10);
   for (int i = 0; i < 10; i++) Stats::countKeys(user, "e", true);
   Stats::CommandCounts optimizer = repeated("e", 20);
-  for (int i = 0; i < 10; i++) Stats::countKeys(optimizer, "b", true);
+  for (int i = 0; i < 10; i++) Stats::countKeys(optimizer, "dd", true);
   const auto compared = Stats::compareCommands(user, optimizer);
 
   EXPECT_TRUE(compared.more.empty());
   ASSERT_EQ(compared.never.size(), 1u);
-  EXPECT_EQ(compared.never[0].text, "w");
+  EXPECT_EQ(compared.never[0].text, "w|b");
   EXPECT_EQ(compared.never[0].ratio, numeric_limits<double>::infinity());
 
-  // `e`: half of the user's commands, two thirds of the optimizer's.
+  // `e|ge`: half of the user's commands, two thirds of the optimizer's.
   ASSERT_EQ(compared.less.size(), 2u);
-  EXPECT_EQ(compared.less[0].text, "b");
+  EXPECT_EQ(compared.less[0].text, "dd");
   EXPECT_EQ(compared.less[0].ratio, 0);
-  EXPECT_EQ(compared.less[1].text, "e");
+  EXPECT_EQ(compared.less[1].text, "e|ge");
   EXPECT_DOUBLE_EQ(compared.less[1].userShare, 0.5);
   EXPECT_DOUBLE_EQ(compared.less[1].optimizerShare, 2.0 / 3);
   EXPECT_DOUBLE_EQ(compared.less[1].ratio, 0.75);
@@ -112,7 +122,7 @@ TEST(StatsCommands, SharesNearEqualAreNeitherMoreNorLess) {
   EXPECT_TRUE(compared.less.empty());
 }
 
-TEST(StatsCommands, ChangeWordAndChangeToWordEndShareARow) {
+TEST(StatsCommands, ChangeToWordEndSharesARowWithChangeWord) {
   Stats::CommandCounts user = repeated("cefoo<Esc>", 5);
   for (int i = 0; i < 7; i++) Stats::countKeys(user, "cwfoo<Esc>", true);
   for (int i = 0; i < 12; i++) Stats::countKeys(user, "j", true);
@@ -120,11 +130,11 @@ TEST(StatsCommands, ChangeWordAndChangeToWordEndShareARow) {
   const auto compared = Stats::compareCommands(user, optimizer);
 
   ASSERT_EQ(compared.never.size(), 1u);
-  EXPECT_EQ(compared.never[0].text, "ce|cw");
+  EXPECT_EQ(compared.never[0].text, "cw|cb");
   EXPECT_EQ(compared.never[0].user, 12);
   EXPECT_EQ(compared.never[0].split, "ce 5 · cw 7");
   ASSERT_EQ(compared.less.size(), 1u);
-  EXPECT_EQ(compared.less[0].text, "j");
+  EXPECT_EQ(compared.less[0].text, "j|k");
   EXPECT_EQ(compared.less[0].split, "");
 }
 
@@ -140,19 +150,37 @@ TEST(StatsCommands, AScreenLineMotionSharesARowWithItsLineMotionUnlessItStayedOn
   // 12 of the user's 24 commands against 8 of the optimizer's 16.
   EXPECT_TRUE(compared.more.empty());
   ASSERT_EQ(compared.never.size(), 1u);
-  EXPECT_EQ(compared.never[0].text, "gj (same line)");
+  EXPECT_EQ(compared.never[0].text, "gj|gk (same line)");
   EXPECT_EQ(compared.never[0].user, 10);
   ASSERT_EQ(compared.less.size(), 1u);
-  EXPECT_EQ(compared.less[0].text, "w");
+  EXPECT_EQ(compared.less[0].text, "w|b");
 }
 
 TEST(StatsCommands, CommandsOnlyTheUserUsesOrderByUse) {
-  Stats::CommandCounts user;
-  for (int n = 10; n < 17; n++) {
-    for (int i = 0; i < n; i++) Stats::countKeys(user, format("{}w", n), true);
-  }
-  const auto compared = Stats::compareCommands(user, repeated("b", 10));
-  ASSERT_EQ(compared.never.size(), 7u);
-  EXPECT_EQ(compared.never[0].text, "16w");
-  EXPECT_EQ(compared.never[6].text, "10w");
+  Stats::CommandCounts user = repeated("x", 12);
+  for (int i = 0; i < 15; i++) Stats::countKeys(user, "}", true);
+  const auto compared = Stats::compareCommands(user, repeated("dd", 10));
+  ASSERT_EQ(compared.never.size(), 2u);
+  EXPECT_EQ(compared.never[0].text, "{|}");
+  EXPECT_EQ(compared.never[1].text, "x|X");
+}
+
+TEST(StatsCommands, TwinsShareARowPerCountBucket) {
+  EXPECT_EQ(rowTexts({"j", "1k", "2j", "3k", "4j", "6k", "7j", "40k"}),
+            (vector<string>{"j|k", "j|k ×2–3", "j|k ×4–6", "j|k ×7+"}));
+  EXPECT_EQ(rowTexts({"2dw", "3db", "de", "dge", "2fa", "3Fb", "t_"}),
+            (vector<string>{"de|dge", "dw|db ×2–3", "f_|F_ ×2–3", "t_|T_"}));
+}
+
+TEST(StatsCommands, AnOperatorCountMultipliesTheCommandCount) {
+  EXPECT_EQ(rowTexts({"d3w", "2d3b", "y2j"}), (vector<string>{"dw|db ×2–3", "dw|db ×4–6", "yj|yk ×2–3"}));
+}
+
+TEST(StatsCommands, ZeroIsAMotionNotACount) {
+  EXPECT_EQ(rowTexts({"0", "d0"}), (vector<string>{"0", "d0"}));
+}
+
+TEST(StatsCommands, APositionCountIsNotBucketed) {
+  EXPECT_EQ(rowTexts({"G", "gg", "5G", "120gg", "3|", "|", "50%", "%"}),
+            (vector<string>{"%", "% (percent)", "gg|G", "gg|G (line number)", "|", "| (column)"}));
 }

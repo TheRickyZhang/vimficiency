@@ -85,7 +85,7 @@ local function start_named_session(alias, kind)
   local id = util.new_id(buf)
   local start_state = capture_state.capture_state(buf, win)
 
-  atom_stream.add_listener(id, make_session_listener(alias, id))
+  atom_stream.add_listener(id, make_session_listener(alias, id), true)
 
   return session_store.new_active_session(id, id, win, buf, start_state, kind)
 end

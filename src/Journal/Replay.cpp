@@ -146,6 +146,17 @@ bool Replay::next(Event& out) {
         out.keys = atom.keys();
         out.atomKind = atom.kind();
         out.typed = atom.typed();
+        const auto& offsets = atom.fold_offsets();
+        if (offsets.size() % 2 == 0 && ranges::is_sorted(offsets)) {
+          for (int i = 0; i < offsets.size(); i += 2) {
+            if (offsets[i] == offsets[i + 1] || offsets[i + 1] > out.typed.size()) {
+              out.foldOffsets.clear();
+              break;
+            }
+            out.foldOffsets.push_back(offsets[i]);
+            out.foldOffsets.push_back(offsets[i + 1]);
+          }
+        }
         out.typedInsert = atom.typed_insert();
         out.typedInsertKnown = atom.has_typed_insert();
         out.decision = decisionOf(atom.decision());

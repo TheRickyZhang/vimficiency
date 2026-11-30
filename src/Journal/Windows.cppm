@@ -52,6 +52,7 @@ struct Window {
   std::vector<Step> steps;
   std::string keys;
   std::string typed;
+  std::vector<size_t> foldOffsets;
   // Of `typed`, the keys read in Insert mode; unknown once an atom has none.
   std::string typedInsert;
   bool typedInsertKnown = true;

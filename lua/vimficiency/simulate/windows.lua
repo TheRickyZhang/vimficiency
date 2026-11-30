@@ -14,6 +14,11 @@ function M.decorate(win)
   ui_windows.configure_scratch_window(win, {
     cursorline = true,
     cursorcolumn = true,
+    wrap = true,
+    number = true,
+    numberwidth = 2,
+    statuscolumn = "",
+    showbreak = "NONE",
   })
 end
 
@@ -63,7 +68,7 @@ end
 ---@param row integer
 ---@param col integer
 function M.setup_window(win, buf, lines, row, col)
-  v.nvim_win_set_buf(win, buf)
+  ui_windows.show_buffer(win, buf)
 
   local line_count = #lines
   local safe_row = max(1, min(row + 1, line_count))
@@ -221,7 +226,7 @@ function M.escape(ctx)
   v.nvim_win_close(ctx.state.windows[1].header_win, true)
   v.nvim_set_current_win(current_win)
   local first = saved_entries[1]
-  v.nvim_win_set_buf(current_win, first.buf)
+  ui_windows.show_buffer(current_win, first.buf)
   M.decorate(current_win)
 
   local new_windows = { {
@@ -235,7 +240,7 @@ function M.escape(ctx)
     cmd("rightbelow vsplit")
     local new_win = v.nvim_get_current_win()
     local saved = saved_entries[i]
-    v.nvim_win_set_buf(new_win, saved.buf)
+    ui_windows.show_buffer(new_win, saved.buf)
     M.decorate(new_win)
     new_windows[i] = {
       win = new_win,

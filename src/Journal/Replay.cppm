@@ -66,6 +66,7 @@ struct Event {
   // CmdAtom's `type`; empty in journals older than it.
   std::string atomKind;
   std::string typed;
+  std::vector<uint32_t> foldOffsets;
   // Of `typed`, the keys read in Insert mode; unknown in journals older than it.
   std::string typedInsert;
   bool typedInsertKnown = false;
