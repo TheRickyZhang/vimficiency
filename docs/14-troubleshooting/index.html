@@ -111,7 +111,7 @@ a <code dir="auto">vim.keymap.set</code> callback) and Neovim cannot report repl
 it. The notice names the mapping. <code dir="auto">lossy_mappings</code> decides what happens:
 <code dir="auto">"warn"</code> (default) records the keys you typed with a once-per-session
 notice, <code dir="auto">"allow"</code> records them silently, <code dir="auto">"drop"</code> ends the session.
-Play shows the recorded effect of an admitted mapping. The key label can
+View shows the recorded effect of an admitted mapping. The key label can
 omit work the plugin performed. See <a href="/vimficiency/docs/13-limitations/">13. Limitations</a>.</p>
 <h2 id="suggestions-look-wrong-or-worse-than-what-i-did">Suggestions look wrong or worse than what I did</h2>
 <ul>
@@ -132,7 +132,7 @@ recent nightly.</p>
 <ul>
 <li><code dir="auto">:Vimfy close &#x3C;alias></code> throws away any active session.</li>
 <li>Restarting Neovim clears all in-memory state (including the recall
-ring); saved-to-disk results survive.</li>
+ring); saved sessions and pins survive.</li>
 </ul>
 <h2 id="still-stuck">Still stuck?</h2>
 <p>Run <code dir="auto">:Vimfy config</code> and capture the output along with the sequence you

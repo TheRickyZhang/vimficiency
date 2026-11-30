@@ -76,8 +76,8 @@
 event; <code dir="auto">setup()</code> raises on older Neovim.</p>
 </li>
 <li>
-<p><strong>Screen-line motions.</strong> The optimizer approximates <code dir="auto">gj</code>/<code dir="auto">gk</code> as <code dir="auto">j</code>/<code dir="auto">k</code>.
-The recorded pane shows the cursor position Neovim observed.</p>
+<p><strong>Screen-line motions.</strong> Capture preserves <code dir="auto">gj</code> and <code dir="auto">gk</code>. The optimizer
+searches for ways to reach the observed position using the motions it models.</p>
 </li>
 <li>
 <p><strong>Multi-buffer edits</strong> aren’t supported within a single session. If you
@@ -99,7 +99,7 @@ suggestion quality beyond roughly a dozen lines of edits.</p>
 <p><strong>Mappings to Lua callbacks can’t be audited as motion.</strong> A key mapped to a
 Lua function that edits the buffer or moves the cursor produces an
 unreplayable capture event. By default (<code dir="auto">lossy_mappings = "warn"</code>) the keys
-you typed label the action and a once-per-session notice appears. Play
+you typed label the action and a once-per-session notice appears. View
 shows the observed effect, including edits made through plugin APIs.
 <code dir="auto">"allow"</code> records silently, and <code dir="auto">"drop"</code> ends the session with a warning that
 names the mapping (see <a href="/vimficiency/docs/09-configuration/">Configuration</a>). Mappings whose
@@ -111,7 +111,7 @@ Type the underlying keys directly when you want a specific motion audited.</p>
 <li>
 <p><strong>Some recorded keys are inaccurate</strong> until Neovim reports them per command.
 Text a Lua Insert-mode mapping inserts (nvim-ts-autotag’s <code dir="auto">></code>) is missing
-from the key label. Play still shows the inserted text at the next observation.
+from the key label. View still shows the inserted text at the next observation.
 Your cost can be off by a key when commands arrive in one burst, or when a
 Vimscript plugin reads keys with <code dir="auto">getchar()</code>.</p>
 </li>

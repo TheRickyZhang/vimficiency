@@ -84,10 +84,12 @@ effort exceeds <code dir="auto">1.5 * optimal + 2</code>. The toast is compact �
 <code dir="auto">&#x3C;your keys> (&#x3C;your cost>) → &#x3C;suggested keys> (&#x3C;best cost>)</code> — and the result
 is already saved as a session, reachable with the <code dir="auto">$</code> alias (the most
 recent suggestion):</p>
-<div class="expressive-code"><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="vim"><code><div class="ec-line"><div class="code"><span style="--0:#D6DEEB;--1:#403F53">:Vimfy play $</span><span style="--0:#809191;--1:#616671">           " side-by-side: before/after buffer + your vs suggested sequences</span></div></div><div class="ec-line"><div class="code"><span style="--0:#D6DEEB;--1:#403F53">:Vimfy explore $</span><span style="--0:#809191;--1:#616671">        " step through interactively</span></div></div><div class="ec-line"><div class="code"><span style="--0:#D6DEEB;--1:#403F53">:Vimfy save $</span><span style="--0:#809191;--1:#616671">           " persist to disk as suggest-&#x3C;timestamp>.json</span></div></div></code></pre><div class="copy"><button title="Copy to clipboard" data-copied="Copied!" data-code=":Vimfy play $           &#x22; side-by-side: before/after buffer + your vs suggested sequences:Vimfy explore $        &#x22; step through interactively:Vimfy save $           &#x22; persist to disk as suggest-<timestamp>.json"><div></div></button></div></figure></div>
+<div class="expressive-code"><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="vim"><code><div class="ec-line"><div class="code"><span style="--0:#D6DEEB;--1:#403F53">:Vimfy view $</span><span style="--0:#809191;--1:#616671">           " side-by-side: before/after buffer + your vs suggested sequences</span></div></div><div class="ec-line"><div class="code"><span style="--0:#D6DEEB;--1:#403F53">:Vimfy explore $</span><span style="--0:#809191;--1:#616671">        " step through interactively</span></div></div><div class="ec-line"><div class="code"><span style="--0:#D6DEEB;--1:#403F53">:Vimfy pin $</span><span style="--0:#809191;--1:#616671">            " keep a copy as pinned/suggest-&#x3C;date>-&#x3C;time>.json</span></div></div></code></pre><div class="copy"><button title="Copy to clipboard" data-copied="Copied!" data-code=":Vimfy view $           &#x22; side-by-side: before/after buffer + your vs suggested sequences:Vimfy explore $        &#x22; step through interactively:Vimfy pin $            &#x22; keep a copy as pinned/suggest-<date>-<time>.json"><div></div></button></div></figure></div>
 <p><code dir="auto">$</code> is a slot, not a history: the next suggestion replaces it. Older
 suggestions stay listed in <code dir="auto">:Vimfy list</code> until the recall ring rotates them
-out, so save the ones you want to keep.</p>
+out.</p>
+<p>Every suggestion is also saved to disk as it finishes and listed in
+<code dir="auto">:Vimfy stats</code>. Pin the ones you want to find by name.</p>
 <p>To tune this gate, set <code dir="auto">auto_suggest = { default_cost = { ... } }</code> (any subset
 merges over the defaults) — this alone does not auto-enable at startup. To
 auto-enable at startup, add a real trigger (<code dir="auto">idle</code>/<code dir="auto">keys</code>/<code dir="auto">cost</code>, below).
@@ -146,13 +148,9 @@ The analysis slice is always the last <code dir="auto">every</code> commands —
 cost exceeds the optimal by a configurable margin. Because it runs
 the optimizer, it’s idle-gated on <code dir="auto">cost.ms</code> — the check only runs at
 micro-pauses between commands, not on every command.</p>
-<blockquote>
-<p><strong>v1 caveat.</strong> Cost runs the optimizer synchronously on the idle
-tick. With <code dir="auto">idle.ms = 3000</code> and <code dir="auto">cost.ms = 300</code> armed together a 3s
-pause will re-run the analyzer every 300ms until the cooldown
-elapses. Acceptable for v1; the ADR describes a debounced-subprocess
-plan if this shows up as a measured cost.</p>
-</blockquote>
+<p>Suggest starts one background search at a time. If an idle timer expires
+during Insert or Visual mode, its search ends at the last observed
+Normal-mode action in the window. A window with no such action is skipped.</p>
 <h2 id="dedup">Dedup</h2>
 <p>Beyond <code dir="auto">cooldown_ms</code>, Suggest also fingerprints the computed result
 (edit region + user sequence + top suggestion) and suppresses a fire

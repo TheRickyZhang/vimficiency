@@ -93,13 +93,13 @@ with, so indent-aware motions score differently.</li>
 </ul>
 <p>See <a href="/vimficiency/docs/14-troubleshooting/">14. Troubleshooting</a>.</p>
 <h2 id="can-i-export-a-result-as-something-other-than-json">Can I export a result as something other than JSON?</h2>
-<p>Not today. <code dir="auto">:Vimfy save @ my-name</code> writes JSON under
-<code dir="auto">stdpath('data')/vimficiency/saved/</code>; third-party tools can consume that
-directly.</p>
+<p>Not today. Every finished session is written as JSON under
+<code dir="auto">stdpath('data')/vimficiency/sessions/</code>, and <code dir="auto">:Vimfy pin @ my-name</code> copies
+one to <code dir="auto">pinned/</code>. Third-party tools can consume either directly.</p>
 <h2 id="how-do-i-remove-a-saved-result">How do I remove a saved result?</h2>
-<div class="expressive-code"><link rel="stylesheet" href="/vimficiency/docs/_astro/ec.j8ofn.css"><script type="module" src="/vimficiency/docs/_astro/ec.8zarh.js"></script><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="vim"><code><div class="ec-line"><div class="code"><span style="--0:#D6DEEB;--1:#403F53">:Vimfy rm &#x3C;filename></span></div></div></code></pre><div class="copy"><button title="Copy to clipboard" data-copied="Copied!" data-code=":Vimfy rm <filename>"><div></div></button></div></figure></div>
-<p>Tab-completes over saved filenames. Or delete the file directly from
-<code dir="auto">stdpath('data')/vimficiency/saved/</code>.</p>
+<div class="expressive-code"><link rel="stylesheet" href="/vimficiency/docs/_astro/ec.j8ofn.css"><script type="module" src="/vimficiency/docs/_astro/ec.8zarh.js"></script><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="vim"><code><div class="ec-line"><div class="code"><span style="--0:#D6DEEB;--1:#403F53">:Vimfy rm &#x3C;filename></span><span style="--0:#809191;--1:#616671">       " a saved session</span></div></div><div class="ec-line"><div class="code"><span style="--0:#D6DEEB;--1:#403F53">:Vimfy unpin &#x3C;filename></span><span style="--0:#809191;--1:#616671">    " a pin</span></div></div></code></pre><div class="copy"><button title="Copy to clipboard" data-copied="Copied!" data-code=":Vimfy rm <filename>       &#x22; a saved session:Vimfy unpin <filename>    &#x22; a pin"><div></div></button></div></figure></div>
+<p>Each tab-completes over its own filenames. Or delete the files directly from
+<code dir="auto">sessions/</code> or <code dir="auto">pinned/</code> under <code dir="auto">stdpath('data')/vimficiency/</code>.</p>
 <h2 id="planned-additions-to-this-faq">Planned additions to this FAQ</h2>
 <ul>
 <li>Comparison to alternatives (vim-golf scoring, key-logger-based tools)</li>
