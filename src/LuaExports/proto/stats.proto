@@ -6,6 +6,7 @@ syntax = "proto3";
 package vf.stats;
 
 import "config.proto";
+import "common.proto";
 
 option optimize_for = LITE_RUNTIME;
 
@@ -26,6 +27,29 @@ message Command {
   bytes keys = 1;
   // CmdAtom's `type`.
   string kind = 2;
+}
+
+message Recording {
+  message Delta {
+    int32 first = 1;
+    int32 old_count = 2;
+    repeated bytes lines = 3;
+  }
+  message Step {
+    bytes keys = 1;
+    int32 row = 2;
+    int32 col = 3;
+    string mode = 4;
+    repeated Delta deltas = 5;
+    optional bytes typed = 6;
+    // The commands through this step: each step is one tick of them.
+    int32 command_end = 7;
+    repeated uint32 fold_offsets = 8;
+  }
+  int32 row = 1;
+  int32 col = 2;
+  string mode = 3;
+  repeated Step steps = 4;
 }
 
 message Session {
@@ -51,6 +75,12 @@ message Session {
   // The insert text pressed (`vf.journal.Atom.typed_insert`).
   // Unset in sessions logged before it existed.
   optional bytes typed_insert = 11;
+  // Its result's file among the saved sessions; empty when it was not saved.
+  string saved_filename = 12;
+  vf.QueryShape query = 13;
+  // Indices of the `commands` that are a gj/gk which moved the cursor along
+  // its buffer line. Every other gj/gk counts as j/k.
+  repeated int32 within_line = 14;
 }
 
 // The first record of a log; a log without one is format 1.
@@ -79,4 +109,6 @@ message AppendSessionRequest {
   bytes path = 1;
   Stamp stamp = 2;
   Session session = 3;
+  // The session as captured, read to fill `session.within_line`; not logged.
+  Recording recording = 4;
 }

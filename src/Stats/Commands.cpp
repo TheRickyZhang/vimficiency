@@ -16,10 +16,49 @@ constexpr int MIN_OCCURRENCES = 10;
 // Shares within 5% of each other count as the same.
 constexpr double DEADBAND = 0.05;
 
+// Twins move or act alike in opposite directions: the target picks one, not habit.
+constexpr array<pair<string_view, string_view>, 20> TWINS = {{
+    {"j", "k"}, {"h", "l"}, {"w", "b"}, {"e", "ge"}, {"W", "B"}, {"E", "gE"}, {"{", "}"},
+    {"(", ")"}, {"f_", "F_"}, {"t_", "T_"}, {";", ","}, {"n", "N"}, {"*", "#"}, {"gg", "G"},
+    {"gj", "gk"}, {"<C-o>", "<C-i>"}, {"x", "X"}, {"o", "O"}, {"p", "P"}, {"gp", "gP"},
+}};
+
+constexpr array<string_view, 2> PUT_FAMILIES = {"p|P", "gp|gP"};
+constexpr array<string_view, 3> UNDO_FAMILIES = {"u", "U", "<C-r>"};
+// Only a gj/gk that stayed on its line keeps this family; the rest are j/k.
+constexpr array<string_view, 1> SCREEN_LINE_FAMILIES = {"gj|gk"};
+constexpr array<string_view, 1> BYTE_FAMILIES = {"go"};
+constexpr array<string_view, 3> SCREEN_FAMILIES = {"H", "M", "L"};
+constexpr array<string_view, 1> JUMP_HISTORY_FAMILIES = {"<C-o>|<C-i>"};
+constexpr UnmodeledCommands PASTE{"paste", PUT_FAMILIES};
+constexpr UnmodeledCommands UNDO{"undo or redo", UNDO_FAMILIES};
+constexpr array UNBEATEN_TAGS = {PASTE, UNDO};
+constexpr array<UnmodeledCommands, 6> BEATS_TAGS = {{
+    {"screen-line movement (gj/gk)", SCREEN_LINE_FAMILIES}, PASTE, UNDO,
+    {"byte-offset jump (go)", BYTE_FAMILIES}, {"screen position (H/M/L)", SCREEN_FAMILIES},
+    {"jump history", JUMP_HISTORY_FAMILIES},
+}};
+// Motions whose count is a position, not a repeat.
+constexpr array<pair<string_view, string_view>, 4> POSITIONS = {{
+    {"G", " (line number)"}, {"gg", " (line number)"}, {"|", " (column)"}, {"%", " (percent)"},
+}};
+constexpr string_view SAME_LINE = " (same line)";
+
+// A count starts at 1-9: `0` is a motion.
 size_t countDigits(string_view text) {
+  if (text.starts_with('0')) return 0;
   size_t i = 0;
   while (i < text.size() && text[i] >= '0' && text[i] <= '9') i++;
   return i;
+}
+
+// The count `text` starts with, removed from it; 0 when there is none.
+int takeCount(string_view& text) {
+  const size_t digits = countDigits(text);
+  int count = 0;
+  from_chars(text.data(), text.data() + digits, count);
+  text.remove_prefix(digits);
+  return count;
 }
 
 // fa, Fb, 2tc, re → f_, F_, 2t_, r_: the target character is arbitrary.
@@ -53,17 +92,58 @@ string displayTyped(string_view text) {
   return out;
 }
 
-// `ce` and `cw` act alike on a word (`:h cw`), as do `cE` and `cW`. A `gj` or
-// `gk` counted here crossed lines like `j` or `k`, or is taken to have
-// (countWithinLine has the rest).
+struct Family {
+  string name;
+  // The whole count, `2d3w` counting 6; 0 when there is none.
+  int count = 0;
+  // What a count addresses when it is a position; empty otherwise.
+  string_view position;
+  bool sameLine = false;
+};
+
+// A command's twin family. Synonyms fold first: `ce` acts as `cw` (`:h cw`),
+// and a `gj`/`gk` that crossed lines as `j`/`k` (countWithinLine keeps the
+// rest apart).
+Family commandFamily(string_view command) {
+  Family out{.sameLine = command.ends_with(SAME_LINE)};
+  if (out.sameLine) command.remove_suffix(SAME_LINE.size());
+  out.count = takeCount(command);
+  string_view op;
+  if (command.size() > 1 && string_view("dcy").contains(command[0])) {
+    op = command.substr(0, 1);
+    command.remove_prefix(1);
+    if (const int inner = takeCount(command)) out.count = max(out.count, 1) * inner;
+  }
+  string_view motion = command;
+  if (op == "c" && motion == "e") motion = "w";
+  if (op == "c" && motion == "E") motion = "W";
+  if (!out.sameLine && motion == "gj") motion = "j";
+  if (!out.sameLine && motion == "gk") motion = "k";
+
+  out.name = format("{}{}", op, motion);
+  for (const auto& [first, second] : TWINS) {
+    if (motion == first || motion == second) out.name = format("{}{}|{}{}", op, first, op, second);
+  }
+  const auto position = ranges::find(POSITIONS, motion, &pair<string_view, string_view>::first);
+  if (position != POSITIONS.end()) out.position = position->second;
+  return out;
+}
+
+// A command's row: its family and the bucket of its count, or what a position
+// count addresses.
 string rowName(string_view command) {
-  const size_t i = countDigits(command);
-  const string_view rest = command.substr(i);
-  if (rest == "ce" || rest == "cw") return string(command.substr(0, i)) + "ce|cw";
-  if (rest == "cE" || rest == "cW") return string(command.substr(0, i)) + "cE|cW";
-  if (rest == "j" || rest == "gj") return string(command.substr(0, i)) + "j|gj";
-  if (rest == "k" || rest == "gk") return string(command.substr(0, i)) + "k|gk";
-  return string(command);
+  const Family family = commandFamily(command);
+  string row = family.name;
+  if (family.count > 0 && !family.position.empty()) {
+    row += family.position;
+  } else if (family.count >= 7) {
+    row += " ×7+";
+  } else if (family.count >= 4) {
+    row += " ×4–6";
+  } else if (family.count >= 2) {
+    row += " ×2–3";
+  }
+  return family.sameLine ? row + string(SAME_LINE) : row;
 }
 
 int total(const CommandCounts& counts) {
@@ -118,6 +198,34 @@ int internedId(string_view command) {
   return it == table.ids.end() ? -1 : it->second;
 }
 
+span<const UnmodeledCommands> commandTags(bool beats) {
+  return beats ? span<const UnmodeledCommands>(BEATS_TAGS) : span<const UnmodeledCommands>(UNBEATEN_TAGS);
+}
+
+bool UnmodeledCommands::matches(string_view command, bool counted) const {
+  const Family family = commandFamily(command);
+  return (counted || family.count == 0) && ranges::contains(families, family.name);
+}
+
+vector<string> UnmodeledCommands::variants(bool counted) const {
+  vector<string> variants;
+  for (const string& name : interned().names) {
+    if (matches(name, counted)) variants.push_back(name);
+  }
+  return variants;
+}
+
+string tagLabel(const CommandCounts& user, bool beats) {
+  string label;
+  for (const auto& tag : commandTags(beats)) {
+    if (ranges::any_of(user.commands | views::keys, [&](const string& key) { return tag.matches(key, beats); })) {
+      if (!label.empty()) label += ", ";
+      label += tag.name;
+    }
+  }
+  return label;
+}
+
 void countKeys(CommandCounts& counts, string_view keys, bool insertText) {
   const auto tokens = parseSequence(keys);
   if (!tokens) {
@@ -135,6 +243,11 @@ void countKeys(CommandCounts& counts, string_view keys, bool insertText) {
         counts.commands[collapseTarget(token.token)]++;
     }
   }
+}
+
+bool movedWithinLine(string_view keys, Pos before, Pos after) {
+  takeCount(keys);
+  return (keys == "gj" || keys == "gk") && after.line == before.line && after.col != before.col;
 }
 
 void countWithinLine(CommandCounts& counts, string_view keys) {
@@ -189,7 +302,7 @@ CommandComparison compareCommands(const CommandCounts& user, const CommandCounts
     if (row.user + row.optimizer < MIN_OCCURRENCES) continue;
     const double userShare = userTotal > 0 ? double(row.user) / userTotal : 0;
     const double optimizerShare = optimizerTotal > 0 ? double(row.optimizer) / optimizerTotal : 0;
-    CommandRow entry{.text = row.variants.size() == 1 ? *row.variants.begin() : text,
+    CommandRow entry{.text = text,
                      .user = row.user,
                      .optimizer = row.optimizer,
                      .userShare = userShare,

@@ -198,6 +198,7 @@ local function listener(run, atom, decision)
     visited_rows = atom.visited_rows,
     typed = atom.typed,
     typed_insert = atom.typed_insert,
+    fold_offsets = atom.fold_offsets,
     decision = decision,
     lossy = atom.lossy,
     abort_reason = atom.abort_reason,

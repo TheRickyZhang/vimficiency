@@ -2,6 +2,7 @@ export module vf.VimCore.VimMotionUtils;
 
 import std.compat;
 export import vf.Types.Lines;
+export import vf.Types.CharRange;
 
 export {
 
@@ -53,38 +54,31 @@ void motionSentenceNext(CursorPos& pos, const Lines& lines);
 // the sentence text object use it raw.
 bool findSentenceForOperator(CursorPos& cursor, const Lines& lines, bool forward, int count);
 
-// Operator-pending word motions: faithful ports of Neovim's fwd_word /
-// end_word / bck_word / bckend_word with eol=true. These implement the
-// "newline not included on line crossing" rule and the "stop at empty line"
-// rule that the non-operator motions don't.
+// Operator-pending w stops at empty lines and preserves the line-end distinction.
 void motionWForOperator(CursorPos& pos, const Lines& lines, bool big);
-void motionEForOperator(CursorPos& pos, const Lines& lines, bool big);
 
 // Count-aware operator-pending word motions. Mirror Vim's bck_word /
 // bckend_word / fwd_word / end_word with a count; return `false` when the
 // motion FAILs (Vim's `do_pending_operator` clearopbeep), `true` when it
 // completes successfully even if the cursor stopped at a boundary mid-count.
-bool fwdWordOperator(CursorPos& pos, const Lines& lines, bool big, int count);
-bool endWordOperator(CursorPos& pos, const Lines& lines, bool big, int count);
+bool fwdWordOperator(CursorPos& pos, const Lines& lines, bool big, int count,
+                     bool stopAtLineEnd = false);
+bool endWord(CursorPos& pos, const Lines& lines, bool big, int count,
+             bool stopAtCurrentWord, bool stopAtEmptyLine = false);
 bool bckWordOperator(CursorPos& pos, const Lines& lines, bool big, int count);
 bool bckEndWordOperator(CursorPos& pos, const Lines& lines, bool big, int count);
 
-// Faithful port of Vim's current_word from textobject.c. Computes the
-// `aw`/`iw`/`aW`/`iW` text object.
-// `include`=true → around (`aw`/`aW`), false → inner (`iw`/`iW`).
-// `big`=true → big-word (`aW`/`iW`).
-// On success (ok=true): `start..end` inclusive is the text object span.
-// On failure (ok=false): `end` is where Vim's internal scan ended, which
-// matches the cursor position Vim leaves on `clearopbeep` (after the caller
-// clamps to a valid normal-mode column).
+// Operator-pending word object. On failure Vim leaves the cursor
+// at the failed scan, even though the operator itself does not run.
 struct CurrentWordResult {
-  CursorPos start;
-  CursorPos end;
-  bool inclusive;
-  bool ok;
+  CharRange range;
+  CursorPos cursorOnFailure;
+  int count = 0;
+  bool inclusive = true;
 };
 CurrentWordResult currentWord(CursorPos cursor, const Lines& lines,
-                              bool include, bool big);
+                             bool include, bool big, bool hasLinesAbove = false,
+                             bool hasLinesBelow = false, int count = 1, int stopAtEndCol = -1);
 
 // =============================================================================
 // Character Find Motions (f/F/t/T)

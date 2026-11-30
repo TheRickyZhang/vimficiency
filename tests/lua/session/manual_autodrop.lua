@@ -25,6 +25,13 @@ local function fake_session(start_row, last_atom_mono_ns)
   }
 end
 
+test("manual eviction validates zero-based rows and monotonic timestamps", function()
+  local evict = require("vimficiency.ffi.session").manual_evict_reason
+  assert_error(function() evict(-1, 0, nil, 0, 100, 10) end, "row")
+  assert_error(function() evict(0, 0, -1, 0, 100, 10) end, "timestamp")
+  assert_true(evict(0, 2147483647, nil, 0, 2147483647, 10) ~= nil)
+end)
+
 test("manual_should_evict: active nearby sessions are retained", function()
   local s = fake_session(0, nil)
   assert_eq(compute.manual_should_evict(s, 0, 1e15), nil)

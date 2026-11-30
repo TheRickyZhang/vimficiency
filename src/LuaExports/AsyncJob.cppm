@@ -1,6 +1,7 @@
 export module vf.LuaExports.AsyncJob;
 
 import std.compat;
+import vf.Optimizer.GlobalRuntimeOptions;
 export import vf.Optimizer.SearchControl;
 
 export {
@@ -11,10 +12,8 @@ namespace VF::LuaExports {
 // control)` executes on the worker; the main thread polls `ready()` and reads
 // `state()` only once it is true, or calls `cancel()` and drops the job.
 //
-// Lifetime: the destructor joins `worker_` before any member is torn down.
-// Dropping a job whose worker is still running (the cancel path) blocks until the search observes the flag and returns, so the worker
-// can never outlive what it reads or writes. The join is bounded by the
-// search's polling granularity: per pop, and between composition setup phases.
+// The destructor joins the worker before its state is destroyed. Canceled jobs
+// are destroyed by JobRegistry on its cleanup thread.
 
 template <typename State>
 class AsyncJob {
@@ -27,10 +26,11 @@ class AsyncJob {
                      ? SearchControl::Clock::now() + std::chrono::milliseconds(deadlineMs)
                      : SearchControl::Clock::time_point::max()),
         state_(std::move(state)) {
-    worker_ = std::thread([this, run = std::move(run)]() mutable {
+    worker_ = std::thread([this, options = globalRuntimeOptions(), run = std::move(run)]() mutable {
       // An exception leaving a thread body is std::terminate, which would take
       // Neovim down with it.
       try {
+        globalRuntimeOptions() = options;
         run(state_, control_);
       } catch (const std::exception& e) {
         error_ = std::string("C++ exception: ") + e.what();

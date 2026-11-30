@@ -17,15 +17,6 @@ namespace VimCore {
 // Word endpoint/range computation
 // =============================================================================
 
-static bool hasWordBoundary(WordBoundaryContext boundary) {
-  return boundary.leftColOffset > 0 || boundary.rightColOffset > 0 ||
-         boundary.hasLinesAbove || boundary.hasLinesBelow;
-}
-
-static bool usesWordEndpointBoundarySemantics(WordBoundaryContext boundary) {
-  return hasWordBoundary(boundary) || !boundary.clampOutside;
-}
-
 static bool inWordBoundaryRegion(const CursorPos& pos, const Lines& lines,
                                  WordBoundaryContext boundary) {
   if (pos.line < 0 || pos.line > lines.lastLine()) return true;
@@ -51,21 +42,6 @@ static constexpr WordScan<false, EdgeType::WordEdge> SCAN_PREVIOUS_BEGIN{
     true, false};
 static constexpr WordScan<false, EdgeType::NextEdge> SCAN_PREVIOUS_END{
     true, false};
-static constexpr WordScan<false, EdgeType::GapEdge> SCAN_PREVIOUS_GAP{
-    false, false};
-
-template<typename Scan>
-static constexpr Scan lineBounded(Scan scan) {
-  scan.lineBounded = true;
-  return scan;
-}
-
-template<typename Scan>
-static constexpr Scan noSkip(Scan scan) {
-  scan.skipCurrent = false;
-  return scan;
-}
-
 template<typename Scan>
 static int wordBoundaryOffset(Scan, WordBoundaryContext boundary) {
   return Scan::forward ? boundary.rightColOffset : boundary.leftColOffset;
@@ -118,81 +94,10 @@ static CursorPos boundedWordEndpoint(CursorPos cursor,
   return result;
 }
 
-template<typename Scan>
-static CursorPos wordTextObjectEndpoint(CursorPos cursor,
-                                        const Lines& lines,
-                                        bool big,
-                                        Scan scan,
-                                        WordBoundaryContext boundary) {
-  if (!usesWordEndpointBoundarySemantics(boundary)) {
-    return rawWordEndpoint(cursor, lines, big, scan);
-  }
-  return boundedWordEndpoint(cursor, lines, big, scan, boundary);
-}
-
 static CursorPos onePastInclusiveWordEndpoint(CursorPos endpoint,
                                               const Lines& lines) {
   if (endpoint == POSITION_OUTSIDE_BOUNDARY) return endpoint;
   return VimCore::onePastOnSameLine(lines, endpoint);
-}
-
-static CharRange computeWhitespaceRun(CursorPos cursor, const Lines& lines) {
-  const string& line = lines[cursor.line];
-  if (line.empty()) return CharRange(cursor, cursor);
-
-  CursorPos start = cursor;
-  while (start.col > 0 &&
-         CharMask::isBlank(line[start.col - 1])) {
-    start.col--;
-  }
-
-  CursorPos end = cursor;
-  while (end.col + 1 < static_cast<int>(line.size()) &&
-         CharMask::isBlank(line[end.col + 1])) {
-    end.col++;
-  }
-  return CharRange(start, VimCore::onePastOnSameLine(lines, end));
-}
-
-static CharRange applyWhitespaceRunBoundary(CharRange range,
-                                            const Lines& lines,
-                                            WordBoundaryContext boundary) {
-  if (boundary.leftColOffset > 0 && range.begin.line == 0 &&
-      range.begin.col < boundary.leftColOffset) {
-    range.begin = POSITION_OUTSIDE_BOUNDARY;
-  }
-
-  if (boundary.rightColOffset > 0) {
-    CursorPos tail = lines.getPrevPos(range.end);
-    if (tail == POSITION_OUTSIDE_BOUNDARY) {
-      range.end = POSITION_OUTSIDE_BOUNDARY;
-    } else if (tail.line == lines.lastLine()) {
-      int lineLen = static_cast<int>(lines[lines.lastLine()].size());
-      if (tail.col >= lineLen - boundary.rightColOffset) {
-        range.end = POSITION_OUTSIDE_BOUNDARY;
-      }
-    }
-  }
-  return range;
-}
-
-static CharRange finalizeWordTextObjectRange(CharRange range,
-                                             const Lines& lines,
-                                             WordBoundaryContext boundary) {
-  if (!usesWordEndpointBoundarySemantics(boundary)) {
-    if (range.begin == POSITION_OUTSIDE_BOUNDARY) range.begin = CursorPos(0, 0);
-    if (range.end == POSITION_OUTSIDE_BOUNDARY) range.end = lines.endPos();
-  }
-  return range;
-}
-
-static CursorPos includeFollowingEmptyLineAfterTrailingGap(
-    CursorPos end, const Lines& lines) {
-  if (end == POSITION_OUTSIDE_BOUNDARY) return end;
-  if (end.line >= lines.lastLine()) return end;
-  if (end.col != static_cast<int>(lines[end.line].size())) return end;
-  if (!lines[end.line + 1].empty()) return end;
-  return CursorPos(end.line + 1, 0);
 }
 
 CursorPos wordMotionEndpoint(CursorPos cursor,
@@ -273,246 +178,6 @@ CharRange wordOperatorRange(CursorPos cursor,
   }
 
   __builtin_unreachable();
-}
-
-static CharRange wordTextObjectRangeImpl(CursorPos cursor,
-                                         const Lines& lines,
-                                         WordTextObjectKind kind,
-                                         bool isBigWord,
-                                         WordBoundaryContext boundary,
-                                         bool includeTrailingEmptyLine) {
-  bool isInner = kind == WordTextObjectKind::Inner;
-
-  // When no boundary context constraints apply, route to the faithful
-  // current_word port. This gives correct Vim semantics for `aw`/`iw`/`aW`/
-  // `iW` in the common case. Boundary-aware callers (TransformExplorer) fall
-  // through to the existing implementation which handles boundary clipping.
-  if (!usesWordEndpointBoundarySemantics(boundary)) {
-    bool include = !isInner;
-    auto cw = currentWord(cursor, lines, include, isBigWord);
-    if (!cw.ok) {
-      return CharRange(POSITION_OUTSIDE_BOUNDARY, POSITION_OUTSIDE_BOUNDARY);
-    }
-    // Vim's current_word can return start > end when the algorithm scanned
-    // backward (e.g. cursor on trailing empty line with fwd_word + decl).
-    // The operator treats the range as the span [min, max] inclusive.
-    CursorPos lo = cw.start <= cw.end ? cw.start : cw.end;
-    CursorPos hi = cw.start <= cw.end ? cw.end : cw.start;
-    CharRange range(lo, VimCore::onePastOnSameLine(lines, hi));
-
-    // Vim operator-level quirk: `daw` (around, delete-shaped) on a buffer
-    // where the range starts on a blank line and the end-line's trailing
-    // whitespace reaches EOL extends to include the following empty line.
-    // Not in current_word per se — surfaces only at operator application.
-    bool startsOnBlankLine =
-        lo.line >= 0 && lo.line < static_cast<int>(lines.size()) &&
-        isBlankLine(lines[lo.line]);
-    bool endsAtLineTrailingWhitespace = false;
-    if (range.end.line >= 0 && range.end.line < static_cast<int>(lines.size())) {
-      const string& endLine = lines[range.end.line];
-      int endCol = range.end.col;
-      // The exclusive end is at or before EOL of its line, and everything
-      // from endCol to EOL is whitespace. (If endCol >= size, the range
-      // doesn't end in trailing whitespace — it's already past EOL.)
-      endsAtLineTrailingWhitespace = endCol < static_cast<int>(endLine.size()) &&
-                                     hasOnlyBlankSuffix(endLine, endCol);
-    }
-    if (!isInner && includeTrailingEmptyLine &&
-        startsOnBlankLine && endsAtLineTrailingWhitespace) {
-      // Push range.end to one-past-EOL first so includeFollowing... sees the
-      // "at EOL" precondition it expects.
-      if (range.end.line >= 0 && range.end.line < static_cast<int>(lines.size())) {
-        range.end.col = static_cast<int>(lines[range.end.line].size());
-      }
-      range.end = includeFollowingEmptyLineAfterTrailingGap(range.end, lines);
-    }
-
-    // Vim op_delete extension: when the inclusive end of a text-object range
-    // is on the NUL of an empty line, the delete operator treats the range
-    // as consuming the empty line. Combined with blank-prefix begin, this
-    // satisfies the exclusive-linewise rule. Implement via snapping begin.col
-    // to 0 so applyCharDeletionToBuffer's auto-empty-line-removal does the
-    // linewise effect. Only fires for delete-shaped (includeTrailingEmptyLine);
-    // change-shaped operator (c<text-obj>) keeps the original characterwise
-    // range — Vim preserves leading whitespace in that case.
-    if (includeTrailingEmptyLine &&
-        range.end.line > range.begin.line &&
-        range.end.line < static_cast<int>(lines.size()) &&
-        lines[range.end.line].empty() &&
-        range.end.col == 0 &&
-        range.begin.col > 0 &&
-        hasOnlyBlankPrefix(lines[range.begin.line], range.begin.col)) {
-      range.begin.col = 0;
-      if (range.end.line + 1 < static_cast<int>(lines.size())) {
-        range.end = CursorPos(range.end.line + 1, 0);
-      }
-    }
-
-    return finalizeWordTextObjectRange(range, lines, boundary);
-  }
-
-  bool cursorOnWhitespace = CharMask::isBlank(lines.get(cursor));
-  CursorPos start;
-  CursorPos end;
-
-  if (lines[cursor.line].empty()) {
-    // `iw`/`iW` on trailing empty line folds in the previous line (matches
-    // Vim for the common cases). `aw`/`aW` is always a no-op on empty line.
-    // Note: Vim's full `current_word` has more nuanced conditional folding
-    // we don't model — particularly for multi-line buffers with intermediate
-    // content; primitive test narrows to avoid those cases.
-    if (isInner &&
-        cursor.line == lines.lastLine() &&
-        cursor.line > 0 &&
-        !boundary.hasLinesBelow) {
-      return finalizeWordTextObjectRange(
-          CharRange(CursorPos(cursor.line - 1, 0), cursor), lines, boundary);
-    }
-    return CharRange(cursor, cursor);
-  }
-
-  if (isInner && cursorOnWhitespace) {
-    return finalizeWordTextObjectRange(
-        applyWhitespaceRunBoundary(computeWhitespaceRun(cursor, lines),
-                                   lines, boundary),
-        lines, boundary);
-  }
-
-  if (isInner) {
-    start = wordTextObjectEndpoint(
-        cursor, lines, isBigWord, noSkip(SCAN_PREVIOUS_BEGIN), boundary);
-    end = onePastInclusiveWordEndpoint(
-        wordTextObjectEndpoint(
-            cursor, lines, isBigWord, noSkip(SCAN_NEXT_END), boundary),
-        lines);
-    return finalizeWordTextObjectRange(CharRange(start, end), lines, boundary);
-  }
-
-  if (cursorOnWhitespace) {
-    CharRange whitespace = applyWhitespaceRunBoundary(
-        computeWhitespaceRun(cursor, lines), lines, boundary);
-    if (!whitespace.isValid()) {
-      return CharRange(POSITION_OUTSIDE_BOUNDARY, POSITION_OUTSIDE_BOUNDARY);
-    }
-
-    if (whitespace.end.col < static_cast<int>(lines[whitespace.end.line].size())) {
-      CursorPos wordEnd = wordTextObjectEndpoint(
-          whitespace.end, lines, isBigWord, noSkip(SCAN_NEXT_END), boundary);
-      end = onePastInclusiveWordEndpoint(wordEnd, lines);
-    } else if (whitespace.end.line < lines.lastLine()) {
-      int nextLine = whitespace.end.line + 1;
-      if (isParagraphSeparatorLine(lines[nextLine])) {
-        end = CursorPos(nextLine, 0);
-      } else if (isBlankLine(lines[nextLine])) {
-        end = POSITION_OUTSIDE_BOUNDARY;
-      } else {
-        CursorPos wordStart(
-            nextLine, firstNonBlankColInLine(lines[nextLine]));
-        CursorPos rawWordEnd = rawWordEndpoint(
-            wordStart, lines, isBigWord, noSkip(SCAN_NEXT_END));
-        bool hasTrailingWhitespace = false;
-        bool trailingWhitespaceReachesLineEnd = false;
-        if (rawWordEnd != POSITION_OUTSIDE_BOUNDARY) {
-          int nextCol = rawWordEnd.col + 1;
-          if (nextCol < static_cast<int>(lines[rawWordEnd.line].size())) {
-            hasTrailingWhitespace =
-                CharMask::isWhitespace(lines[rawWordEnd.line][nextCol]);
-            trailingWhitespaceReachesLineEnd =
-                hasTrailingWhitespace &&
-                hasOnlyBlankSuffix(lines[rawWordEnd.line], nextCol + 1);
-          }
-        }
-        if (hasTrailingWhitespace &&
-            trailingWhitespaceReachesLineEnd &&
-            includeTrailingEmptyLine &&
-            isBlankLine(lines[whitespace.begin.line])) {
-          end = onePastInclusiveWordEndpoint(
-              wordTextObjectEndpoint(
-                  wordStart, lines, isBigWord, lineBounded(SCAN_NEXT_GAP),
-                  boundary),
-              lines);
-          if (includeTrailingEmptyLine) {
-            end = includeFollowingEmptyLineAfterTrailingGap(end, lines);
-          }
-        } else {
-          CursorPos wordEnd = wordTextObjectEndpoint(
-              wordStart, lines, isBigWord, noSkip(SCAN_NEXT_END), boundary);
-          end = onePastInclusiveWordEndpoint(wordEnd, lines);
-        }
-      }
-    } else {
-      end = POSITION_OUTSIDE_BOUNDARY;
-    }
-    if (end == POSITION_OUTSIDE_BOUNDARY) {
-      return CharRange(POSITION_OUTSIDE_BOUNDARY, POSITION_OUTSIDE_BOUNDARY);
-    }
-    return finalizeWordTextObjectRange(
-        CharRange(whitespace.begin, end), lines, boundary);
-  }
-
-  CursorPos rawWordEnd = rawWordEndpoint(
-      cursor, lines, isBigWord, noSkip(SCAN_NEXT_END));
-  bool hasTrailingWhitespace = false;
-  if (rawWordEnd != POSITION_OUTSIDE_BOUNDARY) {
-    int nextCol = rawWordEnd.col + 1;
-    if (nextCol < static_cast<int>(lines[rawWordEnd.line].size())) {
-      hasTrailingWhitespace =
-          CharMask::isWhitespace(lines[rawWordEnd.line][nextCol]);
-    }
-  }
-
-  if (hasTrailingWhitespace) {
-    start = wordTextObjectEndpoint(
-        cursor, lines, isBigWord, noSkip(SCAN_PREVIOUS_BEGIN), boundary);
-    end = onePastInclusiveWordEndpoint(
-        wordTextObjectEndpoint(
-            cursor, lines, isBigWord, lineBounded(SCAN_NEXT_GAP), boundary),
-        lines);
-  } else {
-    CursorPos gapStart = wordTextObjectEndpoint(
-        cursor, lines, isBigWord, lineBounded(SCAN_PREVIOUS_GAP),
-        boundary);
-    if (gapStart != POSITION_OUTSIDE_BOUNDARY &&
-        gapStart.line == cursor.line && gapStart.col > 0) {
-      start = gapStart;
-    } else {
-      CursorPos wordStart = wordTextObjectEndpoint(
-          cursor, lines, isBigWord, noSkip(SCAN_PREVIOUS_BEGIN), boundary);
-      if (wordStart != POSITION_OUTSIDE_BOUNDARY &&
-          wordStart.line == cursor.line && wordStart.col > 0 &&
-          CharMask::isBlank(lines[wordStart.line][wordStart.col - 1])) {
-        start = POSITION_OUTSIDE_BOUNDARY;
-      } else {
-        start = wordStart;
-      }
-    }
-    end = onePastInclusiveWordEndpoint(
-        wordTextObjectEndpoint(
-            cursor, lines, isBigWord, noSkip(SCAN_NEXT_END), boundary),
-        lines);
-  }
-
-  return finalizeWordTextObjectRange(CharRange(start, end), lines, boundary);
-}
-
-CharRange wordTextObjectRange(CursorPos cursor,
-                              const Lines& lines,
-                              WordTextObjectKind kind,
-                              bool isBigWord,
-                              WordBoundaryContext boundary) {
-  return wordTextObjectRangeImpl(
-      cursor, lines, kind, isBigWord, boundary,
-      /*includeTrailingEmptyLine=*/true);
-}
-
-CharRange wordTextObjectChangeRange(CursorPos cursor,
-                                    const Lines& lines,
-                                    WordTextObjectKind kind,
-                                    bool isBigWord,
-                                    WordBoundaryContext boundary) {
-  return wordTextObjectRangeImpl(
-      cursor, lines, kind, isBigWord, boundary,
-      /*includeTrailingEmptyLine=*/false);
 }
 
 static bool crossesColumnBoundary(CharRange range, const Lines& lines,
@@ -1224,10 +889,7 @@ int scrollEndpoint(int cursorLine, int numLines, int shift, bool hasLinesAbove,
     return LINE_OUTSIDE_BOUNDARY;
 
   int lastLine = numLines - 1;
-  int targetLine = cursorLine + shift;
-
-  // Clamp to buffer bounds
-  targetLine = std::clamp(targetLine, 0, lastLine);
+  int targetLine = cursorLine + std::clamp(shift, -cursorLine, lastLine - cursorLine);
 
   // Check if motion would escape bounds
   if (shift > 0) {

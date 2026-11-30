@@ -106,13 +106,15 @@ Decision decisionOf(vf::journal::Atom::Decision decision) {
 bool Replay::next(Event& out) {
   string_view bytes;
   vf::journal::Record record;
-  while (nextRecord(rest, bytes) && record.ParseFromArray(bytes.data(), bytes.size())) {
+  while (!rest.empty()) {
+    auto tail = rest;
+    if (!nextRecord(tail, bytes) || !record.ParseFromArray(bytes.data(), bytes.size()) ||
+        (!started && !record.has_header()) || record.body_case() == vf::journal::Record::BODY_NOT_SET ||
+        (record.has_header() && record.header().version() != JOURNAL_FORMAT)) return false;
+    rest = tail;
     switch (record.body_case()) {
       case vf::journal::Record::kHeader:
-        if (record.header().version() != JOURNAL_FORMAT) {
-          rest = {};
-          return false;
-        }
+        started = true;
         buffers.clear();
         out = Event{};
         out.ms = record.ms();
@@ -144,6 +146,17 @@ bool Replay::next(Event& out) {
         out.keys = atom.keys();
         out.atomKind = atom.kind();
         out.typed = atom.typed();
+        const auto& offsets = atom.fold_offsets();
+        if (offsets.size() % 2 == 0 && ranges::is_sorted(offsets)) {
+          for (int i = 0; i < offsets.size(); i += 2) {
+            if (offsets[i] == offsets[i + 1] || offsets[i + 1] > out.typed.size()) {
+              out.foldOffsets.clear();
+              break;
+            }
+            out.foldOffsets.push_back(offsets[i]);
+            out.foldOffsets.push_back(offsets[i + 1]);
+          }
+        }
         out.typedInsert = atom.typed_insert();
         out.typedInsertKnown = atom.has_typed_insert();
         out.decision = decisionOf(atom.decision());

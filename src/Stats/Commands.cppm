@@ -1,6 +1,7 @@
 export module vf.Stats.Commands;
 
 import std.compat;
+export import vf.Types.Pos;
 
 export namespace Stats {
 
@@ -23,6 +24,10 @@ struct CommandCounts {
 // Counts one command, or a whole sequence of them. What they type in insert
 // mode counts only with `insertText`.
 void countKeys(CommandCounts& counts, std::string_view keys, bool insertText);
+
+// Whether `keys`, alone in its tick and moving the cursor from `before` to
+// `after`, is a gj/gk that moved along its buffer line, which j/k cannot do.
+bool movedWithinLine(std::string_view keys, Pos before, Pos after);
 
 // Counts a gj/gk that moved the cursor along its buffer line, apart from the
 // ones that share a row with j/k.
@@ -49,6 +54,18 @@ RunCommands intern(const CommandCounts& counts);
 
 // The id `command` is interned under; -1 when no run has used it.
 int internedId(std::string_view command);
+
+// Command families the optimizer does not model, which may explain a score.
+struct UnmodeledCommands {
+  std::string_view name;
+  std::span<const std::string_view> families;
+
+  bool matches(std::string_view command, bool counted) const;
+  std::vector<std::string> variants(bool counted) const;
+};
+
+std::span<const UnmodeledCommands> commandTags(bool beats);
+std::string tagLabel(const CommandCounts& user, bool beats);
 
 struct CommandRow {
   std::string text;

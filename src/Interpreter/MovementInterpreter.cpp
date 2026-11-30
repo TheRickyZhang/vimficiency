@@ -214,12 +214,12 @@ static void applyParsedMovementWithState(CursorPos& pos,
     pos.col = lines[pos.line].lastCol();
     pos.targetCol = TARGETCOL_EOL;
   } else if (motion == "^") {
-    pos.setCol(VimCore::caretTargetColInLine(lines[pos.line], pos.col));
+    pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
   } else if (motion == "gg") {
     // Special: set line. Counted gg is 1-based and clamps at EOF.
     pos.line = hasCount ? min(count - 1, n - 1) : 0;
     if constexpr (VimOptions::startOfLine()) {
-      pos.setCol(VimCore::firstNonBlankColInLine(lines[pos.line]));
+      pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
       pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
     }
@@ -227,7 +227,7 @@ static void applyParsedMovementWithState(CursorPos& pos,
     // Special: set line. Because it's 1 based, subtract 1
     pos.line = hasCount ? min(count-1, n-1) : n-1;
     if constexpr (VimOptions::startOfLine()) {
-      pos.setCol(VimCore::firstNonBlankColInLine(lines[pos.line]));
+      pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
       pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
     }
@@ -303,9 +303,9 @@ static void applyParsedMovementWithState(CursorPos& pos,
   // Note: In Vim, count for <C-d>/<C-u> SETS the scroll amount, not repeats
   else if (motion == "<C-d>") {
     int amount = hasCount ? count : navContext.scrollAmount;
-    pos.line = min(pos.line + amount, n - 1);
+    pos.line += min(amount, n - 1 - pos.line);
     if constexpr (VimOptions::startOfLine()) {
-      pos.setCol(VimCore::firstNonBlankColInLine(lines[pos.line]));
+      pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
       pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
     }
@@ -314,7 +314,7 @@ static void applyParsedMovementWithState(CursorPos& pos,
     int amount = hasCount ? count : navContext.scrollAmount;
     pos.line = max(pos.line - amount, 0);
     if constexpr (VimOptions::startOfLine()) {
-      pos.setCol(VimCore::firstNonBlankColInLine(lines[pos.line]));
+      pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
       pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
     }
@@ -332,7 +332,7 @@ static void applyParsedMovementWithState(CursorPos& pos,
       pos.line = min(pos.line + jump, n - 1);
     }
     if constexpr (VimOptions::startOfLine()) {
-      pos.setCol(VimCore::firstNonBlankColInLine(lines[pos.line]));
+      pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
       pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
     }
@@ -343,7 +343,7 @@ static void applyParsedMovementWithState(CursorPos& pos,
       pos.line = max(pos.line - jump, 0);
     }
     if constexpr (VimOptions::startOfLine()) {
-      pos.setCol(VimCore::firstNonBlankColInLine(lines[pos.line]));
+      pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
       pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
     }

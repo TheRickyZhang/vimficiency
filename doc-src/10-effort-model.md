@@ -27,8 +27,8 @@ require('vimficiency').setup({
     key_weight         = 1.0,   -- baseline per-keystroke cost
     same_finger_weight = 1.0,   -- penalty for two different keys on one finger
     same_key_weight    = 1.0,   -- penalty for the same key twice
-    alt_hand_weight    = 1.0,   -- bonus for alternating hands
-    good_roll_weight   = 1.0,   -- bonus for inward rolls
+    alt_hand_weight    = 0.0,   -- added cost for alternating hands
+    good_roll_weight   = 0.0,   -- added cost for inward rolls
     bad_roll_weight    = 1.0,   -- penalty for outward rolls
   },
 })
@@ -36,8 +36,9 @@ require('vimficiency').setup({
 
 ### Per-key base cost and finger/hand assignment (`keys`)
 
-Each of the 61 keys on the modeled layout has `{hand, finger, base_cost}`.
-Default is QWERTY; override specific keys to retune for your own layout.
+Each physical key has `{hand, finger, base_cost}`.
+The default layout is `UNIFORM`. Set `default_keyboard = 2` for QWERTY or
+`default_keyboard = 3` for Colemak-DH to use their finger assignments.
 (A fuller "layout file" API is planned — for now, override the key table
 entries directly by index.)
 
@@ -57,4 +58,4 @@ you reshape this curve.
 - When to reach for `count_penalty_overrides` vs. `weights`
 
 Until these are written, `:Vimfy config` is the authoritative surface, and
-the C++ source (`cpp/effort_model.*`) is the spec.
+the calculation lives in `src/Effort/RunningEffort.cpp`.

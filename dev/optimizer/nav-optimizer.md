@@ -23,7 +23,7 @@ search. Single-cursor is handled as a 1-cell interval.
 | `optimize(lines, initialPos, goalInterval, params, ..., bufferIndex, lineOffset)` | `CharInterval` | Same; reuses a pre-built `BufferIndex`. |
 | `optimize(lines, initialPos, goalPos, params, ...)` | `CursorPos` (single point) | Convenience wrapper that forwards to the range overload with `CharInterval(goalPos, goalPos)`. Every result lands at `goalPos`. |
 
-`NavOptimizerParams::maxResultsPerEndPos` caps results per landing position in `optimize`, keeping the cheapest; `NavFrontier` applies the same per-cell cap.
+`NavOptimizerParams::maxResultsPerEndPos` caps results per visible landing cell in `optimize`; `NavFrontier` applies the same per-cell cap. The search deduplicates intermediate states by line, column, and desired column so a later vertical motion can recover the desired column after crossing a short line.
 - `1` (default): one result per landing. For single-point goals, that means a single result.
 - To get distinct sequences to one goal (e.g. `G` and `3j` to the same line), set it to `maxResults`.
 
@@ -69,6 +69,6 @@ emitMotion(KSId::Dollar, {pos.line, dollarCol, TARGETCOL_EOL}, onStatic);
 ```
 
 ## Buffer Index
-- We first process the entire buffer once with word and paragraph motions (`LandingType`; as they aren't easily predictable) to determine where the "anchor" points are. Counted sentence motions are not indexed, because Vim's sentence scan is stateful.
+- Word motions share forward and backward landing positions. Paragraphs index VimCore's `}` and `{` landings separately because they stop on opposite ends of empty-line runs. Counted sentences use the stateful sentence scan.
 - Then, simulating {n}{motion} becomes finding the nth anchor from this position.
 - We use this to find the precise counts that will land us before/after our goal.

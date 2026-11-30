@@ -33,6 +33,11 @@ static const char* g_finger_names[] = {
 
 namespace {
 
+void stopSearches() {
+  cancelAnalyzeJobs();
+  closeExploreViewsAndJobs();
+}
+
 Proto textMessage(std::string text) {
   vf::Text msg;
   msg.set_text(std::move(text));
@@ -95,15 +100,18 @@ VFByteSlice vf_enums() {
 
 VFByteSlice vf_apply_config(const char* request, size_t request_len) {
   static std::string storage;
-  return guarded(storage, [&]() -> ProtoResult {
-    const auto applied = applyConfig(std::string_view(request, request_len));
+  return guardedRequest<vf::config::Config>(storage, request, request_len, [](const auto& config) -> ProtoResult {
+    const auto applied = applyConfig(config, stopSearches);
     if (!applied) return std::unexpected(applied.error());
     return proto(vf::Empty{});
   });
 }
 
 void vf_reset_config() {
-  noUnwind([] { resetConfig(); });
+  noUnwind([] {
+    stopSearches();
+    resetConfig();
+  });
 }
 
 VFByteSlice vf_get_warnings() {

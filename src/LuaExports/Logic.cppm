@@ -29,10 +29,25 @@ void encodeIndentOptions(Message& out, const IndentOptions& options) {
   out.set_shiftwidth(options.shiftwidth);
 }
 
-// Owning decode of a search request, so the value outlives the request bytes
-// on an async worker. `Request` is `vf.search.SearchRequest` (proto/search.proto).
 template <typename Request>
-Expected<SearchInputs> decodeSearchRequest(const Request& r) {
+Expected<SessionEnds> decodeSessionEnds(const Request& r) {
+  if (r.window_height() < 0 || r.scroll_amount() < 0)
+    return unexpectedError("window_height and scroll_amount must be non-negative");
+  auto indent = decodeIndentOptions(r);
+  if (!indent) return std::unexpected(indent.error());
+  return SessionEnds{
+      .startRow = r.start_row(), .startCol = r.start_col(),
+      .endRow = r.end_row(), .endCol = r.end_col(),
+      .windowHeight = r.window_height(), .scrollAmount = r.scroll_amount(), .indent = *indent,
+  };
+}
+
+// Owning decode of a search request, so the value outlives the request bytes
+// on an async worker. Analyze and Explore carry the same nested search message.
+template <typename Request>
+Expected<SearchInputs> decodeSearchRequest(const Request& request) {
+  if (request.deadline_ms() < 0) return unexpectedError("deadline_ms must be non-negative");
+  const auto& r = request.search();
   auto initialLines = payload::linesFrom(r.initial_lines());
   if (!initialLines) return std::unexpected(initialLines.error());
   auto goalLines = payload::linesFrom(r.goal_lines());
@@ -40,20 +55,12 @@ Expected<SearchInputs> decodeSearchRequest(const Request& r) {
   auto overrides = parseOverrides(r.optimizer_overrides());
   if (!overrides) return std::unexpected(overrides.error());
 
-  auto indent = decodeIndentOptions(r);
-  if (!indent) return std::unexpected(indent.error());
+  auto ends = decodeSessionEnds(r);
+  if (!ends) return std::unexpected(ends.error());
   SearchSlice slice;
   slice.initialLines = std::move(*initialLines);
   slice.goalLines = std::move(*goalLines);
-  slice.ends = SessionEnds{
-      .startRow = r.start_row(),
-      .startCol = r.start_col(),
-      .endRow = r.end_row(),
-      .endCol = r.end_col(),
-      .windowHeight = r.window_height(),
-      .scrollAmount = r.scroll_amount(),
-      .indent = *indent,
-  };
+  slice.ends = *ends;
   slice.hasLinesAbove = r.has_lines_above();
   slice.hasLinesBelow = r.has_lines_below();
   slice.userSeq = r.user_seq();

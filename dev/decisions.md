@@ -38,7 +38,7 @@ to deeper docs when needed.
 - Two linewise-promotion rules with different cursor handling:
   - **Exclusive-linewise** (`:help exclusive-linewise`, e.g. `d)` `d}` `db` when end at col 0 of another line): cursor goes to first non-blank regardless of `'startofline'`.
   - **Result-is-blank** (`op_delete` ops.c:741-757, e.g. `dge` when join would be blank): cursor honors `'startofline'`. With `nostartofline`, preserves targetCol.
-- In our resolvers: result-is-blank promotion in both `resolveBackwardInclusiveWordEndDeleteRange` (`dge`/`dgE`) and `resolveForwardInclusiveWordEndDeleteRange` (`de`/`dE`) uses `LinewiseDeleteCursorPolicy::LinewiseCommand`, which routes to `deleteLineRangeAndUpdatePos` — that function already branches on `VimOptions::startOfLine()`. Exclusive-linewise paths continue using `OperatorMotion` policy.
+- `resolveBlankLinePromotion` examines the entire surviving prefix and suffix, including protected text. A promoted word deletion uses `LinewiseDeleteCursorPolicy::LinewiseCommand`, so `deleteLineRangeAndUpdatePos` honors `VimOptions::startOfLine()`.
 - Trip wires: `VerifyWordOperator.WordOperatorMatchesOracle` (e.g. `dge` on `[" ", "", " ,"]` cursor (1, 0) — Vim lands at (0, 0), not (0, 1)). `TransformOptimizerGeneratedPropertyTest.MultiLineFullBufferChangeTopResultsReplay` (de from blank-line start over `["", "E", "      ^"]`: the OperatorMotion cursor placement at (0, 6) caused the optimizer to emit a downstream `d{` that no longer matched Neovim's cursor; LinewiseCommand keeps cursor at (0, 0) and the planner converges).
 
 ## Exclusive-linewise forward cursor on blank line honors `'nostartofline'`
@@ -61,14 +61,15 @@ to deeper docs when needed.
 - Vim's `op_delete` (ops.c:741-757) promotes a multi-line char-wise OP_DELETE to linewise when the join-result would be a blank line — i.e., `hasOnlyBlankPrefix(begin.line, begin.col) AND hasOnlyBlankSuffix(end.line, end.col)`. Without this promotion, you delete only a slice of two non-blank lines and the residual is a partially-blank line, which doesn't match Vim's user-visible behavior.
 - Two resolvers must apply this rule:
   - `exclusiveDeletePromotesToLinewise` — for `d)`/`d(`/`d}`/`d{` and similar exclusive motions.
-  - `resolveBackwardInclusiveWordEndDeleteRange` — for `dge`/`dgE`.
+  - `resolveBlankLinePromotion` for inclusive word-end deletions and word text objects.
 - Both were earlier using STRICTER ad-hoc checks (e.g. `end.col >= line.size()` or per-line "isBlankLine" combos) added as patches for specific test failures. Unified to Vim's actual rule.
 - Trip wire: `VerifySentenceCommands.SentenceCommandsMatchOracle` (d() and `TransformOptimizerGeneratedPropertyTest.MultiLineEmbeddedTopResultsReplay` (dgE).
 
-## J/gJ comment-leader stripping (NOT modeled)
-- `VimCore::joinLineRange` does not implement Vim's comment-leader stripping (the `'comments'` option + `formatoptions+=j` behavior that drops `#`/`%`/`>`/`*` etc. from the joined-from line). Faithful porting requires `get_leader_len`, `get_last_leader_offset`, `skip_comment`, and a `'comments'` format parser — ~300 lines plus configuration plumbing — and the gain for the optimizer is small (J/gJ is a minor emission strategy).
-- A naive "always strip these chars" version would silently strip when Vim wouldn't (Vim only strips when the joined-from line is also a comment, tracked via `prev_was_comment`), so it would introduce a new failure mode rather than reduce divergence.
-- `NeovimOracle` sets `comments=` (empty) so the test oracle agrees with our model. Real users with default `'comments'` and `formatoptions` may see optimizer-emitted J/gJ sequences that diverge from actual Vim output when the buffer joins onto a comment-leader line. Documented as a known gap; revisit if user feedback specifically calls it out.
+## J/gJ comment-leader stripping (deferred)
+
+- Both build profiles model joins with an empty `comments` option. `NeovimOracle` sets `comments=` to match.
+- On Neovim 0.12.6 and 0.13.0-dev-2206+gffbd283ed5 (`--headless -u NONE -i NONE -n`, `nojoinspaces`, `comments=b:#`), joining `# alpha` and `# beta` with `formatoptions=j` produced `# alpha beta` for both `J` and `gJ`. With `formatoptions=`, the results were `# alpha # beta` and `# alpha# beta`, respectively.
+- Revisit if captured sessions show this difference affecting recommendations. A faithful port would capture buffer-local `comments` and `formatoptions` and use the matching editor's C join logic, which checks the preceding line's comment context before stripping a leader.
 
 ## TRUE exclusive-linewise forward motion uses motion-endpoint curswant on shifted-in cursor
 - `:help exclusive-linewise` promotion (begin blank prefix + endAtLineStart or consumesBufferTail): Vim's motion sets curswant to the endpoint's column BEFORE the operator runs. Our optimizer collapses motion + operator into one apply, so we must explicitly propagate the motion-endpoint column to the post-delete cursor's `targetCol`.
@@ -80,7 +81,7 @@ to deeper docs when needed.
 - `Edit::applyEdit` previously took `std::string* lastEditCmd` holding a formatted text command like `"5de"`. On every `.`, it called `parseEdits(*lastEditCmd)` to split count and base again. The optimizer side already carried `(lastEditCount_, lastEditBase_)` as separate fields, so the two sides described the same concept in two incompatible shapes — and `formatCountedCommand` + `matchesCountedCmd` existed solely to bridge them via text.
 - Now there's one shape: `struct DotRepeat { std::string base; int count; }` in `EditInterpreter.cppm` (next to `ParsedEdit`). `applyEdit` takes `DotRepeat* lastEdit`; on `.`, it constructs `ParsedEdit{base, count}` directly via `asEdit()` — no parse round-trip. `TransformState`/`TransformPathStep` store a `DotRepeat lastEdit_`. `ChangeGoalHandler::isDotRepeat`, `SuffixCache::canUseDot`, `TransformTransitionDispatcher::continueWithEdit`, and `afterGoalCommand` all consume `DotRepeat` instead of `(int, string_view)` pairs.
 - `countedCommandString` (`SequenceBinding.cppm`, formerly `ChangeGoalHandler::formatCountedCommand`) stays — `SuffixCache::matchesCountedCmd` still compares against an existing text token inside the program. That's a text↔text comparison, not a parse round-trip.
-- Verified by `Verify_DotRepeat.cpp` (oracle-pinned `.` after each of `x/dw/dW/de/dE/db/dB/dge/dgE` + controlled motion).
+- The interpreter replay keeps the inserted keystrokes through Escape and reapplies them when the repeated command enters Insert. `Verify_DotRepeat.cpp` and `EditReplayTest.cpp` compare deletions, insertions, changes, and count overrides with Neovim.
 
 ## Composition join plan picks J vs gJ per group via match score
 - `computeJoinPlanForDiff` (`PlannedEditArtifacts.cpp`) used to hardcode `J` (addSpace=true) for every join in every partition group. For pure-newline-deletion goals (e.g. `["abc","def"] → ["abcdef"]`) this forced a residual edit to delete the inserted space — and on top of TransformOptimizer's start-position iteration skipping the diff's `(L, lineEnd)` slot, the plan settled on heavy `J + ciw` cleanup instead of a bare `gJ`.
@@ -120,7 +121,7 @@ to deeper docs when needed.
 
 ## Scroll commands: search `<C-d>`/`<C-u>` (oracle-exact), exclude `<C-f>`/`<C-b>` (viewport-dependent)
 - The NavOptimizer search emits only `<C-d>`/`<C-u>` (`MovementToSpec.cpp` `SCROLL_MOTIONS`). Their cursor lands at `min/max(cursor ± 'scroll', buffer-edge)` — a fixed offset independent of the window's topline — so they match Vim exactly. `Verify_ScrollMotions.cpp` oracle-fuzzes them (small buffers, counts, varying scroll) and passes.
-- Full-page scroll places the cursor relative to the window's **topline**, which the search model omits. The interpreter approximates `<C-f>`/`<C-b>` by a clamped jump of about one window height. Search excludes both commands. Play shows the observed cursor for captured scrolls.
+- Full-page scroll places the cursor relative to the window's **topline**, which the search model omits. The interpreter approximates `<C-f>`/`<C-b>` by a clamped jump of about one window height. Search excludes both commands. View shows the observed cursor for captured scrolls.
 - Why not model topline to make all four exact: `line('w0')` is already captured in Lua (`util.lua`) but intentionally not plumbed to `NavContext` (its `topRow`/`bottomRow` fields stay commented out). A nowrap topline port (`onepage`/`halfpage`/`update_topline`) is tractable, but Neovim's default `'wrap'` makes scroll operate on *screen* lines, requiring window width + `plines_win` (tabs, double-width, number/sign/fold columns) — effectively Vim's display engine, which contradicts the minimal-state design. Scroll suggestions are also low-value (any vertical jump has a view-independent alternative like `NG`/`Nj`), so the cost/benefit didn't justify it.
 - Oracle harness: `NeovimOracle::simulateScroll` sets window-local `'scroll'` (clamped to height in the lua) for one call; `windowHeight()` queries the real height. Headless nvim **can't resize its sole window** (`nvim_win_set_height` is a no-op there), so the property test uses the fixed headless height and mirrors it into `NavContext` rather than varying it. Trip wire: `Verify_ScrollMotions.ScrollMotionsMatchOracle`.
 - Migration note: this replaced the hand-written `CountedMiscMotions`/`ScrollMotions` unit tests (removed). `EXPLORABLE_MOTIONS` was found to be vestigial for search (only feeds `ALL_MOTIONS` parsing); doc corrected in `dev/core/keyboard.md`.
@@ -163,12 +164,12 @@ to deeper docs when needed.
 - Fixed on the way: the Guide sidebar was empty because `autogenerate: { directory: '.' }` never matched the glob loader's root-relative file paths. See `dev/web/how-it-works-site.md`.
 
 ## The user is costed by the keys pressed, the search runs on the keys that ran (2026-11-20)
-- Every atom carries `keys` (resolved, after mappings) and `typed` (pressed). Scoring costs `typed` and uses `keys` for the search bound. Play labels observed states with the resolved keys. The optimizer can compare the observed endpoints even when a plugin's key sequence underdescribes its edits.
+- Every atom carries `keys` (resolved, after mappings) and `typed` (pressed). Scoring and the user effort bound use `typed`. View labels each delivery with its captured presses when available. The optimizer compares the observed endpoints even when a plugin's key sequence underdescribes its edits.
 - Before this, `keys` did both jobs, so a two-key mapping was charged as its whole expansion and `j`→`gj` needed a costing special case.
 - A mapping that beats the optimizer's best is real, not an artifact; the normalized score is capped at 100.
 - `typed` comes from `vim.on_key` plus wrappers around `vim.fn.getchar`/`getcharstr` and the feedkeys functions (`logic::typedKeys` cancels keys plugins fed as typed). Neovim has no complete source: `on_key` skips `getchar()` input and CmdAtom `lhs` is a rebuilt label. An `lhs`-based merge was tried first and replaced: it guessed alignments and double counted which-key's re-fed keys. `dev/lua/atom-stream.md` has the measurements.
 - Wrapping global functions is deliberate: flash, mini.ai, mini.surround and which-key all look up `vim.fn.getcharstr` at call time.
-- Sequences shown to the user are still `keys`. The optimizer suggesting a user's own mappings stays open (`dev/architecture/todo.md` item 7).
+- View and the stats run preview fall back to resolved keys when pressed keys are unavailable. The optimizer suggesting a user's own mappings stays open (`dev/architecture/todo.md` item 7).
 
 ## Insert text is counted by the keys pressed in Insert mode (2026-11-22)
 - The command tables read commands from `keys`: it is the only stream with command structure, and it shares the optimizer's vocabulary. Inside an insert session `keys` also holds what mappings typed (autopairs runs `()<C-g>U<Left>` for `(`), which showed up as commands the user never pressed.
@@ -193,7 +194,7 @@ to deeper docs when needed.
 - Sessions and the journal each have their own score, command tables and optimizer times, one band of the stats page each. Sessions are the cases the user chose to look at, with real goal boundaries; the journal is everything typed, cut into fixed windows.
 - One command table over both was dropped. Shares are raw counts, so it was the journal's table in all but name, and the journal already holds the keys typed during a session, which it counted twice.
 - A page-level source selector was considered; both bands on one page, Sessions over Journal, was chosen instead.
-- The session log records no `query_size`, so only the journal's search times are bucketed by it.
+- Both sources group scores and search times by text change and unpadded query size.
 
 ## FFI boundary: protobuf both ways (2026-11-15)
 - Every request and result is a message from `src/LuaExports/proto/`; `Api.def` keeps one struct (`VFByteSlice`) and plain ints for ids. See `dev/lua/ffi-payloads.md`.

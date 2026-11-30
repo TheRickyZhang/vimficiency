@@ -38,13 +38,10 @@ CursorPos endpoint = VimCore::wordMotionEndpoint(
     cursor, lines, spec.target, spec.big, boundary);
 if (endpoint == POSITION_OUTSIDE_BOUNDARY) continue;
 
-// Text objects
-CharRange range = VimCore::wordTextObjectRange(
-    cursor, lines, VimCore::WordTextObjectKind::Inner, isBig, boundary);
-if (range.begin == POSITION_OUTSIDE_BOUNDARY ||
-    range.end == POSITION_OUTSIDE_BOUNDARY) continue;
 ```
 
+
+Word text objects use `currentWord`. Transform checks the resolved delete and change effects separately because delete can promote a multiline selection to linewise.
 
 | Motion Type | Boundary Check | Endpoint Function |
 |-------------|----------------|-------------------|

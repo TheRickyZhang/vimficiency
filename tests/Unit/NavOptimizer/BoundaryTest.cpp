@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 import std.compat;
+import vf.VimCore.VimOptions;
 import vf.tests.Unit.NavOptimizer.ManualTestHelpers;
 
 using namespace std;
@@ -186,6 +187,20 @@ TEST_F(NavBoundaryTest, SentenceParagraphCandidatesNeedContextBehindTopSliceEdge
   EXPECT_FALSE(hasStaticCandidate(candidates, "}"));
 }
 
+TEST_F(NavBoundaryTest, CountedParagraphMotionsDoNotTreatSliceEdgesAsFileEnds) {
+  const Lines full = {"above", "top", "a", "", "b", "", "c", "end", "below"};
+  const Lines slice(full.begin() + 1, full.end() - 1);
+  const NavBoundary embedded(full, {1, 0}, {7, 3});
+  const auto check = [&](CursorPos start, CursorPos goal, const string& seq) {
+    EXPECT_TRUE(hasCountedCandidate(collectCountedCandidates(slice, start, goal, {}),
+                                    seq, goal));
+    EXPECT_FALSE(hasCountedCandidate(collectCountedCandidates(slice, start, goal, embedded),
+                                     seq, goal));
+  };
+  check({1, 0}, {6, 2}, "3}");
+  check({5, 0}, {0, 0}, "3{");
+}
+
 TEST_F(NavBoundaryTest, LeftColOffset_FiltersPrefixPositions) {
   // NOTE: CursorPos-based column filtering was removed because it was ineffective
   // for motions that clamp to buffer edges (paragraph, sentence jumps).
@@ -274,3 +289,11 @@ TEST_F(NavBoundaryTest, IsPositionInBounds_WithColConstraints) {
 }
 
 }  // namespace
+
+TEST_F(NavBoundaryTest, JumpPreservesOrResetsDesiredColumnWithConfiguredStartOfLine) {
+  const Lines lines{"  alpha", "abc", "0123456789"};
+  const auto candidates = collectStaticCandidates(lines, {2, 7}, {0, 2}, {});
+  const auto jump = std::ranges::find(candidates, "gg", &StaticCandidate::sequence);
+  ASSERT_NE(jump, candidates.end());
+  EXPECT_EQ(jump->endpoint.targetCol, VimOptions::startOfLine() ? 2 : 7);
+}

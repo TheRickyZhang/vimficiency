@@ -1,0 +1,69 @@
+#include <gtest/gtest.h>
+
+import std.compat;
+import vf.Interpreter.EditInterpreter;
+import vf.tests.Utils.InterpreterModelReplay;
+import vf.tests.Utils.OracleReplay;
+
+using namespace std;
+
+TEST(EditReplayTest, WordObjectsMultiplyOperatorAndObjectCounts) {
+  const auto edits = Edit::parseEdits("2dawd2aw2d2awx");
+  ASSERT_TRUE(edits);
+  ASSERT_EQ(edits->size(), 4u);
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_EQ((*edits)[i].edit, "daw");
+    EXPECT_EQ((*edits)[i].rawCount(), i == 2 ? 4 : 2);
+  }
+  EXPECT_EQ(edits->back().edit, "x");
+
+  NeovimOracle oracle;
+  const Lines lines{"keep alpha-beta gamma delta after"};
+  for (string_view seq : {"2daw", "d2aw", "2d2aw", "2ciwX<Esc>", "c2aWX<Esc>", "2c2iWX<Esc>"}) {
+    OracleReplay::expectModelMatchesOracle(oracle, lines, {0, 7}, seq);
+  }
+}
+
+TEST(EditReplayTest, FindOperatorsConsumeTheTargetAndKeepTheFollowingCommand) {
+  const auto edits = Edit::parseEdits("2dfxdt<Space>cFxcT<x");
+  ASSERT_TRUE(edits);
+  ASSERT_EQ(edits->size(), 5u);
+  EXPECT_EQ((*edits)[0].rawCount(), 2);
+  EXPECT_EQ((*edits)[0].edit, "dfx");
+  EXPECT_EQ((*edits)[1].edit, "dt<Space>");
+  EXPECT_EQ((*edits)[2].edit, "cFx");
+  EXPECT_EQ((*edits)[3].edit, "cT<");
+  EXPECT_EQ((*edits)[4].edit, "x");
+
+  NeovimOracle oracle;
+  for (const string_view sequence : {"dfx", "2dfx", "dtxl", "$dFx", "$dTx", "df<Space>", "dfz"}) {
+    OracleReplay::expectModelMatchesOracle(oracle, {"abxcxd ef"}, {0, 0}, sequence);
+  }
+}
+
+TEST(EditReplayTest, DotReplaysTheCompletedInsert) {
+  NeovimOracle oracle;
+  for (const string_view sequence : {
+      "iXY<Esc>l.", "aZ<Esc>l.", "3iX<Esc>l.", "iX<Esc>l3.l.",
+      "cfxZ<Esc>l.", "sZ<Esc>l.", "xli<Esc>l.", "iAB<BS><Esc>l.",
+      "iA<CR>B<Esc>l.", "2oX<Esc>.", "2OX<Esc>.", "iX<Esc>lx."}) {
+    OracleReplay::expectModelMatchesOracle(oracle, {"abxcxd ef"}, {0, 0}, sequence);
+  }
+}
+
+TEST(EditReplayTest, FailedChangeFlushesOnlyTheCurrentInputBatch) {
+  NeovimOracle oracle;
+  const Lines lines{"abc"};
+  OracleReplay::expectModelMatchesOracle(oracle, lines, {0, 0}, "4cawX<Esc>");
+  const vector<vector<string>> cases{
+      {"4caw", "X<Esc>"}, {"4caw", "ix<Esc>"}, {"iQ<Esc>", "4cawX<Esc>", "."}};
+  for (const auto& actions : cases) {
+    SCOPED_TRACE(::testing::PrintToString(actions));
+    const auto model = applyUserActions(lines, {0, 0}, actions);
+    const auto actual = oracle.simulateTokens(lines, 0, 0, actions);
+    EXPECT_EQ(model.lines, actual.lines);
+    EXPECT_EQ(model.cursor.line, actual.row);
+    EXPECT_EQ(model.cursor.col, actual.col);
+    EXPECT_EQ(model.mode, actual.mode);
+  }
+}

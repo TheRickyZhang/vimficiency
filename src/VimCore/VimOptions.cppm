@@ -1,16 +1,13 @@
+module;
+#include "BuildConfig.h"
+
 export module vf.VimCore.VimOptions;
 
 import std.compat;
 
 export {
 
-// VimOptions.h - Compile-time options for Vim/Neovim behavior differences,
-// plus runtime-configurable shiftwidth.
-//
-// By default, vimficiency uses NEOVIM defaults (the modern sensible defaults).
-// Define VIMFICIENCY_LEGACY_VIM to use traditional Vim defaults instead.
-//
-// Key differences:
+// Build-time defaults. Captured buffer-local indent options override the autoindent default.
 //
 // | Option       | Neovim (default) | Vim (LEGACY_VIM)          |
 // |--------------|------------------|---------------------------|
@@ -29,27 +26,15 @@ export {
 namespace VimOptions {
 
 constexpr bool startOfLine() {
-#ifdef VIMFICIENCY_LEGACY_VIM
-    return true;
-#else
-    return false;
-#endif
+    return VIMF_LEGACY_VIM;
 }
 
 constexpr bool joinSpaces() {
-#ifdef VIMFICIENCY_LEGACY_VIM
-    return true;
-#else
-    return false;
-#endif
+    return VIMF_LEGACY_VIM;
 }
 
 constexpr bool autoindent() {
-#ifdef VIMFICIENCY_LEGACY_VIM
-    return false;
-#else
-    return true;
-#endif
+    return !VIMF_LEGACY_VIM;
 }
 
 // Shiftwidth: number of spaces per indent level.

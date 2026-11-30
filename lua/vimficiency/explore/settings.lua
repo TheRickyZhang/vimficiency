@@ -1,5 +1,6 @@
 local config           = require("vimficiency.config")
 local settings_profile = require("vimficiency.settings.profile")
+local optimizer = require("vimficiency.ffi.optimizer")
 
 local M = {}
 
@@ -8,16 +9,6 @@ M.EXPLORE_SCHEMA_VERSION = EXPLORE_SCHEMA_VERSION
 
 local DISPLAY_MODES = { "off", "highlight", "inplace", "above", "below" }
 local RECOMMENDATION_SORT_MODES = { "effort", "distance", "score" }
-
-local SHARED_OPTIMIZER_KEYS = {
-  maxResults = true,
-  maxNodesPopped = true,
-  exploreFactor = true,
-  effortWeight = true,
-  distanceWeight = true,
-  minPrefixCount = true,
-  maxPrefixCount = true,
-}
 
 ---@class VF.Explore.ViewSettingSpec
 ---@field key string
@@ -43,16 +34,34 @@ local VIEW_SETTINGS = {
   { key = "show_result_count",    type = "int",  label = "Results shown",
     default = 1,                  min = 0,
     max = function(a) return #a.header_rows.optimal end },
-  -- Wall-clock budget for the off-thread composition search at session open.
+  -- Wall-clock budget for opening or recalculating a plan.
   -- The worker returns best-so-far past this; 0 = run to the natural caps.
   -- Responsiveness comes from the search being off-thread, not from this bound.
-  { key = "compute_deadline_ms",  type = "int",  label = "Compute deadline (ms)",
+  { key = "compute_deadline_ms",  type = "int",  label = "Plan deadline (ms)",
     default = 2000,               min = 0, max = 60000 },
 }
 M.VIEW_SETTINGS = VIEW_SETTINGS
 
 local VIEW_SETTING_BY_KEY = {}
 for _, spec in ipairs(VIEW_SETTINGS) do VIEW_SETTING_BY_KEY[spec.key] = spec end
+
+local function valid_view_value(key, value)
+  local spec = VIEW_SETTING_BY_KEY[key]
+  if not spec then return false end
+  if spec.type == "bool" then return type(value) == "boolean" end
+  if spec.type == "enum" then return vim.tbl_contains(spec.values, value) end
+  return type(value) == "number" and value % 1 == 0 and value >= spec.min
+    and (type(spec.max) ~= "number" or value <= spec.max)
+end
+
+function M.validate_view_settings(view)
+  if type(view) ~= "table" then error("explore must be a table", 0) end
+  for key, value in pairs(view) do
+    if not valid_view_value(key, value) then
+      error("invalid Explore setting explore." .. tostring(key) .. ": " .. vim.inspect(value), 0)
+    end
+  end
+end
 
 -- LSP-only mirror of VIEW_SETTINGS; the runtime table isn't introspectable.
 ---@class VF.Explore.ViewSettings
@@ -91,13 +100,15 @@ function M.load_saved_settings(data)
   for _, scope in ipairs({ "shared", "nav", "transform", "composition" }) do
     if type(data[scope]) == "table" then
       for k, val in pairs(data[scope]) do
-        out[scope][k] = val
+        if not optimizer.validate_optimizer_overrides(scope, { [k] = val }) then
+          out[scope][k] = val
+        end
       end
     end
   end
   if type(data.view) == "table" then
     for k, val in pairs(data.view) do
-      if VIEW_SETTING_BY_KEY[k] ~= nil then out.view[k] = val end
+      if valid_view_value(k, val) then out.view[k] = val end
     end
   end
   return out
@@ -132,7 +143,6 @@ function M.resolve_param(key, scope)
   local store = M.settings_store()
   local scoped = store[scope][key]
   if scoped ~= nil then return scoped end
-  if not SHARED_OPTIMIZER_KEYS[key] then return nil end
   return store.shared[key]
 end
 
@@ -141,8 +151,11 @@ end
 ---@param key string
 ---@param value any
 function M.update_setting(a, section, key, value)
-  if section == "view" and VIEW_SETTING_BY_KEY[key] == nil then
-    error("vimfy explore: unknown view-section key '" .. tostring(key) .. "'", 0)
+  if section == "view" then
+    M.validate_view_settings({ [key] = value })
+  else
+    local err = optimizer.validate_optimizer_overrides(section, { [key] = value })
+    if err then error(err, 0) end
   end
   local store = M.settings_store()
   store[section][key] = value

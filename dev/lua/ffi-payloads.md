@@ -32,7 +32,7 @@ return core.call(lib.vf_build_search_request, "vf.search.BuildSearchRequest",
   vim.tbl_extend("error", span, {
     padding = padding,
     max_search_lines = max_search_lines,
-  }), "vf.search.SearchRequest")
+  }), "vf.search.BuildSearchResult")
 ```
 
 `core.call` encodes the table, calls the export, and unwraps the result. The
@@ -47,8 +47,10 @@ Always encode through `core.encode` or `core.call`.
 An unset field arrives as its default. Use `optional` in the schema when C++
 must tell unset from zero (`vf.config.Config`, `last_key_time_ns`).
 
-C++ parses with `guardedRequest<Message>(storage, request, request_len, body)`,
-which hands `body` the parsed message and turns a parse failure into an error.
+`guardedRequest<Message>` checks the byte span before protobuf parses it and
+passes the decoded message to the export. Stats exports use the same span
+check before handing bytes to the storage decoder. Analyze and Explore share
+`decodeSearchRequest` so malformed search settings fail before a worker starts.
 
 `optimizer_overrides` is the one text field (`scope:key=value` lines, parsed
 in the core).

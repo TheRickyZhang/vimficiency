@@ -66,6 +66,7 @@ struct Event {
   // CmdAtom's `type`; empty in journals older than it.
   std::string atomKind;
   std::string typed;
+  std::vector<uint32_t> foldOffsets;
   // Of `typed`, the keys read in Insert mode; unknown in journals older than it.
   std::string typedInsert;
   bool typedInsertKnown = false;
@@ -79,11 +80,13 @@ class Replay {
 public:
   inline explicit Replay(std::string_view bytes) : rest(bytes) {}
 
-  // False at the end of the journal.
+  // False at EOF or the first unreadable record, which stays in remainingBytes().
   bool next(Event& out);
+  inline size_t remainingBytes() const { return rest.size(); }
 
 private:
   std::string_view rest;
+  bool started = false;
   std::unordered_map<int, BufferText> buffers;
   int versions = 0;
   int atoms = 0;

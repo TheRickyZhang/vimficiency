@@ -19,6 +19,7 @@ function M.search_request(result, source_win, optimizer_overrides)
     scroll_amount = v.nvim_get_option_value("scroll", { win = source_win }),
     indent = result.indent or require("vimficiency.indent").capture(v.nvim_win_get_buf(source_win)),
     user_seq = result.user_seq,
+    user_typed = result.user_typed or result.user_seq,
     optimizer_overrides = optimizer_overrides,
   }
 end

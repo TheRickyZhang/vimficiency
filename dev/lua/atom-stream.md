@@ -74,7 +74,7 @@ A Lua Insert-mode mapping that inserts through the API (nvim-ts-autotag's `>`)
 leaves its text out of a non-nil `keys`, so the atom is recorded, not lossy,
 but capture still observes the edit. A nested `:normal!` in an Insert mapping can also
 truncate both `keys` and `lhs`. Capture keeps the event and the observed result.
-Play renders the observed text and cursor at each delivery boundary.
+View renders the observed text and cursor at each delivery boundary.
 
 `skip` is a measured no-effect fact, not a tolerance: it is what lets `:w`,
 `:noh`, and `:Vimfy` commands pass through a live session. An `abort` leaves
@@ -89,8 +89,8 @@ named-session listener surfaces it in the drop notice.
 ## Pressed keys
 
 `atom.typed` is what the user physically pressed for the atom, where
-`atom.keys` labels what ran. Scoring uses `typed` for the user's effort and
-`keys` for the search bound. Play uses the recorded states (`dev/decisions.md`).
+`atom.keys` labels what ran. Scoring uses `typed` for both the user's effort and
+the search bound. View uses the recorded states (`dev/decisions.md`).
 
 Neovim has no single source of them (measured on 0.13-dev-2069).
 `vim.on_key`'s `typed` is exact for every key the main loop reads, but skips
@@ -143,8 +143,10 @@ Known gaps, all Neovim's:
 - A burst is delivered after all its keys were read, so its first atom carries
   the whole burst and the rest carry `""`. With a key held down, a key can also
   be read while the previous atoms are still being delivered and land one atom
-  early. Totals are conserved, so sum `typed` over a run; never compare it atom
-  by atom.
+  early. A skipped atom can therefore carry a recorded command's presses. The
+  journal sampler and live session listeners recover them when a skip with empty `keys` carries exactly
+  the next command's keys in the same tick and that command has empty `typed`.
+  The recovered presses carry their Insert folds. Other ambiguous presses on skipped atoms remain outside the score.
 - An expr mapping that calls `getchar()` gets no `typed` from `on_key`, so its
   own keys are lost (mini.ai's `i` without which-key in front: `yiw` records
   `yw`). Neovim clears `on_key`'s buffer inside the nested `getchar()`.
@@ -173,18 +175,22 @@ record is finished, undoing at most one delta per atom in the ring.
 
 The ring trims that history to the buffer's oldest active session, including
 Mark and Watch. Each delta keeps the old lines for Recall and the new lines
-for Play. An atom that edits two distant places stores every
+for View. An atom that edits two distant places stores every
 line between them.
 
 A pending range that disagrees with the buffer's line count is replaced by the
 whole buffer. Deleting every line is the known case: Neovim reports zero lines
 left while the buffer shows one empty line.
 
-Records and the mark are per buffer: an atom extends only the records of its
-own buffer, and an abort reseeds the mark from the post-abort state so the next
-record starts at the next full burst. A reload or unload drops active Recall
-windows. Mark and Watch retain their earlier observations and pick up the
-replacement text at the next mark.
+Each buffer holds a forward chain of atoms. Active Recall records point to
+their first atom and read through the current tail when the search starts.
+An abort reseeds the mark from the post-abort state so the next
+record starts at the next full burst. If a recordable or aborting atom arrives
+without a live window, Recall drops the buffer's active records and predecessor.
+The next live burst seeds a new mark. When two windows still show the same
+buffer, Neovim reports the delivery window for the whole burst. A reload or
+unload also drops active Recall windows. Mark and Watch retain their earlier
+observations and pick up the replacement text at the next mark.
 
 Recall aliases inside one burst start at its shared predecessor and include
 all its commands. The first burst in a buffer seeds that predecessor for the
@@ -299,19 +305,23 @@ completed by `stampSampleParams` (`src/Storage/Samples.cppm`): the stamp of
 that when sample contents change meaning, so older files are redone. The sampler
 recomputes a file that is not current. `:Vimfy stats` reads samples through
 `vf_stats_summary` and `vf_stats_runs` (`src/Stats/`), which skip such files
-until then, so two scorings never mix. It also reports the journal bytes the current samples cover,
-shown as progress.
+until then, so two scorings never mix. The sampler appends intermediate
+`journal_size` records after scoring all windows from a replay event. While
+scoring, the visible Stats tab reads coverage once a second and refreshes the
+full summary on completion.
 
 The library keeps every samples file it has read in memory, as `Stats::Run`s
 (`src/Stats/JournalRuns.cppm`), and parses only what was appended since; a file
 that shrank or no longer starts with the same record is read again.
 
 Rollup takes an exclusive lock on the journal. An open writer holds a shared
-lock until close. Once the journal has been idle for `journal.keep_days` and
-its samples cover it under the current params, the sampler reduces them per
+lock until close. Samples cover bytes through the last readable record.
+Once the journal has been idle for `journal.keep_days` and
+its samples cover the whole file under the current params, the sampler reduces them per
 local day, window size, nav/edit and outcome (`Stats::RunTotals`,
-`src/Stats/Rollup.cppm`) into a `vf.journal.Rollup` appended to `rollup.vfr`,
-then the journal and its samples are deleted. Rollups merge exactly, so the
+`src/Stats/Rollup.cppm`) into a `vf.journal.Rollup`. The sampler trims an
+incomplete final frame from `rollup.vfr` under the sampler lock, appends
+the rollup and flushes it before deleting the journal and its samples. Rollups merge exactly, so the
 summary feeds them and samples through one reduction. They keep the params they
 were scored under and are never rescored: the stats count them under any params
 unless `current_only`, which counts other params' rollups in `hidden_runs`.

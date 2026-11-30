@@ -10,12 +10,20 @@ local M = {}
 ---@field on_insert_enter fun()
 ---@field on_insert_text_changed fun()
 ---@field on_scroll fun()
+---@field on_leave fun()
 
 --- Registers interactive handlers in the view's augroup.
 ---@param view VF.Explore.Active
 ---@param scratch_buf integer
 ---@param handlers VF.Explore.AutocmdHandlers
 function M.install(view, scratch_buf, handlers)
+  v.nvim_create_autocmd({ "WinLeave", "BufLeave" }, {
+    group = view.augroup,
+    buffer = scratch_buf,
+    callback = util.entry(function()
+      if v.nvim_get_current_win() == view.scratch.win then handlers.on_leave() end
+    end),
+  })
   v.nvim_create_autocmd("CursorMoved", {
     group = view.augroup,
     buffer = scratch_buf,
@@ -41,13 +49,15 @@ function M.install(view, scratch_buf, handlers)
     callback = util.entry(handlers.on_insert_text_changed),
     desc = "vimfy explore: live-refresh insert remaining",
   })
-  -- WinScrolled / WinResized fire for any window in the tab; filter to
-  -- the scratch window so the header only re-pins when relevant.
-  v.nvim_create_autocmd({ "WinScrolled", "WinResized", "VimResized" }, {
+  -- WinScrolled includes resizes and batches changes for multiple windows.
+  v.nvim_create_autocmd("WinScrolled", {
     group = view.augroup,
     callback = util.entry(function()
-      if not v.nvim_win_is_valid(view.scratch.win) then return end
-      handlers.on_scroll()
+      local win = view.scratch.win
+      if vim.v.event[tostring(win)] and v.nvim_win_is_valid(win)
+          and v.nvim_win_get_buf(win) == scratch_buf then
+        handlers.on_scroll()
+      end
     end),
     desc = "vimfy explore: re-pin header virt_lines on scroll/resize",
   })

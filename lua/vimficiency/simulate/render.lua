@@ -4,6 +4,7 @@ local max = math.max
 local min = math.min
 
 local chunks_util = require("vimficiency.ui.chunks")
+local ffi_display = require("vimficiency.ffi.display")
 local highlights = require("vimficiency.ui.highlights")
 local pool_mod = require("vimficiency.simulate.pool")
 local sequence_display = require("vimficiency.ui.sequence_display")
@@ -58,8 +59,9 @@ end
 
 ---@param ctx table
 ---@param entry VF.Replay.Window
+---@param height integer
 ---@return table[]?
-local function build_virt_lines(ctx, entry)
+local function header_rows(ctx, entry, height, insert_labels)
   local snap = M.current_snap(ctx, entry)
   if not snap then return nil end
 
@@ -74,6 +76,7 @@ local function build_virt_lines(ctx, entry)
       and ctx.state.global_step
       or nil
   local display_lines = sequence_display.chunked_lines_for_tokens(tokens, {
+    insert_labels = insert_labels,
     highlight_index = highlight_index,
     highlight_group = highlights.REPLAY_CURRENT,
   })
@@ -85,6 +88,10 @@ local function build_virt_lines(ctx, entry)
     { header_label(ctx, entry), label_hl },
     { string.format("%s %d/%d", entry.is_user and "Recorded" or "Simulated", local_step, #tokens), "Comment" },
   }
+  local command_count = tokens[local_step] and tokens[local_step].command_count
+  if command_count and command_count > 1 then
+    info_row[#info_row + 1] = { string.format(" · %d commands", command_count), "Comment" }
+  end
   if is_active and not entry.is_user
      and entry.default_rank and entry.seq_idx ~= entry.default_rank then
     info_row[#info_row + 1] = {
@@ -93,21 +100,21 @@ local function build_virt_lines(ctx, entry)
     }
   end
 
-  local virt_lines = {
-    { { "", "Normal" } },
+  local rows = {
     info_row,
     {
       { "Mode ", "Comment" },
       { mode_label(snap.mode), "Normal" },
     },
   }
+  if height >= 6 then table.insert(rows, 1, { { "", "Normal" } }) end
   local last = tokens[#tokens]
   if last and last.error then
     local label = "Replay unavailable · " .. last.error
-    vim.list_extend(virt_lines, wrap_chunks({ { label, "WarningMsg" } }, width))
+    vim.list_extend(rows, wrap_chunks({ { label, "WarningMsg" } }, width))
   end
   if pool_entry.cost then
-    virt_lines[#virt_lines + 1] = {
+    rows[#rows + 1] = {
       { "Cost ", "Comment" },
       { pool_entry.cost, "Normal" },
     }
@@ -115,68 +122,110 @@ local function build_virt_lines(ctx, entry)
 
   local seq_label = "Sequence "
   local seq_indent = string.rep(" ", #seq_label)
-  local emitted_first = false
+  local sequence = {}
+  local active = 1
   for _, line_chunks in ipairs(display_lines) do
     local wrapped = wrap_chunks(line_chunks, max(1, width - #seq_label))
     for _, chunks in ipairs(wrapped) do
-      local prefix = emitted_first
-        and { seq_indent, "Normal" }
-        or { seq_label, "Comment" }
-      virt_lines[#virt_lines + 1] = vim.list_extend({ prefix }, chunks)
-      emitted_first = true
+      sequence[#sequence + 1] = chunks
+      for _, chunk in ipairs(chunks) do
+        if chunk[2] == highlights.REPLAY_CURRENT then active = #sequence end
+      end
     end
   end
-  virt_lines[#virt_lines + 1] = { { "", "Normal" } }
-
-  return virt_lines
+  -- Open legends stack, each under its title, and scroll together.
+  local legend = {}
+  local function add_legend(title, spans, label_of, text_of)
+    if #spans == 0 then return end
+    legend[#legend + 1] = { { title, "Comment" } }
+    for _, span in ipairs(spans) do
+      vim.list_extend(legend, wrap_chunks({ { label_of(span), "Special" }, { "  " .. text_of(span), "Normal" } }, width))
+    end
+  end
+  if ctx.state.insert_legend then
+    add_legend("Insert legend:", pool_entry.inserts or {},
+      function(span) return insert_labels[span.text] end, function(span) return span.text end)
+  end
+  if ctx.state.fold_legend then
+    add_legend("Fold legend:", pool_entry.folds or {}, function(span) return span.fold end,
+      function(span) return ffi_display.sequence_display_typed_text(span.text, true) end)
+  end
+  local available = max(1, height - #rows - 2)
+  -- The sequence keeps the rows it wraps to; the legends scroll in what is left, at least a title and one row.
+  local legend_height = min(#legend, max(min(2, available - 1), available - #sequence))
+  local visible = max(1, available - legend_height)
+  local first = max(1, active - visible + 1)
+  for i = first, min(#sequence, first + visible - 1) do
+    local prefix = i == first and { seq_label, "Comment" } or { seq_indent, "Normal" }
+    rows[#rows + 1] = vim.list_extend({ prefix }, sequence[i])
+  end
+  if legend_height > 0 then
+    ctx.state.legend_max_offset = max(ctx.state.legend_max_offset, #legend - legend_height)
+    local offset = min(ctx.state.legend_offset, #legend - legend_height)
+    for i = offset + 1, offset + legend_height do rows[#rows + 1] = legend[i] end
+  end
+  rows[#rows + 1] = { { "", "Normal" } }
+  return rows
 end
 
 ---@param entry VF.Replay.Window
----@param virt_lines table[]?
+---@param rows table[]
 ---@param target_height integer
-local function apply_virt_lines(entry, virt_lines, target_height)
-  if not virt_lines then return end
-
-  while #virt_lines < target_height - 1 do
-    virt_lines[#virt_lines + 1] = { { "", "Normal" } }
+local function draw_header(entry, rows, target_height)
+  local win = assert(entry.header_win)
+  if v.nvim_win_get_height(win) ~= target_height then v.nvim_win_resize(win, -1, target_height) end
+  local buf = v.nvim_win_get_buf(win)
+  local lines = {}
+  for i = 1, target_height do lines[i] = "" end
+  v.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  v.nvim_buf_clear_namespace(buf, cursor_ns, 0, -1)
+  if target_height >= 4 then
+    rows[target_height] = { { string.rep("─", v.nvim_win_get_width(win)), "Comment" } }
   end
-
-  local width = max(8, v.nvim_win_get_width(entry.win))
-  virt_lines[#virt_lines + 1] = { { string.rep("─", width), "Comment" } }
-
-  v.nvim_buf_set_extmark(entry.buf, cursor_ns, 0, 0, {
-    virt_lines = virt_lines,
-    virt_lines_above = true,
-    virt_lines_leftcol = true,
-    priority = 2000,
-  })
-
-  v.nvim_win_call(entry.win, function()
-    local view = vim.fn.winsaveview()
-    view.topline = 1
-    view.topfill = #virt_lines
-    vim.fn.winrestview(view)
-  end)
+  for i = 1, target_height do
+    if rows[i] then
+      v.nvim_buf_set_extmark(buf, cursor_ns, i - 1, 0, { virt_text = rows[i], virt_text_win_col = 0 })
+    end
+  end
 end
 
 ---@param ctx table
 function M.update_cursor_highlights(ctx)
+  local shown, seen = {}, {}
+  local focus = ctx.get_focus_state()
+  local function compare(window)
+    local entry = ctx.pool_entry_for(window)
+    if not entry or seen[entry] then return end
+    seen[entry] = true
+    shown[#shown + 1] = entry
+  end
+  if focus then
+    for i, window in ipairs(focus.saved_entries) do
+      if i ~= focus.focused_idx then compare(window) end
+    end
+  end
+  for _, window in ipairs(ctx.state.windows) do compare(window) end
+  local labels = pool_mod.insert_labels(shown)
+
+  ctx.state.legend_max_offset = 0
   local cached = {}
   local max_content = 0
   for i, entry in ipairs(ctx.state.windows) do
-    if v.nvim_win_is_valid(entry.win) and v.nvim_buf_is_valid(entry.buf) then
-      cached[i] = build_virt_lines(ctx, entry)
-      if cached[i] then
-        max_content = max(max_content, #cached[i])
-      end
+    if entry.header_win and v.nvim_win_is_valid(entry.header_win) and v.nvim_win_is_valid(entry.win) then
+      local height = v.nvim_win_get_height(entry.header_win) + v.nvim_win_get_height(entry.win)
+      local limit = max(1, height - max(3, math.floor(height / 3)))
+      local rows = header_rows(ctx, entry, limit, labels) or {}
+      cached[i] = { rows = rows, limit = limit }
+      max_content = max(max_content, #rows)
     end
   end
+  ctx.state.legend_offset = min(ctx.state.legend_offset, ctx.state.legend_max_offset)
   local target_height = max_content + 1
 
   for i, entry in ipairs(ctx.state.windows) do
     if v.nvim_win_is_valid(entry.win) and v.nvim_buf_is_valid(entry.buf) then
       v.nvim_buf_clear_namespace(entry.buf, cursor_ns, 0, -1)
-      apply_virt_lines(entry, cached[i], target_height)
+      if cached[i] then draw_header(entry, cached[i].rows, min(target_height, cached[i].limit)) end
 
       local snap = M.current_snap(ctx, entry)
       local hl = snap and mode_hl(snap.mode) or highlights.REPLAY_CURSOR
@@ -234,7 +283,7 @@ function M.create_status_bar(ctx)
   local buf = v.nvim_create_buf(false, true)
   v.nvim_set_option_value("buftype", "nofile", { buf = buf })
   v.nvim_set_option_value("bufhidden", "wipe", { buf = buf })
-  v.nvim_win_set_buf(win, buf)
+  ui_windows.show_buffer(win, buf)
 
   ui_windows.configure_scratch_window(win, {
     winfixheight = true,

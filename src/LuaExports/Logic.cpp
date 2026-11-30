@@ -101,7 +101,7 @@ int manualEvictReason(
     int64_t nowNs,
     int maxSearchLines,
     int manualIdleTimeoutSeconds) {
-  if (abs(cursorRow - startRow) + 1 > maxSearchLines) {
+  if (abs(int64_t(cursorRow) - startRow) >= maxSearchLines) {
     return MANUAL_EVICT_DRIFT;
   }
   if (hasLastKey && nowNs - lastKeyTimeNs > manualIdleTimeoutSeconds * 1000000000LL) {

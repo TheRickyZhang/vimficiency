@@ -178,6 +178,10 @@ struct ResolvedDeleteRange {
   }
 };
 
+bool preservesEditBoundary(const ResolvedDeleteRange& resolved, const Lines& lines,
+                           int leftColOffset, int rightColOffset);
+ResolvedDeleteRange resolveBlankLinePromotion(CharRange range, const Lines& lines);
+
 // Resolve a raw exclusive [begin, end) range into an explicit characterwise
 // CharRange or linewise LineRange. For change-like operators, handle their
 // linewise replacement case before calling this with `allowLinewise=false`.
@@ -319,46 +323,6 @@ inline ResolvedDeleteRange resolveBackwardExclusiveWordDeleteRange(
       contentStartCol);
 }
 
-inline ResolvedDeleteRange resolveForwardInclusiveWordEndDeleteRange(
-    CharRange range, const Lines& lines, int contentStartCol = 0) {
-  range.normalize();
-  if (range.begin.line < range.end.line &&
-      hasOnlyBlankPrefix(lines[range.begin.line], range.begin.col,
-                         range.begin.line == 0 ? contentStartCol : 0) &&
-      hasOnlyBlankSuffix(lines[range.end.line], range.end.col)) {
-    // op_delete result-is-blank promotion. Cursor honors `'nostartofline'` —
-    // see resolveBackwardInclusiveWordEndDeleteRange and dev/decisions.md.
-    return ResolvedDeleteRange::linewise(
-        LineRange(range.begin.line, range.end.line + 1),
-        LinewiseDeleteCursorPolicy::LinewiseCommand,
-        range.begin);
-  }
-
-  return ResolvedDeleteRange::characterwise(range);
-}
-
-inline ResolvedDeleteRange resolveBackwardInclusiveWordEndDeleteRange(
-    const CursorPos& endpoint, const CursorPos& cursor, const Lines& lines) {
-  // Multi-line inclusive delete where the JOIN-RESULT is a blank line:
-  // prefix on begin's line (cols [0, begin.col)) and suffix on end's line
-  // (cols [end.col, EOL)) are all whitespace. Vim's op_delete result-is-blank
-  // promotion (ops.c:741-757). Vim's `beginline(BL_WHITE)` here is overridden
-  // by `'nostartofline'` (Neovim default) for the `d` operator — cursor keeps
-  // the same column rather than jumping to first non-blank. Use the
-  // LinewiseCommand cursor policy (which preserves targetCol) to match.
-  CharRange range(endpoint, VimCore::onePastOnSameLine(lines, cursor));
-  if (range.begin.line < range.end.line &&
-      hasOnlyBlankPrefix(lines[range.begin.line], range.begin.col) &&
-      hasOnlyBlankSuffix(lines[range.end.line], range.end.col)) {
-    return ResolvedDeleteRange::linewise(
-        LineRange(range.begin.line, range.end.line + 1),
-        LinewiseDeleteCursorPolicy::LinewiseCommand,
-        range.begin);
-  }
-
-  return ResolvedDeleteRange::characterwise(range);
-}
-
 // Single entry point for resolving a word-operator + motion delete
 // (dw/dW/de/dE/db/dB/dge/dgE). Internally applies the Vim quirks that vary by
 // motion shape — forward vs backward, inclusive vs exclusive — and returns a
@@ -382,16 +346,14 @@ inline ResolvedDeleteRange resolveWordOperatorMotion(
   };
   switch (target) {
     case WordOperatorTarget::DeleteToWordEnd:
-      // begin == cursor for forward motions.
-      return resolveForwardInclusiveWordEndDeleteRange(
-          motionRange, lines, contentStartFor(motionRange.begin.line));
+      return resolveBlankLinePromotion(motionRange, lines);
     case WordOperatorTarget::DeleteBackToWordBegin:
       // Cursor.line's content start drives the cursor.col threshold.
       return resolveBackwardExclusiveWordDeleteRange(
           motionRange.begin, cursor, lines, contentStartFor(cursor.line));
     case WordOperatorTarget::DeleteBackToWordEnd:
-      return resolveBackwardInclusiveWordEndDeleteRange(
-          motionRange.begin, cursor, lines);
+      return resolveBlankLinePromotion(
+          CharRange(motionRange.begin, VimCore::onePastOnSameLine(lines, cursor)), lines);
     case WordOperatorTarget::DeleteToNextWord:
       if (motionRange.end.line > cursor.line && !lines[cursor.line].empty()) {
         return ResolvedDeleteRange::characterwise(

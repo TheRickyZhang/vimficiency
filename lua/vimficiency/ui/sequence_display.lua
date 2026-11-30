@@ -30,10 +30,10 @@ local function join_token_chunks(tokens, tokenize)
   local chunks = {}
   for i, token in ipairs(tokens) do
     local prev = tokens[i - 1]
-    if tokenize and i > 1 and not (prev.kind == "typed" and token.kind == "typed") then
+    if tokenize and i > 1 and not token.join_previous and not (prev.kind == "typed" and token.kind == "typed") then
       chunks[#chunks + 1] = { " ", "Normal" }
     end
-    chunks[#chunks + 1] = { token.text, token.hl or "Normal" }
+    vim.list_extend(chunks, token.chunks)
   end
   return chunks
 end
@@ -118,7 +118,7 @@ function M.result_message(title, result, opts)
 end
 
 ---@param tokens VF.Sequence.Token[]
----@param opts { tokenize?: boolean, sectionize?: boolean, highlight_index?: integer, highlight_group?: string }?
+---@param opts { tokenize?: boolean, sectionize?: boolean, highlight_index?: integer, highlight_group?: string, insert_labels?: table<string,string> }?
 ---@return table[][]
 function M.chunked_lines_for_tokens(tokens, opts)
   local resolved = resolved_opts(opts)
@@ -131,17 +131,44 @@ function M.chunked_lines_for_tokens(tokens, opts)
   local display_tokens = {}
   for i, token in ipairs(tokens) do
     local index = token.index or i
-    display_tokens[#display_tokens + 1] = {
-      text = display_token_text(token),
-      kind = token.kind,
-      index = index,
-      hl = opts.highlight_index == index
-        and (opts.highlight_group or "Visual")
-        or "Normal",
-    }
+    local active = opts.highlight_index == index and (opts.highlight_group or "Visual")
+    for j, segment in ipairs(token.recorded_parts or token.parts or { token }) do
+      local chunks = {}
+      if opts.insert_labels and segment.insert_parts and #segment.insert_parts > 0 then
+        for _, span in ipairs(segment.insert_parts) do
+          local label = opts.insert_labels[span.text]
+          if span.fold then
+            chunks[#chunks + 1] = { span.fold, active or "Special" }
+          elseif span.literal and label then
+            chunks[#chunks + 1] = { label, active or "Special" }
+          elseif span.literal then
+            chunks[#chunks + 1] = { ffi_display.sequence_display_typed_text(span.text, false), active or "Normal" }
+          else
+            chunks[#chunks + 1] = { ffi_display.sequence_display_key_notation(span.text), active or "Normal" }
+          end
+        end
+      else
+        chunks[#chunks + 1] = { display_token_text(segment), active or "Normal" }
+      end
+      display_tokens[#display_tokens + 1] = {
+        kind = segment.kind, chunks = chunks, join_previous = token.kind == "recorded" and j > 1,
+      }
+    end
   end
 
   return chunked_token_lines(display_tokens, resolved.tokenize, resolved.sectionize)
+end
+
+--- `tokens` on one line.
+---@param tokens VF.Sequence.Token[]
+---@param insert_labels table<string, string>
+---@return string
+function M.inline_for_tokens(tokens, insert_labels)
+  local text = {}
+  for _, chunk in ipairs(M.chunked_lines_for_tokens(tokens, { insert_labels = insert_labels, sectionize = false })[1]) do
+    text[#text + 1] = chunk[1]
+  end
+  return table.concat(text)
 end
 
 ---@param text string

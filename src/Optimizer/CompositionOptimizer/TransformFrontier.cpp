@@ -1,4 +1,4 @@
-module vf.Optimizer.TransformOptimizer.TransformFrontier;
+module vf.Optimizer.CompositionOptimizer.TransformFrontier;
 
 import std.compat;
 import vf.Optimizer.CompositionOptimizer.CompositionStrategies;
@@ -7,8 +7,6 @@ import vf.Optimizer.TransformOptimizer.ChangeGoalHandler;
 import vf.Optimizer.TransformOptimizer.TransformExplorer;
 import vf.Optimizer.TransformOptimizer.TransformOptimizerParams;
 import vf.Optimizer.TransformOptimizer.TransformState;
-import vf.Types.BracketFlags;
-import vf.Types.QuoteFlags;
 import vf.Utils.Debug;
 import vf.VimCore.VimCore;
 
@@ -46,19 +44,6 @@ void appendInsertionStrategy(
   if (beginCol < 0 || endCol <= beginCol) return;
   if (!cursorInInsertionRange(cursor, targetLine, beginCol, endCol)) return;
   emitter.emit(tokenSequence, landingPos, distance);
-}
-
-// Activation gate: the cursor must sit on a deleted line with another deleted
-// line below it. The progress/fencepost lane split lives in emitProgressJoin.
-void emitJoinFirstAction(
-    const TransformFrontierQuery& query,
-    SuggestionEmitter& emitter) {
-  Lines deleted = query.diff.deletedLines();
-  int localLine = query.cursor.line - query.diff.beginPos.line;
-  if (localLine < 0 || localLine + 1 >= static_cast<int>(deleted.size())) {
-    return;
-  }
-  emitProgressJoin(query.lines, query.cursor, query.diff, emitter);
 }
 
 void emitReplaceCharAction(
@@ -234,9 +219,9 @@ void enumerateDepth1DeletionStructurals(
   // Joins are split by edit kind. For a pure deletion the cleared shell IS the
   // goal (expectedPost == applyDiffState), so a join reaching it completes the
   // transform: charwiseSeq's non-replacement path emits raw J, and
-  // emitJoinFirstAction's fencepost gate yields to it. For a replacement the
+  // emitProgressJoin's fencepost gate yields to it. For a replacement the
   // cleared shell is only delete-progress (expectedPost != goal), which
-  // emitJoinFirstAction owns (it carries the residual insert distance); routing
+  // emitProgressJoin owns (it carries the residual insert distance); routing
   // it here would both duplicate that "J" and hit deleteToChangeChar, which has
   // no J/gJ case. So skip replacements.
   auto onJoin = [&](bool addSpace, const SequenceBinding& cmd) {
@@ -304,7 +289,7 @@ vector<Suggestion> collectTransformEdits(
         });
   }
 
-  emitJoinFirstAction(query, emitter);
+  emitProgressJoin(query.lines, query.cursor, query.diff, emitter);
 
   // Bracket/quote text-objects only fire as a fallback when no deletion
   // structurals were found — preserves the prior behaviour that the
@@ -327,21 +312,10 @@ vector<Suggestion> collectTransformEdits(
       ? 0.0
       : textDistanceEstimate(query.diff.insertedLines());
 
-  if (query.cursor.col < static_cast<int>(bqContext.validQuoteMask.size())) {
-    for (char q : QuoteFlags::ALL_QUOTES) {
-      if (!bqContext.validQuoteMask[query.cursor.col].seen(q)) continue;
-      string seq = string(1, textObjOp) + bqContext.quoteModifier(q) + q;
-      emitter.emit(seq, landing, textObjectDistance);
-    }
-  }
-
-  if (query.cursor.col < static_cast<int>(bqContext.validBracketMask.size())) {
-    for (char b : BracketFlags::ALL_BRACKETS) {
-      if (!bqContext.validBracketMask[query.cursor.col].seen(b)) continue;
-      string seq = string(1, textObjOp) + bqContext.bracketModifier(b) + b;
-      emitter.emit(seq, landing, textObjectDistance);
-    }
-  }
+  bqContext.forEachTextObject(query.cursor.col, query.cursor.col + 1,
+      [&](int, char modifier, char delimiter) {
+        emitter.emit(string{textObjOp, modifier, delimiter}, landing, textObjectDistance);
+      });
 
   return items;
 }

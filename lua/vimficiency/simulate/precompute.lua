@@ -7,33 +7,12 @@ local min = math.min
 
 local M = {}
 
+local VISUAL_MODES = { v = true, V = true, ["\22"] = true }
+
 ---@param token VF.Sequence.Token
 ---@return boolean
 local function enters_modal_state(token)
   return token.kind == "change" or token.kind == "visual"
-end
-
----@param token_text string
----@return string
-local function bare_command(token_text)
-  return (token_text:gsub("^%d+", ""))
-end
-
-local PLAIN_INSERT_ENTRY = {
-  i = true, I = true, a = true, A = true,
-  o = true, O = true, R = true,
-}
-
----@param token_text string
----@return boolean
-local function is_plain_insert_entry(token_text)
-  return PLAIN_INSERT_ENTRY[bare_command(token_text)] == true
-end
-
----@param token_text string
----@return string
-local function change_mode(token_text)
-  return bare_command(token_text):sub(1, 1) == "R" and "R" or "i"
 end
 
 --- Precompute replay snapshots by feeding tokens through a hidden probe window.
@@ -42,7 +21,7 @@ end
 ---@param row integer 0-indexed
 ---@param col integer 0-indexed
 ---@param should_cancel fun(): boolean
----@param on_done fun(states: VF.Replay.Snapshot[])
+---@param on_done fun(states: VF.Replay.Snapshot[], failed_change: integer?)
 ---@param indent VF.IndentOptions?
 function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
   local saved_win = v.nvim_get_current_win()
@@ -80,6 +59,18 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
 
   ---@type VF.Replay.Snapshot[]
   local states = {}
+  local failed_change
+  -- The state before the current Visual selection and the keys that made it.
+  -- Restoring a snapshot leaves Visual mode, so a change on the selection
+  -- replays from here.
+  local selection
+  local entered_mode
+  v.nvim_create_autocmd("InsertEnter", {
+    buffer = buf,
+    callback = function()
+      entered_mode = vim.v.insertmode == "i" and "i" or "R"
+    end,
+  })
 
   ---@param state VF.Replay.Snapshot
   local function apply_probe_snapshot(state)
@@ -106,14 +97,11 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
 
   ---@param base VF.Replay.Snapshot
   ---@param seq string
-  ---@param mode_override string?
   ---@return VF.Replay.Snapshot
-  local function replay_from(base, seq, mode_override)
+  local function replay_from(base, seq)
     restore_snapshot(base)
     v.nvim_feedkeys(v.nvim_replace_termcodes(seq, true, true, true), "nx", false)
-    local state = snap()
-    if mode_override then state.mode = mode_override end
-    return state
+    return snap()
   end
 
   local function teardown()
@@ -143,44 +131,39 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
       coroutine.yield()
     end
 
-    ---@param start_i integer
-    ---@return integer next_i
-    local function replay_edit_transaction(start_i)
-      local base = snap()
-      local entry_token = tokens[start_i]
-      local parts = { entry_token.text }
-      local mode = change_mode(entry_token.text)
+    ---@param token VF.Sequence.Token
+    local function replay_edit(token)
+      local parts = assert(token.parts)
+      local entry = parts[1]
+      local base, prefix = snap(), ""
+      if selection then base, prefix = selection.base, selection.keys end
+      entered_mode = nil
 
-      if is_plain_insert_entry(entry_token.text) then
-        feed_and_yield(v.nvim_replace_termcodes(entry_token.text, true, true, true),
-          entry_token)
-        table.insert(states, snap())
-      else
-        table.insert(states, replay_from(base, table.concat(parts), mode))
+      local state = replay_from(base, prefix .. entry.text)
+      state.mode = entered_mode or state.mode
+      if not capture_state.is_insert_mode(state.mode) then
+        token.text, token.parts = entry.text, nil
+        return state, false
       end
 
-      local i = start_i + 1
-      while i <= #tokens and tokens[i].kind == "typed" do
-        parts[#parts + 1] = tokens[i].text
-        table.insert(states, replay_from(base, table.concat(parts), mode))
-        i = i + 1
+      if #parts > 1 then
+        local closed = parts[#parts].kind == "escape"
+        local mode = state.mode
+        state = replay_from(base, prefix .. token.text)
+        if closed then
+          coroutine.yield()
+          coroutine.yield()
+        else
+          state.mode = mode
+        end
+        restore_snapshot(state)
+        if closed then
+          coroutine.yield()
+          coroutine.yield()
+          apply_probe_snapshot(state)
+        end
       end
-
-      if i <= #tokens and tokens[i].kind == "escape" then
-        parts[#parts + 1] = tokens[i].text
-        local final = replay_from(base, table.concat(parts), nil)
-        table.insert(states, final)
-        coroutine.yield()
-        coroutine.yield()
-        restore_snapshot(final)
-        coroutine.yield()
-        coroutine.yield()
-        apply_probe_snapshot(final)
-        return i + 1
-      end
-
-      restore_snapshot(states[#states])
-      return i
+      return state, true
     end
 
     table.insert(states, snap())
@@ -191,12 +174,26 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
       local tok = tokens[i]
       if tok.kind == "unavailable" then break end
       if tok.kind == "change" then
-        i = replay_edit_transaction(i)
+        local state, ok = replay_edit(tok)
+        selection = nil
+        table.insert(states, state)
+        if not ok then
+          failed_change = i
+          break
+        end
       else
+        local before = states[#states]
         feed_and_yield(v.nvim_replace_termcodes(tok.text, true, true, true), tok)
         table.insert(states, snap())
-        i = i + 1
+        if not VISUAL_MODES[states[#states].mode] then
+          selection = nil
+        elseif selection then
+          selection.keys = selection.keys .. tok.text
+        else
+          selection = { base = before, keys = tok.text }
+        end
       end
+      i = i + 1
     end
 
     feed_and_yield(esc, { text = "<Esc>", kind = "escape" })
@@ -215,7 +212,7 @@ function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
     end
     if coroutine.status(co) == "dead" then
       teardown()
-      on_done(states)
+      on_done(states, failed_change)
     else
       vim.defer_fn(step, 0)
     end

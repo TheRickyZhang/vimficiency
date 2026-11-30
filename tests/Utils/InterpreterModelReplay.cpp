@@ -81,22 +81,38 @@ void applyTypedText(Lines& lines, CursorPos& cursor, Mode& mode,
   }
 }
 
-}  // namespace
-
-InterpreterReplayResult applyUserSequence(
-    Lines lines, CursorPos cursor, string_view sequence, const IndentOptions& options) {
+template<class Actions>
+InterpreterReplayResult replayActions(
+    Lines lines, CursorPos cursor, const Actions& actions, const IndentOptions& options) {
   Mode mode = Mode::Normal;
-  auto tokens = parseSequence(sequence);
-  assert(tokens.has_value());
-
   string pendingMovements;
   // Tracks Vim's `did_ai` across tokens within this sequence — set by `<CR>`
   // when autoindent inserts whitespace, cleared by `<Esc>` (and by typed text
   // that isn't part of the autoindent itself).
   int pendingAutoindentLen = 0;
-  // Dot-repeat storage — updated by applyEdit for buffer-modifying Normal mode
-  // commands, consumed when a `.` token fires.
   DotRepeat lastEdit;
+  string insertKeys;
+  auto apply = [&](const ParsedEdit& edit) {
+    Edit::applyEdit(lines, cursor, mode, edit, &lastEdit, false,
+                    0, 0, false, &pendingAutoindentLen, options);
+  };
+  auto type = [&](string_view text) {
+    applyTypedText(lines, cursor, mode, text, &pendingAutoindentLen, options);
+  };
+  auto leaveInsert = [&] {
+    // For i/a the count repeats the insert body. For o/O each copy starts
+    // with a newline. A change operator already consumed its count.
+    if (lastEdit.base.size() == 1 && string_view("iIaAoO").contains(lastEdit.base[0])) {
+      const bool openLine = lastEdit.base == "o" || lastEdit.base == "O";
+      if (openLine || !insertKeys.empty()) {
+        for (int n = 1; n < lastEdit.count; ++n) {
+          if (openLine) apply(ParsedEdit{"<CR>"});
+          type(insertKeys);
+        }
+      }
+    }
+    apply(ParsedEdit{"<Esc>"});
+  };
   auto flushMovements = [&] {
     if (!pendingMovements.empty()) {
       cursor = simulateMovements(cursor, pendingMovements, lines);
@@ -104,37 +120,74 @@ InterpreterReplayResult applyUserSequence(
     }
   };
 
-  for (const TaggedToken& token : *tokens) {
-    string_view text = token.token;
-    switch (token.kind) {
-      case TokenKind::Movement:
-        pendingMovements += text;
-        pendingAutoindentLen = 0;
-        break;
-      case TokenKind::Delete:
-      case TokenKind::Change:
-      case TokenKind::Visual:
-      case TokenKind::Escape: {
-        flushMovements();
-        // Parse the token so a count prefix like "3x" becomes (edit="x", count=3).
-        auto parsed = Edit::parseEdits(text);
-        if (parsed && !parsed->empty()) {
-          for (const ParsedEdit& pe : *parsed) {
-            Edit::applyEdit(lines, cursor, mode, pe, &lastEdit, false,
-                            0, 0, false, &pendingAutoindentLen, options);
+  auto replayBatch = [&](string_view action) {
+    auto tokens = parseSequence(action);
+    assert(tokens.has_value());
+    for (const TaggedToken& token : *tokens) {
+      string_view text = token.token;
+      switch (token.kind) {
+        case TokenKind::Movement:
+          pendingMovements += text;
+          pendingAutoindentLen = 0;
+          break;
+        case TokenKind::Delete:
+        case TokenKind::Change:
+        case TokenKind::Visual:
+        case TokenKind::Escape: {
+          flushMovements();
+          if (mode == Mode::Insert && token.kind == TokenKind::Escape) {
+            leaveInsert();
+            break;
           }
-        } else {
-          Edit::applyEdit(lines, cursor, mode, ParsedEdit(text), &lastEdit,
-                          false, 0, 0, false, &pendingAutoindentLen, options);
+          // Parse the token so a count prefix like "3x" becomes (edit="x", count=3).
+          auto parsed = Edit::parseEdits(text);
+          if (!parsed || parsed->empty()) {
+            apply(ParsedEdit{text});
+            break;
+          }
+          for (const ParsedEdit& pe : *parsed) {
+            if (token.kind == TokenKind::Change) {
+              DotRepeat change;
+              Edit::applyEdit(lines, cursor, mode, pe, &change, false,
+                              0, 0, false, &pendingAutoindentLen, options);
+              if (mode != Mode::Insert) return;  // clearopbeep flushes this batch.
+              lastEdit = std::move(change);
+            } else {
+              apply(pe);
+            }
+            if (mode != Mode::Insert) continue;
+            if (pe.edit == ".") {
+              type(insertKeys);
+              leaveInsert();
+            } else {
+              insertKeys = {};
+            }
+          }
+          break;
         }
-        break;
+        case TokenKind::TypedText:
+          flushMovements();
+          insertKeys = text;
+          type(insertKeys);
+          break;
       }
-      case TokenKind::TypedText:
-        flushMovements();
-        applyTypedText(lines, cursor, mode, text, &pendingAutoindentLen, options);
-        break;
     }
+  };
+  for (const auto& action : actions) {
+    replayBatch(action);
+    flushMovements();
   }
-  flushMovements();
-  return {lines, cursor, mode};
+  return {std::move(lines), cursor, mode};
+}
+
+}  // namespace
+
+InterpreterReplayResult applyUserSequence(
+    Lines lines, CursorPos cursor, string_view sequence, const IndentOptions& options) {
+  return replayActions(std::move(lines), cursor, array{sequence}, options);
+}
+
+InterpreterReplayResult applyUserActions(
+    Lines lines, CursorPos cursor, span<const string> actions, const IndentOptions& options) {
+  return replayActions(std::move(lines), cursor, actions, options);
 }

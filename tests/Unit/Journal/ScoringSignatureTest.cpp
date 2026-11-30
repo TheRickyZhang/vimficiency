@@ -95,8 +95,12 @@ string countPenaltySection(index_sequence<I...>) {
 }
 
 string effortCanonical() {
+  Config weighted = Config::qwerty();
+  weighted.weights.good_roll_weight = 0.125;
+  weighted.weights.bad_roll_weight = 0.75;
   return effortSection("uniform", Config::uniform()) + effortSection("qwerty", Config::qwerty()) +
          effortSection("colemak_dh", Config::colemakDh()) +
+         effortSection("qwerty_rolls", weighted) +
          countPenaltySection(make_index_sequence<CountClassCOUNT>{});
 }
 

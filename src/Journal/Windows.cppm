@@ -46,11 +46,13 @@ struct Window {
   std::vector<Command> commands;
   struct Step {
     size_t commandEnd;
+    size_t typedEnd;
     WindowState state;
   };
   std::vector<Step> steps;
   std::string keys;
   std::string typed;
+  std::vector<size_t> foldOffsets;
   // Of `typed`, the keys read in Insert mode; unknown once an atom has none.
   std::string typedInsert;
   bool typedInsertKnown = true;

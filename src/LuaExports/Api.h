@@ -12,4 +12,9 @@ extern "C" {
 
 #ifdef __cplusplus
 }  // extern "C"
+
+namespace VF::LuaExports {
+void cancelAnalyzeJobs();
+void closeExploreViewsAndJobs();
+}
 #endif

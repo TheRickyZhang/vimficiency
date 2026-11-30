@@ -1,5 +1,12 @@
 local insert_repair = require("vimficiency.explore.insert_repair")
 
+test("insert repair uses complete characters for deletion and replacement", function()
+  local plan = insert_repair.plan("abé", "abê界")
+  assert_eq({ plan.correct_prefix, plan.backspace_count, plan.literal_suffix }, { "ab", 2, "é" })
+  plan = insert_repair.plan("\n", "\0")
+  assert_eq({ plan.correct_prefix, plan.backspace_count, plan.literal_suffix }, { "", 1, "\n" })
+end)
+
 local function chunk_text(plan)
   local out = {}
   for _, chunk in ipairs(plan.chunks) do

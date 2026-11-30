@@ -44,7 +44,7 @@ For `d{motion}` commands, `{n}d{motion}` is parsed as `d{n}{motion}` — the cou
 | `D`/`d$` | `{n}D`: delete from cursor through n-1 lines below | Delete to EOL, n times | **No** — `4D` spans 4 lines; `D...` deletes to EOL on the current line then the next, etc. |
 | `d0` | Count is ignored by Vim | — | N/A |
 | `d}`/`d{`/`d)`/`d(` | Motion reaches nth paragraph/sentence boundary | Repeated paragraph/sentence deletes | **No** |
-| `diw`/`daw`/etc. | Text object doesn't use count | — | N/A |
+| `diw`/`daw`/etc. | The count extends one selection before the operator acts. Operator and object counts multiply. | Each edit selects again at the new cursor. | No. Transform considers counted `aw` when it exactly covers the remaining single-line edit region. |
 
 **Concrete example showing the difference:**
 

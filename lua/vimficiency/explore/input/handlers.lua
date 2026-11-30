@@ -1,5 +1,6 @@
 local ffi_explore    = require("vimficiency.ffi.explore")
 local key_tracking   = require("vimficiency.explore.input.key_tracking")
+local keymaps        = require("vimficiency.explore.input.keymaps")
 local keynorm        = require("vimficiency.capture.keynorm")
 local header_render  = require("vimficiency.explore.render.header")
 local insert_helpers = require("vimficiency.explore.insert_helpers")
@@ -152,8 +153,7 @@ local function render_insert_phase(view)
   list_render.render(view, continuation)
 end
 
-local function accept_live_snapshot(insert_mode)
-  local view = registry.current()
+local function accept_live_snapshot(view, insert_mode)
   local lines = v.nvim_buf_get_lines(view.scratch.buf, 0, -1, false)
   local pos = v.nvim_win_get_cursor(view.scratch.win)
   local new_row, new_col = pos[1] - 1, pos[2]
@@ -173,6 +173,7 @@ local function accept_live_snapshot(insert_mode)
   end
 
   view.warning = nil
+  view.scratch_tick = v.nvim_buf_get_changedtick(view.scratch.buf)
   state.fetch(view)
   if view.state.phase.kind == "Insert" then
     render_insert_phase(view)
@@ -186,21 +187,41 @@ local function accept_live_snapshot(insert_mode)
   return true
 end
 
+local function finish_scratch_input(view)
+  local events = view.on_key_events
+  if #events == 0 or view.restoring then return end
+  local cursor = v.nvim_win_get_cursor(view.scratch.win)
+  local tick = v.nvim_buf_get_changedtick(view.scratch.buf)
+  -- A window command can follow a scratch edit before CursorMoved/TextChanged.
+  -- Its trailing keys all saw the scratch already at this position and tick.
+  while #events > 0 do
+    local ev = events[#events]
+    if ev.tick ~= tick or ev.row ~= cursor[1] or ev.col ~= cursor[2] then break end
+    events[#events] = nil
+  end
+  if #events == 0 then
+    clear_key_buffer(view)
+  else
+    accept_live_snapshot(view, mode_is_insert())
+  end
+end
+
 function M.on_cursor_moved()
   local view = registry.current()
   if view.restoring then return end
-  accept_live_snapshot(mode_is_insert())
+  accept_live_snapshot(view, mode_is_insert())
 end
 
 function M.on_insert_enter()
   local view = registry.current()
   if view.restoring then return end
-  accept_live_snapshot(true)
+  accept_live_snapshot(view, true)
 end
 
 function M.on_insert_text_changed()
   local view = registry.current()
   if view.state.phase.kind ~= "Insert" then return end
+  refresh_key_buffer(view)
   local continuation = insert_helpers.current_continuation(view)
   header_render.render(view, continuation)
   list_render.render(view, continuation)
@@ -217,18 +238,21 @@ function M.on_buffer_changed(event)
   if view.state.phase.kind == "Insert" and event and event.event == "TextChanged" then
     return
   end
-  accept_live_snapshot(mode_is_insert())
+  accept_live_snapshot(view, mode_is_insert())
 end
 
 ---@param view VF.Explore.Active
 ---@param layout VF.Explore.Layout
 function M.install(view, layout)
+  keymaps.install(layout.scratch_buf, layout.list_buf, view.header_handlers,
+    function() finish_scratch_input(view) end)
   autocmds.install(view, layout.scratch_buf, {
     on_cursor_moved        = M.on_cursor_moved,
     on_buffer_changed      = M.on_buffer_changed,
     on_insert_enter        = M.on_insert_enter,
     on_insert_text_changed = M.on_insert_text_changed,
     on_scroll              = function() header_render.reattach(view) end,
+    on_leave               = function() finish_scratch_input(view) end,
   })
 end
 
@@ -236,18 +260,20 @@ end
 ---@param typed string|nil
 function M.capture_key(key, typed)
   if not (typed and typed ~= "") then return end
-  if not registry.current_buffer_is_scratch() then return end
-  local view = registry.current()
+  local view = registry.current_scratch()
+  if not view then return end
   local sent = key or ""
 
   -- Resolution events carry the whole LHS; drop already-recorded pending bytes.
   if #typed > 1 and typed ~= sent then
     key_tracking.strip_matching_tail(view.on_key_events, typed)
-    refresh_key_buffer(view)
+    if #view.on_key_events == 0 then view.on_key_buffer = "" end
     return
   end
 
+  local cursor = v.nvim_win_get_cursor(view.scratch.win)
   view.on_key_events[#view.on_key_events + 1] = {
+    tick = v.nvim_buf_get_changedtick(view.scratch.buf), row = cursor[1], col = cursor[2],
     t = vim.uv.hrtime(),
     mode = v.nvim_get_mode().mode,
     win = v.nvim_get_current_win(),
@@ -257,7 +283,6 @@ function M.capture_key(key, typed)
     key_typed_raw = typed,
     key_typed = keynorm.normalize(typed),
   }
-  refresh_key_buffer(view)
 end
 
 M.clear_key_buffer = clear_key_buffer

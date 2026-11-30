@@ -8,6 +8,7 @@ local util = require("vimficiency.util")
 
 ---@class VF.Capture.EndTriggerOpts
 ---@field name         string                       # Unique subscriber name.
+---@field win?         integer                      # Watch window.
 ---@field idle_ms      integer                      # Idle threshold before fire.
 ---@field cooldown_ms  integer                      # Minimum time between fires.
 ---@field on_fire      fun(): boolean?              # Callback. Truthy → refresh cooldown.
@@ -49,7 +50,8 @@ function M.arm_idle(opts)
     end)))
   end
 
-  local ok = atom_stream.add_listener(name, function()
+  local ok = atom_stream.add_listener(name, function(atom)
+    if opts.win and atom.win ~= opts.win then return end
     reset_timer()
   end)
   if not ok then

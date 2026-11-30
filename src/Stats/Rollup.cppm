@@ -10,8 +10,9 @@ export namespace Stats {
 // In the journal directory; written by `vimfy_journal`, read by the summary.
 inline constexpr std::string_view ROLLUP_FILE = "rollup.vfr";
 
-// A `vf.journal.Sample.Outcome` with a score: `scored` or `unbeaten`.
+// Scored or unbeaten. An individual run also needs positive user effort.
 bool isScoring(int outcome);
+bool isScoring(const Run& run);
 
 struct RunKey {
   int64_t day = 0;
@@ -58,7 +59,7 @@ struct RolledJournal {
 };
 
 // Rollups in append order. Newer formats supply only the journal name for deduplication.
-std::vector<RolledJournal> readRollups(const std::filesystem::path& path);
+std::vector<RolledJournal> readRollups(const std::filesystem::path& path, bool repairTail = false);
 
 std::expected<void, std::string> appendRollup(const std::filesystem::path& path,
                                               const RolledJournal& rolled);

@@ -17,42 +17,29 @@ Completed items should be deleted, not crossed out.
 ## 1. Stop blocking the Neovim main thread (top priority)
 
 **What.** Nothing vimficiency does should hold the main thread for more than
-0.2 s. Auto-suggest and Explore open already run their search on a C++ worker
-(`AsyncJob`, polled by `async/poller.lua`), but four paths still run a search or
-a thread join on the main thread:
+0.2 s. Auto-suggest and Explore planning run on C++ workers. The following
+paths still do optimizer work on the main thread:
 
 | path | main-thread work | bound |
 |---|---|---|
 | `:Vimfy finish`, `:Vimfy recall`, Watch's idle auto-finish (`session/init.lua` `finish_active` → `vf_analyze`) | full analyze search under `SearchControl::NEVER_STOP` | none |
-| Explore settings change that affects the plan (`explore/state.lua` `reconfigure_plan` → `View::computePlan`) | full composition search under `NEVER_STOP` | none |
-| every accepted key, undo, redo and restore in Explore (`explore/state.lua` `fetch` → `vf_explore_recommendations`) | one Nav or Transform search for the current phase | natural search caps |
-| cancelling a live worker (`vf_analyze_cancel`, `vf_explore_cancel`) | `~AsyncJob` joins the worker | the worker's next cancel check |
+| every accepted key, undo, redo and restore in Explore (`explore/state.lua` `fetch` → `vf_explore_recommendations`) | enumerate and rank the current phase's frontier | depends on buffer and candidate count |
 
 The cancel flag is polled per pop in the Composition and Nav loops, and between
 composition setup phases. `VimDiff::calculate` and one diff's Transform
-precompute are uninterruptible, so a join waits for whichever is running.
-`compute_deadline_ms` does not abort setup either, so a worker can outlive its
-deadline and lengthen that join.
+precompute can outlive a cancellation or deadline on the worker.
 
 Fixes, in order:
 
 1. Route `finish_active` through `compute_result_for_active_async`. Finish,
    recall and Watch then share auto-suggest's worker path.
-2. Give `reconfigure_plan` the start/poll shape Explore open uses.
-3. Do not join at cancel. Hand the cancelled job to a reaper so the worker
-   finishes in the background; the job must own everything it touches.
-4. Measure the recommendations path with `vim.g.vimficiency_explore_slow_ms`
+2. Measure the recommendations path with `vim.g.vimficiency_explore_slow_ms`
    lowered. If it trips, give those searches a deadline or make them async with
    a stale list shown meanwhile.
 
-The audit should also cover what this pass skipped: the per-atom capture path
-(`capture/atom_stream.lua`, `capture/buffer_history.lua` `mark`) on large
-buffers, and the `VimOptions::shiftwidth` no-reconfigure invariant in
-`AsyncJob.cppm` once more than one worker kind can be live.
-
-**Status (2026-11-15).** Found by reading the code; nothing was timed. Which
-paths exceed 0.2 s in practice is unmeasured, and the two `poller.cancel` sites
-in `capture/auto_suggest.lua` were not traced to their triggers.
+The audit should also cover per-atom capture (`capture/atom_stream.lua`,
+`capture/buffer_history.lua` `mark`) on large buffers. The remaining paths
+need timing on representative sessions.
 
 **Threshold.** None; do this next. Done when no FFI call reachable from a
 keymap, autocmd or timer runs a search or a join.
@@ -180,14 +167,12 @@ counts.
    measured scaling matches. A mismatch means either the model is wrong or a cap
    is binding.
 
-**Why it matters.** Production consumes the one plan `calculate` returns, so it
-must be right. Whether the planner's surrogate ranks partitions better than
-Myers has never been measured properly: `PlanRegret` now compares the two by
-real composition cost, and its first run (2026-11-02) shows large regrets that
-are too large to be partition quality: something downstream breaks down or
-misses a case completely (real cost 5x the estimate on a 7-region plan). It is a
-bug to find, not a calibration signal — triage that
-first.
+**Why it matters.** Production uses the single partition returned by `calculate`.
+The first `PlanRegret` run (2026-11-02)
+recorded a composition cost around five times the estimate for a seven-region
+plan. That ratio compares two cost models for one partition. Regret compares
+the best sequences composition finds for two partitions. Reproduce both
+comparisons on the same case before deciding whether a change is warranted.
 
 **Complexity as currently understood** (`N` = initial buffer chars, `n_k`/`m_k` =
 block cells per axis, `Σ n_k ≤ N`, `mxcnt` = count cap, `E` = planned edits,
@@ -294,68 +279,18 @@ track a multi-step structural token across `acceptSnapshot` calls, or
 (b) a benchmark / activity-log case demonstrates that a real session is
 losing ground because the visual-delete shortcut isn't surfaced
 interactively. Pointer to the current skip site:
-`src/Optimizer/TransformOptimizer/TransformFrontier.cpp` ("Visual deletion
+`src/Optimizer/CompositionOptimizer/TransformFrontier.cpp` ("Visual deletion
 is a multi-token structural macro" comment).
 
 ---
 
-## 9. Recall records taken through the temporary autocmd window
+## 10. Route `VIMF_DEBUG` through `BuildConfig.h`
 
-**What.** `atom.win` is `nvim_get_current_win()` inside the deferred `CmdAtom`
-callback, and Neovim makes a window showing `ev.buf` current for that call. When
-the buffer is no longer displayed at delivery (burst `wx<C-w>cx`), that is a
-temporary window (`win_gettype == "autocmd"`, cursor `(1,0)`). The check in
-`capture/recall.lua` passes, so the record gets a window id that dies right
-after and a wrong cursor.
-
-The fix is in the recall listener: on an autocmd-type window, remove the
-buffer's recall records and clear `recall_prev_state[buf]`. Do not reuse
-`store.abort_recall`, which re-captures state through the same window. It needs
-a live burst case in `tests/lua/capture/atom_stream.lua`.
-
-**Why deferred (2026-11-13).** Hardening, not a bug fix. It needs a window
-change inside one deferred burst, and every snapshot in a burst is already the
-final text. `compute.lua` falls back to the current window when a session's
-window is invalid. What the user sees from such a record was not traced.
-
-Not fixable the same way: one buffer shown in two windows reports the final
-window for every atom in the burst, so the cursor comes from the wrong one.
-
-**Threshold.** A wrong recall traced to a window closed or switched mid-burst,
-or the next change to recall's window scoping.
-
----
-
-## 10. Route `VIMF_DEBUG` / `VIMF_LEGACY_VIM` through `BuildConfig.h`
-
-**What.** Both flags are wired with the wrong name, so neither has ever worked:
-
-| CMake defines | source checks | effect today |
-|---|---|---|
-| `VIMF_DEBUG` | `#ifdef VIMFICIENCY_DEBUG` in `src/Utils/Debug.cppm` | `DEBUG_ENABLED` is always `false` |
-| `VIMF_LEGACY_VIM` | `VIMFICIENCY_LEGACY_VIM` in `src/VimCore/VimOptions.cppm` | `-DVIMF_LEGACY_VIM=ON` is a no-op |
-
-Both are surfaced via `target_compile_definitions(... $<$<BOOL:${VIMF_DEBUG}>:VIMF_DEBUG>)`
-and read with `#ifdef`, the same "typo silently takes the disabled branch"
-footgun that caused the original track-states bug. Move both to `#cmakedefine01`
-in `BuildConfig.h.in` (the `VIMF_TRACK_STATES` pattern) and read them with
-`#if VIMF_DEBUG` / `#if VIMF_LEGACY_VIM`, in one PR.
-
-**Why deferred.** Fixing the wiring changes behavior, which deserves its own PR
-rather than riding along with another fix:
-
-- `VIMF_DEBUG` defaults `ON`, so `DEBUG_ENABLED` flips to `true` for local
-  developer builds and every `debug(...)` call site starts producing output.
-  That was the original intent, but the call sites need a tour first.
-- `VIMF_LEGACY_VIM` would retroactively enable legacy-Vim defaults
-  (`startofline`, `joinspaces`, `Y`-yanks-line) for anyone who set the flag
-  expecting it to work. No current workflow sets it; it needs an audit of the
-  `VimOptions.cppm` blocks and test coverage for both branches.
-
-**Threshold to revisit.**
-- Someone needs `debug()` output to work locally, **or**
-- A user or test case needs legacy-Vim defaults, **or**
-- Someone adds a new `#ifdef VIMFICIENCY_*` check (bundle the cleanup so the whole class goes away at once).
+CMake defines `VIMF_DEBUG`, while `src/Utils/Debug.cppm` checks
+`VIMFICIENCY_DEBUG`, leaving `DEBUG_ENABLED` false. When a developer needs
+this output, audit the existing `debug(...)` calls, generate the flag alongside
+`VIMF_TRACK_STATES` and `VIMF_LEGACY_VIM`, and read it using `#if VIMF_DEBUG`.
+The option defaults on, so wiring it up affects every local debug build.
 
 ---
 

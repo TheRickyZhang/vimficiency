@@ -52,13 +52,40 @@ test("ingest_recall_atom: an atom extends only its own buffer's records", functi
   vim.api.nvim_win_set_buf(vim.api.nvim_get_current_win(), buf_a)
   session_store.ingest_recall_atom(atom_in(buf_a))
 
-  assert_eq(#rec_a.atoms, 1)
-  assert_eq(#rec_b.atoms, 0, "atom in buf_a must not reach buf_b's record")
+  assert_eq(#session_store.captured_atoms(rec_a), 1)
+  assert_eq(#session_store.captured_atoms(rec_b), 0, "atom in buf_a must not reach buf_b's record")
 
   session_store.remove(id_a)
   session_store.remove(id_b)
   pcall(vim.api.nvim_buf_delete, buf_a, { force = true })
   pcall(vim.api.nvim_buf_delete, buf_b, { force = true })
+end)
+
+test("recall windows share the burst start and materialize an independent capture", function()
+  local buf = h.new_buf()
+  local win = vim.api.nvim_get_current_win()
+  local function ingest(key, tick)
+    session_store.ingest_recall_atom({
+      keys = key, kind = "motion", typed = key, typed_insert = "", tick = tick,
+      win = win, buf = buf, lossy = false,
+    })
+  end
+  ingest("h", 1)
+  ingest("j", 2)
+  ingest("k", 2)
+  local first = assert(session_store.get_active("2"))
+  local second = assert(session_store.get_active("1"))
+  assert_true(first.recall_start == second.recall_start)
+  local snapshot = session_store.captured_atoms(first)
+  assert_eq(first.started_mono_ns, snapshot[1].mark.mono_ns)
+  assert_eq(second.started_mono_ns, snapshot[2].mark.mono_ns)
+  ingest("l", 3)
+  local third = assert(session_store.get_active("1"))
+  assert_true(first.recall_start.next.next == third.recall_start)
+  assert_eq(vim.tbl_map(function(a) return a.keys end, snapshot), { "j", "k" })
+  assert_eq(vim.tbl_map(function(a) return a.keys end, session_store.captured_atoms(second)), { "j", "k", "l" })
+  assert_eq(session_store.summarize(first.id).key_count, 3)
+  vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
 test("recall listener: drops an atom whose window no longer shows its buffer", function()
@@ -74,4 +101,38 @@ test("recall listener: drops an atom whose window no longer shows its buffer", f
 
   pcall(vim.api.nvim_buf_delete, shown, { force = true })
   pcall(vim.api.nvim_buf_delete, other, { force = true })
+end)
+
+test("eviction releases the atom prefix and retains each buffer's oldest live text", function()
+  local config = require("vimficiency.config")
+  local a, b = h.new_buf(), h.new_buf()
+  local function ingest(buf, tick)
+    vim.api.nvim_set_current_buf(buf)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { tostring(tick) })
+    local atom = atom_in(buf)
+    atom.tick = tick
+    session_store.ingest_recall_atom(atom)
+  end
+  h.with_patch({ { config, "KEY_SESSION_CAPACITY", 2 }, { config, "MAX_RETENTION_SECONDS", 0 } }, function()
+    ingest(b, 1)
+    ingest(b, 2)
+    local held = setmetatable({ evicted = assert(session_store.get_active("1")).recall_start }, { __mode = "v" })
+    ingest(a, 3)
+    ingest(a, 4)
+    ingest(b, 5)
+    collectgarbage("collect")
+    assert_eq(held.evicted, nil)
+    local rb = assert(session_store.get_active("1"))
+    assert_eq(buffer_history.lines_at(b, rb.start_seq), { "2" })
+    do
+      local ra = assert(session_store.get_active("2"))
+      assert_eq(buffer_history.lines_at(a, ra.start_seq), { "3" })
+      held.wiped = ra.recall_start
+    end
+    vim.api.nvim_buf_delete(a, { force = true })
+    collectgarbage("collect")
+    assert_eq(held.wiped, nil)
+    assert_eq(#session_store.captured_atoms(rb), 1)
+  end)
+  vim.api.nvim_buf_delete(b, { force = true })
 end)

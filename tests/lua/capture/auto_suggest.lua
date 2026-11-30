@@ -43,7 +43,7 @@ local function harness(spec, fn)
     { config, "auto_suggest", spec.cfg or IDLE_CFG },
     { session_store, "get_active",     spec.active  or function() return ACTIVE end },
     { session_store, "convert_to_finished", spec.finish  or function() return true end },
-    { compute,       "capture_end_state", function() return {} end },
+    { compute,       "completed_end_state", function() return {} end },
     { compute,       "compute_result_for_active_async",
         function(_active, _end_state, _deadline_ms, on_done)
           on_done(compute_fn())
@@ -53,14 +53,14 @@ local function harness(spec, fn)
   h.with_patch(patches, fn)
 end
 
---- Helper for kind-capture tests: the 4th convert_to_finished arg is the promotion.
+--- Helper for kind-capture tests: the 3rd convert_to_finished arg is the promotion.
 local function capture_kind(cfg, compute_stub, trigger)
   local captured
   harness({
     cfg = cfg,
     compute = compute_stub,
     finish = function(...)
-      captured = select(4, ...)
+      captured = select(3, ...)
       return true
     end,
   }, trigger)
@@ -104,7 +104,7 @@ test("fire_idle: promotes the recall record to suggest_idle on takeover", functi
     -- atomically with the status transition. A failing finish leaves kind
     -- untouched.
     finish = function(...)
-      local kind = select(4, ...)
+      local kind = select(3, ...)
       if kind then captured.kind = kind end
       return true
     end,
@@ -150,7 +150,7 @@ test("fire_idle: single-flight skips a second fire while one is in flight", func
     { config, "auto_suggest", IDLE_CFG },
     { session_store, "get_active",     function() return ACTIVE end },
     { session_store, "convert_to_finished", function() finish_count = finish_count + 1; return true end },
-    { compute, "capture_end_state", function() return {} end },
+    { compute, "completed_end_state", function() return {} end },
     { compute, "compute_result_for_active_async", function(_active, _end_state, _deadline_ms, on_done)
         pending_on_done = on_done
         return fake_handle

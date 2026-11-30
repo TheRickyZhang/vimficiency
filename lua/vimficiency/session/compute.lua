@@ -8,11 +8,13 @@ local poller = require("vimficiency.async.poller")
 local ffi_session = require("vimficiency.ffi.session")
 local capture_state = require("vimficiency.capture.state")
 local recording = require("vimficiency.capture.recording")
+local session_store = require("vimficiency.session.store")
 
 ---@class (exact) VF.SessionCompute
 ---@field capture_end_state               fun(active: VF.Session.Active): VF.BufferState
----@field compute_result_for_active       fun(active: VF.Session.Active, end_state: VF.BufferState): VF.Session.Result
----@field compute_result_for_active_async fun(active: VF.Session.Active, end_state: VF.BufferState, deadline_ms: integer, on_done: fun(result: VF.Session.Result|nil)): VF.Async.PollHandle
+---@field completed_end_state             fun(active: VF.Session.Active): VF.Session.CompletedEndState?
+---@field compute_result_for_active       fun(active: VF.Session.Active, end_state: VF.BufferState): VF.Session.Result?, string?
+---@field compute_result_for_active_async fun(active: VF.Session.Active, end_state: VF.BufferState, deadline_ms: integer, on_done: fun(result: VF.Session.Result|nil)): VF.Async.PollHandle?
 ---@field manual_should_evict             fun(session: VF.Session.Active, cursor_row: integer, now_ns: integer): string|nil
 local M = {}
 
@@ -86,11 +88,33 @@ function M.capture_end_state(active)
   return end_state
 end
 
+---@class VF.Session.CompletedEndState : VF.BufferState
+---@field atoms VF.Atom[]
+---@field seq integer
+
+function M.completed_end_state(active)
+  local atoms = session_store.captured_atoms(active)
+  for i = #atoms, 1, -1 do
+    local atom, following = atoms[i], atoms[i + 1]
+    if not following or not atom.tick or atom.tick ~= following.tick then
+      local mark = assert(atom.mark)
+      if mark.view.mode == "n" then
+        local state = vim.tbl_extend("force", mark.view, {
+          atoms = vim.list_slice(atoms, 1, i),
+          seq = mark.seq,
+          lines = buffer_history.lines_at(active.buf, mark.seq),
+        })
+        return state
+      end
+    end
+  end
+end
+
 -- Marshal both snapshots and the keystroke stream into the bundle consumed by
 -- both the sync and async analyze paths. C++ cuts them to the search region.
 ---@param active VF.Session.Active
----@param end_state VF.BufferState
----@return table input
+---@param end_state VF.BufferState|VF.Session.CompletedEndState
+---@return table? input, string? reason
 local function build_analyze_input(active, end_state)
   local start_state = active.start_state
   local initial_lines = active.kind == "recall"
@@ -103,15 +127,16 @@ local function build_analyze_input(active, end_state)
   -- replayable sequence is just each atom's keys concatenated — no reduction.
   local commands = {}
   local raw_parts, typed_parts, typed_insert_parts = {}, {}, {}
-  for i, atom in ipairs(active.atoms) do
+  local atoms = end_state.atoms or session_store.captured_atoms(active)
+  for i, atom in ipairs(atoms) do
     commands[i] = { keys = atom.keys, kind = atom.kind }
     raw_parts[i] = atom.keys
     typed_parts[i] = atom.typed
     typed_insert_parts[i] = atom.typed_insert
   end
 
-  local observed, above, below = recording.capture(active, initial_lines, end_state)
-  local request = ffi_optimizer.build_search_request({
+  local observed, above, below = recording.capture(active, atoms, initial_lines, end_state)
+  local request, reason = ffi_optimizer.build_search_request({
     initial_lines = initial_lines,
     untouched_above = above,
     untouched_below = below,
@@ -126,6 +151,7 @@ local function build_analyze_input(active, end_state)
     user_seq = table.concat(raw_parts),
     user_typed = table.concat(typed_parts),
   }, config.SLICE_PADDING, config.MAX_SEARCH_LINES)
+  if not request then return nil, reason end
   recording.localize(observed, start_state.row - request.start_row)
   request.optimizer_overrides =
     ffi_optimizer.encode_optimizer_overrides({ shared = config.optimizer })
@@ -176,6 +202,7 @@ local function build_result(input, analyze, analyze_ms)
   local request = input.request
   local result = {
     recording = input.recording,
+    query = request.query,
     lines = request.initial_lines,
     goal_lines = request.goal_lines,
     start_row = request.start_row,
@@ -194,6 +221,7 @@ local function build_result(input, analyze, analyze_ms)
     window_height = request.window_height,
     scroll_amount = request.scroll_amount,
     indent = request.indent,
+    filetype = active.start_state.filetype,
     user_seq = request.user_seq,
     user_typed = request.user_typed,
     user_typed_insert = input.user_typed_insert,
@@ -215,9 +243,10 @@ end
 
 ---@param active VF.Session.Active
 ---@param end_state VF.BufferState
----@return VF.Session.Result result
+---@return VF.Session.Result? result, string? reason
 function M.compute_result_for_active(active, end_state)
-  local input = build_analyze_input(active, end_state)
+  local input, reason = build_analyze_input(active, end_state)
+  if not input then return nil, reason end
 
   -- Timestamp and call analyze()
   local analyze_t0 = vim.uv.hrtime()
@@ -233,16 +262,19 @@ end
 
 -- Async variant for auto_suggest: the analyze search runs on a C++ worker thread
 -- so the main thread never blocks on it. `on_done(result)` is invoked on the
--- main thread once the worker finishes; `result` is nil when the worker failed,
--- and that failure raises from the poll tick. Slicing/start failures raise
--- synchronously instead.
+-- main thread once the worker finishes, or immediately for an oversized region.
+-- Worker errors report nil and raise from the poll tick.
 ---@param active VF.Session.Active
 ---@param end_state VF.BufferState
 ---@param deadline_ms integer
 ---@param on_done fun(result: VF.Session.Result|nil)
----@return VF.Async.PollHandle
+---@return VF.Async.PollHandle?
 function M.compute_result_for_active_async(active, end_state, deadline_ms, on_done)
   local input = build_analyze_input(active, end_state)
+  if not input then
+    on_done(nil)
+    return
+  end
 
   local analyze_t0 = vim.uv.hrtime()
   local job_id = ffi_optimizer.analyze_start_async(

@@ -22,6 +22,7 @@ local v = vim.api
 ---@field view_id integer|nil
 ---@field scratch VF.Explore.Scratch
 ---@field list_buf integer
+---@field panel VF.Explore.Panel|nil
 ---@field state VF.Explore.State
 ---@field recommendations VF.Explore.Recommendation[]
 ---@field header_rows VF.Explore.HeaderRows
@@ -34,6 +35,7 @@ local v = vim.api
 ---@field header_handlers table<string, function>
 ---@field augroup integer|nil
 ---@field poll_handle VF.Async.PollHandle|nil
+---@field scratch_tick integer
 ---@field last_recommend_ms number|nil
 
 ---@param label string
@@ -50,6 +52,7 @@ function M.create(label, result, view_id, layout, header_handlers)
     result = result,
     view_id = view_id,
     scratch = { buf = layout.scratch_buf, win = layout.scratch_win, tab = layout.scratch_tab },
+    scratch_tick = v.nvim_buf_get_changedtick(layout.scratch_buf),
     list_buf = layout.list_buf,
     state = {
       phase = { kind = "Navigate", edit_index = 0 },

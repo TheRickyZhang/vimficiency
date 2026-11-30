@@ -21,6 +21,7 @@ class ViewRegistry {
   }
 
   inline bool destroy(int id) { return views_.erase(id) > 0; }
+  inline void clear() { views_.clear(); }
 
   template <typename Body>
   ProtoResult with(int id, Body body) {

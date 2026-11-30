@@ -21,6 +21,12 @@ using namespace VF::LuaExports;
 
 namespace {
 
+Expected<SearchInputs> decodeAnalyze(const vf::search::AnalyzeRequest& req) {
+  if (req.results_calculated() < 1)
+    return unexpectedError("results_calculated must be positive");
+  return logic::decodeSearchRequest(req);
+}
+
 void setSpan(vf::search::Span* out, const CursorPos& begin,
              const CursorPos& end) {
   out->set_begin_row(begin.line);
@@ -71,9 +77,14 @@ struct AnalyzeState {
 };
 using AnalyzeJob = AsyncJob<AnalyzeState>;
 
-JobRegistry<AnalyzeJob> g_analyze_jobs;
+JobRegistry<AnalyzeJob>& analyzeJobs() {
+  static JobRegistry<AnalyzeJob> jobs;
+  return jobs;
+}
 
 } // namespace
+
+void VF::LuaExports::cancelAnalyzeJobs() { analyzeJobs().cancelAll(); }
 
 extern "C" {
 
@@ -87,31 +98,27 @@ VFByteSlice vf_build_search_request(const char* request, size_t request_len) {
         auto goalLines = payload::linesFrom(req.goal_lines());
         if (!goalLines) return unexpected(goalLines.error());
 
-        auto indent = logic::decodeIndentOptions(req);
-        if (!indent) return unexpected(indent.error());
+        auto ends = logic::decodeSessionEnds(req);
+        if (!ends) return unexpected(ends.error());
+        if (req.padding() < 0 || req.max_search_lines() < 0)
+          return unexpectedError("padding and max_search_lines must be non-negative");
         UntouchedRows untouched;
         if (req.has_untouched_above()) untouched.above = req.untouched_above();
         if (req.has_untouched_below()) untouched.below = req.untouched_below();
         if (untouched.above < 0 || untouched.below < 0) return unexpectedError("negative untouched rows");
         const SearchRegion region = computeSearchRegion(
             req.start_row(), req.end_row(), *initialLines, *goalLines, req.padding(), untouched);
-        if (region.paddedHeight() - 1 > req.max_search_lines())
-          return unexpectedError("search range exceeds MAX_SEARCH_LINES");
+        vf::search::BuildSearchResult result;
+        const int rowDistance = region.paddedHeight() - 1;
+        if (rowDistance > req.max_search_lines()) {
+          result.set_exceeded_row_distance(rowDistance);
+          return proto(result);
+        }
 
         const SearchSlice slice = sliceSearch(
-            *initialLines, *goalLines,
-            SessionEnds{
-                .startRow = req.start_row(),
-                .startCol = req.start_col(),
-                .endRow = req.end_row(),
-                .endCol = req.end_col(),
-                .windowHeight = req.window_height(),
-                .scrollAmount = req.scroll_amount(),
-                .indent = *indent,
-            },
-            req.user_seq(), req.user_typed(), region);
+            *initialLines, *goalLines, *ends, req.user_seq(), req.user_typed(), region);
 
-        vf::search::SearchRequest msg;
+        vf::search::SearchRequest& msg = *result.mutable_search();
         for (const Line& line : slice.initialLines) msg.add_initial_lines(line);
         for (const Line& line : slice.goalLines) msg.add_goal_lines(line);
         msg.set_start_row(slice.ends.startRow);
@@ -125,7 +132,9 @@ VFByteSlice vf_build_search_request(const char* request, size_t request_len) {
         if (req.has_indent()) *msg.mutable_indent() = req.indent();
         msg.set_user_seq(slice.userSeq);
         msg.set_user_typed(slice.userTyped);
-        return proto(msg);
+        msg.mutable_query()->set_nav_only(slice.initialLines == slice.goalLines);
+        msg.mutable_query()->set_query_size(region.querySize(*initialLines, *goalLines));
+        return proto(result);
       });
 }
 
@@ -135,10 +144,7 @@ VFByteSlice vf_analyze(const char* request, size_t request_len) {
   return guardedRequest<vf::search::AnalyzeRequest>(
     storage, request, request_len,
     [](const vf::search::AnalyzeRequest& req) -> ProtoResult {
-      if (req.results_calculated() < 0)
-        return unexpectedError("results_calculated must be non-negative");
-
-      auto inputs = logic::decodeSearchRequest(req.search());
+      auto inputs = decodeAnalyze(req);
       if (!inputs)
         return unexpected(inputs.error());
 
@@ -155,9 +161,7 @@ VFByteSlice vf_analyze_start_async(const char* request, size_t request_len) {
   return guardedRequest<vf::search::AnalyzeRequest>(
       storage, request, request_len,
       [](const vf::search::AnalyzeRequest& req) -> ProtoResult {
-        if (req.results_calculated() < 0)
-          return unexpectedError("results_calculated must be non-negative");
-        auto inputs = logic::decodeSearchRequest(req.search());
+        auto inputs = decodeAnalyze(req);
         if (!inputs)
           return unexpected(inputs.error());
 
@@ -172,7 +176,7 @@ VFByteSlice vf_analyze_start_async(const char* request, size_t request_len) {
                   runAnalyze(s.inputs, s.resultsCalculated, s.config, control);
             });
         vf::JobHandle handle;
-        handle.set_job_id(g_analyze_jobs.create(std::move(job)));
+        handle.set_job_id(analyzeJobs().create(std::move(job)));
         return proto(handle);
       });
 }
@@ -181,11 +185,11 @@ VFByteSlice vf_analyze_start_async(const char* request, size_t request_len) {
 // the same result vf_analyze would produce, or the worker's failure.
 VFByteSlice vf_analyze_poll(int job_id) {
   static string storage;
-  return guardedPoll(storage, g_analyze_jobs, job_id,
+  return guardedPoll(storage, analyzeJobs(), job_id,
                      [](AnalyzeState& s) { return std::move(s.result); });
 }
 
 int vf_analyze_cancel(int job_id) {
-  return noUnwind([&] { return g_analyze_jobs.cancel(job_id) ? 1 : 0; });
+  return noUnwind([&] { return analyzeJobs().cancel(job_id) ? 1 : 0; });
 }
 }

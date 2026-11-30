@@ -1,4 +1,4 @@
-export module vf.Optimizer.TransformOptimizer.TransformFrontier;
+export module vf.Optimizer.CompositionOptimizer.TransformFrontier;
 
 import std.compat;
 export import vf.Keyboard.Config;

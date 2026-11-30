@@ -15,6 +15,7 @@ local M = {}
 ---@class VF.Replay.Window
 ---@field win integer
 ---@field buf integer
+---@field header_win? integer
 ---@field is_user boolean
 ---@field seq_idx integer
 ---@field default_rank integer
@@ -25,6 +26,8 @@ local M = {}
 ---@field mode string
 
 ---@class VF.Replay.PoolEntry
+---@field inserts? VF.Sequence.InsertPart[]
+---@field folds? VF.Sequence.InsertPart[]
 ---@field tokens VF.Sequence.Token[]
 ---@field cost string?
 ---@field states VF.Replay.Snapshot[]?
@@ -56,6 +59,9 @@ local M = {}
 ---@field filetype string   # "": no highlighting
 
 local multi_sim = {
+  insert_legend = false,
+  fold_legend = false,
+  legend_offset = 0,
   global_step = 0,
   windows = {},
   pool = { user = nil, user_is_top = false, suggestions = {} },
@@ -114,6 +120,8 @@ local function max_total_steps()
 end
 
 local function cleanup_multi_sim()
+  local tab = multi_sim.sim_tab
+  multi_sim.sim_tab = nil
   multi_sim.precompute_gen = multi_sim.precompute_gen + 1
   render.destroy_status_bar(ctx)
 
@@ -125,18 +133,17 @@ local function cleanup_multi_sim()
     end
   end
 
-  if multi_sim.sim_tab and v.nvim_tabpage_is_valid(multi_sim.sim_tab) then
+  if tab and v.nvim_tabpage_is_valid(tab) then
     if multi_sim.saved_tab and v.nvim_tabpage_is_valid(multi_sim.saved_tab) then
       v.nvim_set_current_tabpage(multi_sim.saved_tab)
     end
-    local sim_tab_nr = v.nvim_tabpage_get_number(multi_sim.sim_tab)
+    local sim_tab_nr = v.nvim_tabpage_get_number(tab)
     pcall(function()
       cmd("tabclose " .. sim_tab_nr)
     end)
-  end
-
-  if multi_sim.saved_win and v.nvim_win_is_valid(multi_sim.saved_win) then
-    v.nvim_set_current_win(multi_sim.saved_win)
+    if multi_sim.saved_win and v.nvim_win_is_valid(multi_sim.saved_win) then
+      v.nvim_set_current_win(multi_sim.saved_win)
+    end
   end
 
   multi_sim.global_step = 0
@@ -144,7 +151,6 @@ local function cleanup_multi_sim()
   multi_sim.pool = { user = nil, user_is_top = false, suggestions = {} }
   multi_sim.saved_win = nil
   multi_sim.saved_tab = nil
-  multi_sim.sim_tab = nil
   multi_sim.replay_label = nil
   multi_sim.start_row = nil
   multi_sim.start_col = nil
@@ -229,8 +235,18 @@ local function ensure_states_for_ranks(ranks, cb)
       multi_sim.source_row or 0,
       multi_sim.source_col or 0,
       function() return multi_sim.precompute_gen ~= my_gen end,
-      function(states)
+      function(states, failed_change)
         if multi_sim.precompute_gen ~= my_gen then return end
+        if failed_change then
+          for j = #pool_entry.tokens, failed_change + 1, -1 do pool_entry.tokens[j] = nil end
+          for _, spans in ipairs({ pool_entry.inserts or {}, pool_entry.folds or {} }) do
+            for j = #spans, 1, -1 do
+              if spans[j].first_step < failed_change then break end
+              table.remove(spans, j)
+            end
+          end
+          pool_entry.tokens[failed_change].error = "change did not enter Insert mode"
+        end
         pool_entry.states = states
         step(i + 1)
       end, multi_sim.indent)
@@ -272,6 +288,9 @@ function M.simulate_compare(lines, row, col, pool_arg, opts)
   end
 
   opts = opts or {}
+  multi_sim.insert_legend = false
+  multi_sim.fold_legend = false
+  multi_sim.legend_offset = 0
   multi_sim.global_step = 0
   multi_sim.replay_label = opts.label
   multi_sim.start_row = row
@@ -331,6 +350,7 @@ function M.relayout_grid()
 end
 
 M.cleanup_compare = cleanup_multi_sim
+M.current_pane = actions.current_pane
 M.focus = function(idx) windows.focus(ctx, idx) end
 M.escape = function() windows.escape(ctx) end
 M.open_settings = actions.open_settings

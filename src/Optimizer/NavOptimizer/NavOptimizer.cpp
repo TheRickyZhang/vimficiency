@@ -60,8 +60,11 @@ LandingNavResult NavOptimizer::optimize(
     std::span<const Pos> exactTargetColLandings) {
   assert(range.isValid() && "target interval must be non-empty");
 
-  // startPos already in the goal interval — nothing to do
-  if (range.containsPos(startPos)) {
+  auto isLanding = [&](CursorPos pos) {
+    return range.containsPos(pos) &&
+           (pos.targetCol == pos.col || !ranges::contains(exactTargetColLandings, pos.pos()));
+  };
+  if (isLanding(startPos)) {
     NavSearchStats stats;
     std::vector<LandingResult> results;
     results.emplace_back(Sequence{}, RunningEffort(), startPos);
@@ -95,7 +98,7 @@ LandingNavResult NavOptimizer::optimize(
 
   // Frontier and best-known cost per position, seeded with the start state.
   NavPriorityQueue pq;
-  unordered_map<Pos, double> costMap;
+  unordered_map<NavStateKey, double, NavStateKeyHash> costMap;
   NavState initialState = states.initial(startPos);
   pq.push(initialState);
   costMap[initialState.getKey()] = initialState.getCost();
@@ -111,9 +114,7 @@ LandingNavResult NavOptimizer::optimize(
   NavSearchStats stats;
   int totalPops = 0;
 
-  auto isInGoalRange = [&](const NavState& s) {
-    return range.containsPos(s.getPos());
-  };
+  auto isTerminal = [&](const NavState& s) { return isLanding(s.getPos()); };
 
   while (!pq.empty() && totalPops < params.maxNodesPopped) {
     if (control.cancelledOrPastDeadline(totalPops)) break;
@@ -121,13 +122,9 @@ LandingNavResult NavOptimizer::optimize(
     totalPops++;
 
     CursorPos pos = s.getPos();
-    Pos stateKey = s.getKey();
-    bool isGoal = range.containsPos(pos);
-
-    if (isGoal) {
-      if (pos.targetCol != pos.col && ranges::contains(exactTargetColLandings, stateKey)) continue;
+    if (isLanding(pos)) {
       stats.incrementNodesExplored();
-      landings.add(stateKey, s.getEffort(),
+      landings.add(pos.pos(), s.getEffort(),
                    LandingResult(s.getSequence(), s.getRunningEffort(), pos));
       if (landings.complete()) {
         debug("optimize: landing limit reached (", landings.size(), " landings, ",
@@ -150,21 +147,21 @@ LandingNavResult NavOptimizer::optimize(
     auto onStatic = [&](KSId motionId, const KeyedSequence& ks, CursorPos endpoint) {
           NavState next = states.afterMotion(s, ks, bank[motionId], endpoint);
           stats.incrementMotionsEmitted();
-          Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isInGoalRange);
+          Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isTerminal);
         };
     auto onCounted = [&](KSId /*motionId*/, const KeyedSequence& ks, int count,
                          CursorPos endpoint, double extraPenalty) {
           NavState next = states.afterCountedMotion(s, ks, count, endpoint, extraPenalty);
           stats.incrementMotionsEmitted();
-          Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isInGoalRange);
+          Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isTerminal);
         };
     auto onFMotion = [&](const KeyedSequence& motion, int newCol) {
           NavState next = states.afterFMotion(s, motion, newCol);
           stats.incrementMotionsEmitted();
-          Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isInGoalRange);
+          Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isTerminal);
         };
 
-    if (params.useDirectionalPruning) {
+    if (params.useDirectionalPruning && !range.containsPos(pos)) {
       explorer.exploreDirectionalStandardMotions(s, onStatic);
     } else {
       explorer.exploreAllStandardMotions(s, onStatic);
@@ -174,10 +171,9 @@ LandingNavResult NavOptimizer::optimize(
 
   if constexpr (DEBUG_ENABLED) {
     debug("---costMap---");
-    map<Pos, double> tempMap(costMap.begin(), costMap.end());
+    map<NavStateKey, double> tempMap(costMap.begin(), costMap.end());
     for (auto [state, cost] : tempMap) {
-      auto [l, c] = state;
-      debug(l, c, cost);
+      debug(state.pos, state.targetCol, cost);
     }
   }
 

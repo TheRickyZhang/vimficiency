@@ -31,13 +31,13 @@ namespace Journal {
 
 namespace {
 
-class SamplingLock {
+class ScopedFd {
 public:
-  explicit SamplingLock(int fd) : fd_(fd) {}
-  ~SamplingLock() { ::close(fd_); }
+  explicit ScopedFd(int fd) : fd_(fd) {}
+  ~ScopedFd() { ::close(fd_); }
 
-  SamplingLock(const SamplingLock&) = delete;
-  SamplingLock& operator=(const SamplingLock&) = delete;
+  ScopedFd(const ScopedFd&) = delete;
+  ScopedFd& operator=(const ScopedFd&) = delete;
 
 private:
   int fd_;
@@ -113,11 +113,16 @@ vf::journal::Sample::Outcome outcomeOf(Outcome outcome) {
   return vf::journal::Sample::scored;
 }
 
-constexpr string_view INVALID_WINDOW_SIZES = "window_sizes must be positive";
-
-bool validWindowSizes(const vf::journal::SampleParams& params) {
-  return !params.window_sizes().empty() &&
-         ranges::none_of(params.window_sizes(), [](int size) { return size < 1; });
+string_view sampleParamsError(const vf::journal::SampleParams& params) {
+  if (params.window_sizes().empty() ||
+      ranges::any_of(params.window_sizes(), [](int size) { return size < 1; }))
+    return "window_sizes must be positive";
+  if (params.idle_gap_ms() < 1) return "idle_gap_ms must be positive";
+  if (params.deadline_ms() < 0) return "deadline_ms must be non-negative";
+  if (params.stamp().slice_padding() < 0) return "slice_padding must be non-negative";
+  if (params.stamp().max_search_lines() < 0) return "max_search_lines must be non-negative";
+  if (params.stamp().results_calculated() < 1) return "results_calculated must be positive";
+  return {};
 }
 
 WindowCutter cutterOf(const vf::journal::SampleParams& params) {
@@ -166,10 +171,20 @@ expected<string, string> detailOf(const Window& window, const EvaluateParams& pa
   recording.set_col(window.start.col);
   recording.set_mode("n");
   size_t command = 0;
+  size_t typedBegin = 0;
+  size_t fold = 0;
   SharedLines previous = window.start.lines;
   for (const Window::Step& step : window.steps) {
     auto& frame = *recording.add_steps();
     while (command < step.commandEnd) *frame.mutable_keys() += window.commands[command++].keys;
+    frame.set_command_end(step.commandEnd);
+    const auto typed = string_view(window.typed).substr(typedBegin, step.typedEnd - typedBegin);
+    if (!typed.empty() && typed != frame.keys()) frame.set_typed(typed);
+    while (fold + 1 < window.foldOffsets.size() && window.foldOffsets[fold + 1] <= step.typedEnd) {
+      frame.add_fold_offsets(window.foldOffsets[fold++] - typedBegin);
+      frame.add_fold_offsets(window.foldOffsets[fold++] - typedBegin);
+    }
+    typedBegin = step.typedEnd;
     frame.set_row(step.state.row - above);
     frame.set_col(step.state.col);
     frame.set_mode("n");
@@ -206,6 +221,11 @@ int sampleJournal(const fs::path& journal, const vf::journal::SampleParams& para
 
   Existing existing = readSamples(samplesPath, params.SerializeAsString());
   if (existing.current && existing.journalSize == int64_t(fs::file_size(journal))) return 0;
+  const string bytes = readFrom(journal, 0);
+  Replay replay(bytes);
+  Event event;
+  if (!replay.next(event) || event.kind != EventKind::Start) return 0;
+
   if (!existing.current) {
     fs::remove(samplesPath);
     fs::remove(progressPath);
@@ -213,9 +233,8 @@ int sampleJournal(const fs::path& journal, const vf::journal::SampleParams& para
   } else {
     fs::resize_file(samplesPath, existing.wholeBytes);
   }
-  const string bytes = readFrom(journal, 0);
-
   ofstream out(samplesPath, ios::binary | ios::app);
+  out.exceptions(ios::badbit | ios::failbit);
   vf::journal::SampleRecord record;
   if (!existing.current) {
     *record.mutable_params() = params;
@@ -233,14 +252,14 @@ int sampleJournal(const fs::path& journal, const vf::journal::SampleParams& para
     fs::remove(progressPath);
   }
 
-  Replay replay(bytes);
   WindowCutter cutter = cutterOf(params);
-  Event event;
   vector<Window> windows;
   int evaluated = 0;
-  while (replay.next(event)) {
+  const int64_t checkpointInterval = ssize(bytes) / 100 + 1;
+  do {
     windows.clear();
     cutter.push(event, windows);
+    if (windows.empty()) continue;
     for (const Window& window : windows) {
       // The cut is deterministic, so the first windows are the ones on file.
       int& done = existing.done[window.size];
@@ -288,10 +307,19 @@ int sampleJournal(const fs::path& journal, const vf::journal::SampleParams& para
       g_evaluating = 0;
       evaluated++;
     }
-  }
+    const int64_t covered = bytes.size() - replay.remainingBytes();
+    if (covered - existing.journalSize >= checkpointInterval && covered < ssize(bytes)) {
+      record.set_journal_size(covered);
+      append(out, record);
+      existing.journalSize = covered;
+    }
+  } while (replay.next(event));
 
-  record.set_journal_size(bytes.size());
-  append(out, record);
+  const int64_t covered = bytes.size() - replay.remainingBytes();
+  if (covered != existing.journalSize) {
+    record.set_journal_size(covered);
+    append(out, record);
+  }
   return evaluated;
 }
 
@@ -330,7 +358,7 @@ bool scoredRuns(const fs::path& samplesPath, string_view params, int64_t journal
 expected<int, string> rollUpJournals(const fs::path& dir, string_view params, int keepDays) {
   const fs::path rollupPath = dir / Stats::ROLLUP_FILE;
   unordered_set<string> rolledUp;
-  for (Stats::RolledJournal& rolled : Stats::readRollups(rollupPath)) {
+  for (Stats::RolledJournal& rolled : Stats::readRollups(rollupPath, true)) {
     rolledUp.insert(std::move(rolled.journal));
   }
 
@@ -350,7 +378,7 @@ expected<int, string> rollUpJournals(const fs::path& dir, string_view params, in
       const error_code error(errno, generic_category());
       return unexpected(format("open {}: {}", entry.path().string(), error.message()));
     }
-    const SamplingLock lock(fd);
+    const ScopedFd lock(fd);
     if (::flock(fd, LOCK_EX | LOCK_NB) == -1) {
       const error_code error(errno, generic_category());
       if (error == errc::operation_would_block) continue;
@@ -361,10 +389,20 @@ expected<int, string> rollUpJournals(const fs::path& dir, string_view params, in
     samplesPath.replace_extension(".samples");
     Stats::RolledJournal rolled{.journal = entry.path().filename().string(),
                                 .params = string(params)};
-    if (!rolledUp.contains(rolled.journal)) {
+    if (rolledUp.contains(rolled.journal)) {
+      // A prior append may have written the frame and failed its fsync.
+      RecordFileHandle out(fopen(rollupPath.c_str(), "r+b"));
+      if (!out || fsync(fileno(out.get())) < 0) return unexpected("could not sync " + rollupPath.string());
+    } else {
       if (!scoredRuns(samplesPath, params, entry.file_size(), rolled.runs)) continue;
       const auto appended = Stats::appendRollup(rollupPath, rolled);
       if (!appended) return unexpected(appended.error());
+    }
+    if (deleted == 0) {
+      const int dirFd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+      if (dirFd < 0) return unexpected("could not open " + dir.string());
+      const ScopedFd directory(dirFd);
+      if (::fsync(dirFd) < 0) return unexpected("could not sync " + dir.string());
     }
     fs::path progressPath = entry.path();
     progressPath.replace_extension(".inprogress");
@@ -386,20 +424,20 @@ SampleRun sampleJournals(string_view requestBytes) {
   using VF::LuaExports::applyConfig;
   using VF::LuaExports::logic::parseOverrides;
 
-  vf::journal::SampleRequest request;
-  if (!request.ParseFromArray(requestBytes.data(), requestBytes.size())) {
-    return {.error = "malformed vf.journal.SampleRequest"};
-  }
+  auto parsed = VF::LuaExports::parseRequest<vf::journal::SampleRequest>(
+      requestBytes.data(), requestBytes.size());
+  if (!parsed) return {.error = parsed.error().message};
+  const auto& request = *parsed;
   vf::journal::SampleParams params = request.params();
   stampSampleParams(params);
   const vf::stats::Stamp& stamp = params.stamp();
 
-  if (!validWindowSizes(params)) return {.error = string(INVALID_WINDOW_SIZES)};
+  if (auto error = sampleParamsError(params); !error.empty()) return {.error = string(error)};
   if (request.keep_days() < 1) return {.error = "keep_days must be positive"};
-  const auto applied = applyConfig(stamp.config().SerializeAsString());
-  if (!applied) return {.error = applied.error().message};
   auto overrides = parseOverrides(stamp.optimizer_overrides());
   if (!overrides) return {.error = overrides.error().message};
+  const auto applied = applyConfig(stamp.config());
+  if (!applied) return {.error = applied.error().message};
 
   EvaluateParams evaluateParams = evaluateParamsOf(params);
   evaluateParams.overrides = std::move(*overrides);
@@ -411,7 +449,7 @@ SampleRun sampleJournals(string_view requestBytes) {
     const error_code error(errno, generic_category());
     return {.error = format("could not open {}: {}", lockPath.string(), error.message())};
   }
-  const SamplingLock lock(fd);
+  const ScopedFd lock(fd);
   if (::flock(fd, LOCK_EX | LOCK_NB) == -1) {
     const error_code error(errno, generic_category());
     if (error == errc::operation_would_block) return {.busy = true};
@@ -444,7 +482,7 @@ expected<string, string> runDetail(string_view requestBytes) {
   if (!request.id().has_journal()) return unexpected("a session run has no journal window");
   const vf::stats::RunId::Journal& id = request.id().journal();
   const vf::journal::SampleParams& params = request.sample_params();
-  if (!validWindowSizes(params)) return unexpected(string(INVALID_WINDOW_SIZES));
+  if (auto error = sampleParamsError(params); !error.empty()) return unexpected(string(error));
   if (id.file().contains('/')) {
     return unexpected(format("journal file name '{}' holds a path separator", id.file()));
   }

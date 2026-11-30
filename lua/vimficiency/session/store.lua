@@ -9,17 +9,18 @@
 ---@field session_type            fun(kind: VF.Session.Kind): VF.Session.Type
 ---
 --- Creating and storing active records
----@field new_active_session      fun(id: string, stream_sub: string|nil, win: integer, buf: integer, start_state: VF.ViewState, kind: "mark"|"watch"|"recall"): VF.Session.Active
+---@field new_active_session      fun(id: string, stream_sub: string|nil, win: integer, buf: integer, start_state: VF.ViewState, kind: "mark"|"watch"|"recall", started_mono_ns?: integer): VF.Session.Active
 ---@field has_room_for_named      fun(alias: string): boolean
 ---@field store_named             fun(alias: string, record: VF.Session.Active): boolean
 ---@field store_recall            fun(record: VF.Session.Active)
 ---@field append_atom             fun(record: VF.Session.Active, atom: VF.Atom)
+---@field captured_atoms          fun(record: VF.Session.Active): VF.Atom[]
 ---@field ingest_recall_atom      fun(atom: VF.Atom)
----@field abort_recall            fun(buf: integer, win: integer, tick: integer?)
+---@field abort_recall            fun(buf: integer, win: integer?, tick: integer?)
 ---
 --- Lifecycle
----@field convert_to_finished           fun(id: string, result: VF.Session.Result, finish_alias: string|nil, kind?: VF.Session.Kind): boolean
----@field register_fetched_result fun(alias: string, result: VF.Session.Result): string
+---@field convert_to_finished     fun(id: string, result: VF.Session.Result, kind?: VF.Session.Kind): boolean
+---@field add_finished            fun(alias: string, result: VF.Session.Result, saved_filename: string|nil): string
 ---@field remove                  fun(id: string)
 ---@field rename_alias            fun(old_alias: string, new_alias: string)
 ---
@@ -28,8 +29,7 @@
 ---@field get_active              fun(alias: string): VF.Session.Active|nil
 ---@field get_result              fun(alias: string): VF.Session.Result|nil
 ---@field has_result              fun(alias: string): boolean
----@field get_result_by_id        fun(id: string): VF.Session.Result
----@field get_finish_alias        fun(alias: string): string|nil
+---@field get_saved_filename      fun(alias: string): string|nil
 ---@field list_aliases            fun(): string[]
 ---
 --- `@` / `$` selectors
@@ -61,6 +61,7 @@ local buffer_history = require("vimficiency.capture.buffer_history")
 local capture_state = require("vimficiency.capture.state")
 local util = require("vimficiency.util")
 local config = require("vimficiency.config")
+local disk = require("vimficiency.session.disk")
 local stats_log = require("vimficiency.stats.log")
 
 --------------------------------------------------------------------------------
@@ -97,7 +98,7 @@ end
 ---@class VF.Session.Core
 ---@field id           string
 ---@field kind            VF.Session.Kind
----@field started_mono_ns integer        # vim.uv.hrtime() when the record entered the store (fetch time for disk-loaded records). Monotonic, process-local: the clock for recall ordering, eviction, and "N ago" display
+---@field started_mono_ns integer        # vim.uv.hrtime() when the record entered the store. Monotonic, process-local: the clock for recall ordering, eviction, and "N ago" display
 
 --- Capturing. Owns its atom listener and, for watch, the idle trigger.
 ---@class VF.Session.Active : VF.Session.Core
@@ -106,25 +107,27 @@ end
 ---@field start_state  VF.ViewState      # Cursor/viewport at start. Mark/watch: a VF.BufferState, so the start text rides along
 ---@field start_seq    integer|nil       # Buffer history at the start
 ---@field history? VF.BufferHistory.State # Keeps a named session's history alive while its buffer is unloaded
----@field atoms        VF.Atom[]
----@field last_atom_mono_ns integer|nil # vim.uv.hrtime() of the last appended atom; nil until the first. Drives idle eviction
+---@field atoms?       VF.Atom[] # Mark/Watch actions
+---@field recall_start? VF.Session.AtomCursor
+---@field last_atom_mono_ns integer|nil # Last Mark/Watch action, for idle eviction
 ---@field stream_sub   string|nil        # Atom listener name this record owns (mark/watch); nil for recall (shared listener)
 ---@field lossy_warned boolean|nil       # Mark/watch only: the once-per-session lossy_mappings = "warn" notice has been shown
 ---@field watch_disarm fun()|nil         # Watch only: disarm for the idle end-trigger armed at :Vimfy watch. Called on finish/destroy so the timer and listener are released.
 
---- Finished or disk-loaded. `result` carries key_count, kind, and the only
---- persisted clock, `finished_wall_epoch`.
+--- `result` carries key_count, kind, and the only persisted clock,
+--- `finished_wall_epoch`.
 ---@class VF.Session.Finished : VF.Session.Core
----@field finished_mono_ns integer       # vim.uv.hrtime() at finish (fetch time for disk-loaded records)
----@field finish_alias     string        # Literal alias passed to finish (`a`, `3s`, ...); the default filename for `:Vimfy save`
+---@field finished_mono_ns integer       # vim.uv.hrtime() at finish
+---@field saved_filename   string|nil    # Its file on the `sessions` shelf (`disk.save_new`); nil when it was not saved
 ---@field result           VF.Session.Result
 
 ---@class VF.Session.Command
 ---@field keys string  # The atom's replayable keys
 ---@field kind string  # CmdAtom `type` (`VF.Atom.kind`)
 
---- VF.Session.Result: data for a completed session, ready for simulate().
----@class VF.Session.Result
+--- What the stats preview and view read of a run. A session's result has it
+--- all; a journal run is mapped onto it (`stats/query.lua`).
+---@class VF.Session.Viewable
 ---@field recording? VF.Replay.Recording
 ---@field lines string[]               # Trimmed buffer lines used for optimization
 ---@field goal_lines string[]          # Goal buffer slice for recomputing explore recommendations
@@ -132,21 +135,26 @@ end
 ---@field start_col integer            # 0-indexed
 ---@field end_row integer              # 0-indexed, relative to lines
 ---@field end_col integer              # 0-indexed
+---@field indent? VF.IndentOptions
+---@field filetype? string             # As the session started. Absent on files saved before it existed
+---@field user_seq string              # What ran: the user's keys after mappings (keytrans string). Bounds the search
+---@field user_typed? string           # Pressed keys behind user_cost, when captured
+---@field user_cost number             # Effort of the keys the user pressed
+---@field optimal_results VF.Optimizer.Result[] # Top N results from optimizer (seq + cost)
+
+--- VF.Session.Result: data for a completed session, ready for simulate().
+---@class VF.Session.Result : VF.Session.Viewable
+---@field query? VF.QueryShape          # Stats log only
 ---@field has_lines_above boolean      # Whether the optimization slice omitted lines above
 ---@field has_lines_below boolean      # Whether the optimization slice omitted lines below
 ---@field prefix string                # Reserved boundary prefix; empty at the whole-buffer level (see compute.lua)
 ---@field suffix string                # Reserved boundary suffix; empty at the whole-buffer level
 ---@field diffs VF.Diff.Region[]       # Optimizer character-level diff regions for column highlighting
 ---@field window_height integer        # Captured window height for page/scroll semantics
----@field indent? VF.IndentOptions
 ---@field scroll_amount integer        # Captured 'scroll' option for Ctrl-D/U semantics
----@field user_seq string              # What ran: the user's keys after mappings (keytrans string). Bounds the search
----@field user_typed string|nil        # What the user pressed (keytrans string), mouse events stripped. Behind user_cost. Absent on files saved before it existed
 ---@field user_typed_insert string|nil # Of user_typed, the insert text (`VF.Atom.typed_insert`). The command tables count insert text by these. Absent on files saved before it existed
 ---@field optimizer_overrides string|nil # Encoded overrides the analyze ran with; with results_calculated, completes the replayable request. Absent on files saved before 0.3.0
 ---@field results_calculated integer|nil # Result count the analyze was asked for
----@field user_cost number             # Effort of the keys the user pressed
----@field optimal_results VF.Optimizer.Result[] # Top N results from optimizer (seq + cost)
 ---@field unbeaten boolean|nil          # No results because no modeled sequence came close to the user's keys. Absent on files saved before it existed
 ---@field commands VF.Session.Command[]|nil # The atoms user_seq concatenates, one per Neovim command. Absent on files saved before it existed
 ---@field key_count integer            # Captured key events at finish (authoritative; user_seq is bytes, not keys)
@@ -172,14 +180,40 @@ end
 -- Constructor
 --------------------------------------------------------------------------------
 
+---@class VF.Session.AtomCursor
+---@field index integer
+---@field atom? VF.Atom
+---@field next? VF.Session.AtomCursor
+
+---@class VF.Session.RecallStream
+---@field tail VF.Session.AtomCursor
+---@field burst_begin VF.Session.AtomCursor
+---@field tick? integer
+---@field burst_start? VF.Session.RecallMark
+---@field previous? VF.Session.RecallMark
+
+---@type table<integer, VF.Session.RecallStream>
+local recall_streams = {}
+
+local function recall_stream(buf)
+  local stream = recall_streams[buf]
+  if not stream then
+    local tail = { index = 1 }
+    stream = { tail = tail, burst_begin = tail }
+    recall_streams[buf] = stream
+  end
+  return stream
+end
+
 ---@param id string
 ---@param stream_sub string|nil  Atom listener this record owns (mark/watch); nil for recall
 ---@param win integer
 ---@param buf integer
 ---@param start_state VF.ViewState
 ---@param kind "mark"|"watch"|"recall"
+---@param started_mono_ns? integer
 ---@return VF.Session.Active
-function M.new_active_session(id, stream_sub, win, buf, start_state, kind)
+function M.new_active_session(id, stream_sub, win, buf, start_state, kind, started_mono_ns)
   assert(CREATABLE_KINDS[kind],
     "kind must be 'mark', 'watch', or 'recall', got: " .. tostring(kind))
 
@@ -193,17 +227,22 @@ function M.new_active_session(id, stream_sub, win, buf, start_state, kind)
     start_state = start_state,
     start_seq = start_seq,
     history = history,
-    started_mono_ns = vim.uv.hrtime(),
-    atoms = {},
+    started_mono_ns = started_mono_ns or vim.uv.hrtime(),
+    atoms = kind ~= "recall" and {} or nil,
+    recall_start = kind == "recall" and recall_stream(buf).tail or nil,
     kind = kind,
   }
+end
+
+local function capture_mark(buf, win)
+  return { mono_ns = vim.uv.hrtime(), view = capture_state.capture_view(buf, win), seq = buffer_history.mark(buf) }
 end
 
 ---@param atom VF.Atom
 ---@return VF.Session.RecallMark
 local function mark_atom(atom)
   if not atom.mark then
-    atom.mark = { view = capture_state.capture_view(atom.buf, atom.win), seq = buffer_history.mark(atom.buf) }
+    atom.mark = capture_mark(atom.buf, atom.win)
   end
   return atom.mark
 end
@@ -211,9 +250,25 @@ end
 ---@param record VF.Session.Active
 ---@param atom VF.Atom
 function M.append_atom(record, atom)
-  mark_atom(atom)
-  table.insert(record.atoms, atom)
-  record.last_atom_mono_ns = vim.uv.hrtime()
+  local mark = mark_atom(atom)
+  table.insert(assert(record.atoms), atom)
+  record.last_atom_mono_ns = mark.mono_ns
+end
+
+function M.captured_atoms(record)
+  if record.atoms then return record.atoms end
+  local cursor = assert(record.recall_start)
+  local atoms = {}
+  while cursor.atom do
+    atoms[#atoms + 1] = cursor.atom
+    cursor = assert(cursor.next)
+  end
+  return atoms
+end
+
+local function atom_count(active)
+  if active.atoms then return #active.atoms end
+  return recall_streams[active.buf].tail.index - active.recall_start.index
 end
 
 --------------------------------------------------------------------------------
@@ -223,7 +278,7 @@ end
 -- Concurrent active named-alias sessions. Eviction (window closed, cursor drift,
 -- idle) is what bounds them in practice; this is a runaway guard against
 -- something starting named sessions in a loop. Finished records keep their
--- alias slot (for `save @` / `view <alias>`) but do not count against it.
+-- alias slot (for `pin @` / `view <alias>`) but do not count against it.
 local NAMED_CAPACITY = 100
 
 --------------------------------------------------------------------------------
@@ -258,6 +313,15 @@ local last_suggest_id = nil
 ---@return VF.Session.Core|nil
 local function any_session(id)
   return active_sessions[id] or finished_sessions[id]
+end
+
+---@param id string
+---@return string|nil alias
+local function find_name(id)
+  for a, nid in pairs(named_to_id) do
+    if nid == id then return a end
+  end
+  return nil
 end
 
 --------------------------------------------------------------------------------
@@ -429,16 +493,6 @@ function M.get_result(alias)
   return rec and rec.result or nil
 end
 
---- Id-keyed variant of `get_result`.
---- Use this after pinning a time-varying alias to a stable id.
----@param id string
----@return VF.Session.Result
-function M.get_result_by_id(id)
-  local rec = finished_sessions[id]
-  if not rec then error("no finished result for id " .. id, 0) end
-  return rec.result
-end
-
 ---@param alias string
 ---@return boolean
 function M.has_result(alias)
@@ -451,10 +505,7 @@ function M.remove(id)
   if not any_session(id) then return end
 
   -- Un-index from whichever side holds this id.
-  local name = nil
-  for a, nid in pairs(named_to_id) do
-    if nid == id then name = a; break end
-  end
+  local name = find_name(id)
   if name then
     named_to_id[name] = nil
   else
@@ -464,13 +515,13 @@ function M.remove(id)
   destroy_record(id)
 end
 
---- Move an active session to `finished_sessions` without touching its indexes.
+--- Move an active session to `finished_sessions` without touching its indexes,
+--- then save and log it.
 ---@param id string
 ---@param result VF.Session.Result
----@param finish_alias string|nil   Literal alias the caller used for this finish (`a`, `3s`, etc.); the default filename for `:Vimfy save @`
 ---@param kind? VF.Session.Kind     Promotion: a recall record finished by auto_suggest takes the suggest_* that fired. Applied atomically with the status transition so a failed compute/finish path never leaves a mislabeled record. Omit to keep the record's own kind.
 ---@return boolean success
-function M.convert_to_finished(id, result, finish_alias, kind)
+function M.convert_to_finished(id, result, kind)
   local active = active_sessions[id]
   if not active then return false end
 
@@ -488,7 +539,6 @@ function M.convert_to_finished(id, result, finish_alias, kind)
     kind             = kind or active.kind,
     started_mono_ns  = active.started_mono_ns,
     finished_mono_ns = vim.uv.hrtime(),
-    finish_alias     = finish_alias,
     result           = result,
   }
   result.kind = finished.kind
@@ -496,7 +546,17 @@ function M.convert_to_finished(id, result, finish_alias, kind)
   finished_sessions[id] = finished
   last_finished_id = id
 
-  stats_log.append(finished.kind, result)
+  if config.sessions.save then
+    -- A recall alias is a position, not a name.
+    local saved_filename, err = disk.save_new(find_name(id) or M.session_type(finished.kind), result)
+    finished.saved_filename = saved_filename
+    if err then
+      vim.schedule(function()
+        vim.notify("vimfy: could not save the session: " .. err, vim.log.levels.WARN)
+      end)
+    end
+  end
+  stats_log.append(finished.kind, result, finished.saved_filename)
 
   return true
 end
@@ -515,20 +575,21 @@ function M.set_last_suggest_id(id)
   last_suggest_id = id
 end
 
---- The alias a record was finished under (the default `:Vimfy save` filename).
+--- The file a finished session was saved under; nil when it was not saved.
 ---@param alias string
 ---@return string|nil
-function M.get_finish_alias(alias)
+function M.get_saved_filename(alias)
   local id = convert_alias_to_id(alias)
   local rec = id and finished_sessions[id]
-  return rec and rec.finish_alias or nil
+  return rec and rec.saved_filename or nil
 end
 
---- Insert a disk-loaded result as a finished session under `alias`.
+--- Insert an already finished result under `alias`, without saving or logging it again.
 ---@param alias string  Must satisfy `alias.is_named`.
 ---@param result VF.Session.Result
+---@param saved_filename string|nil
 ---@return string id
-function M.register_fetched_result(alias, result)
+function M.add_finished(alias, result, saved_filename)
   if not alias_mod.is_named(alias) then
     error("alias '" .. tostring(alias) .. "' is not a named alias (letters only)", 0)
   end
@@ -545,7 +606,7 @@ function M.register_fetched_result(alias, result)
     kind             = result.kind,
     started_mono_ns  = now_mono_ns,
     finished_mono_ns = now_mono_ns,
-    finish_alias     = alias,
+    saved_filename   = saved_filename,
     result           = result,
   }
   named_to_id[alias] = id
@@ -554,8 +615,7 @@ function M.register_fetched_result(alias, result)
 end
 
 --- Move a named alias to a new named alias in-place. Refuses if the source is missing
---- or the target is already taken. Only the `named_to_id` index and a finished
---- record's default save filename are touched.
+--- or the target is already taken. Only the `named_to_id` index is touched.
 ---@param old_alias string
 ---@param new_alias string
 function M.rename_alias(old_alias, new_alias)
@@ -575,8 +635,6 @@ function M.rename_alias(old_alias, new_alias)
   end
   named_to_id[old_alias] = nil
   named_to_id[new_alias] = id
-  local finished = finished_sessions[id]
-  if finished then finished.finish_alias = new_alias end
 end
 
 --- All named and recall-key aliases that currently resolve, for tab completion.
@@ -604,15 +662,6 @@ end
 local function find_recall_index(id)
   for i = 1, #recall_id_order do
     if recall_id_order[i] == id then return i end
-  end
-  return nil
-end
-
----@param id string
----@return string|nil alias
-local function find_name(id)
-  for a, nid in pairs(named_to_id) do
-    if nid == id then return a end
   end
   return nil
 end
@@ -650,7 +699,7 @@ function M.summarize(id)
     status        = active and "active" or "finished",
     started_mono_ns  = core.started_mono_ns,
     finished_mono_ns = finished and finished.finished_mono_ns or nil,
-    key_count     = active and #active.atoms or result.key_count,
+    key_count     = active and atom_count(active) or result.key_count,
     preview       = preview,
     result        = result,
   }
@@ -673,19 +722,21 @@ end
 --------------------------------------------------------------------------------
 
 ---@class VF.Session.RecallMark
+---@field mono_ns integer
 ---@field view VF.ViewState
 ---@field seq  integer        # `buffer_history` seq of the buffer text at this point
 
--- The last observed delivery seeds the next burst in this buffer.
----@type table<integer, VF.Session.RecallMark>
-local recall_prev_state = {}
-
----@type table<integer, {tick:integer?, start:VF.Session.RecallMark?, atoms:VF.Atom[]}>
-local bursts = {}
-
 local function trim_history(buf, through)
-  for _, session in pairs(active_sessions) do
-    if session.buf == buf and session.start_seq then through = math.min(through, session.start_seq) end
+  for _, id in ipairs(recall_id_order) do
+    local session = active_sessions[id]
+    if session and session.buf == buf then
+      through = math.min(through, session.start_seq)
+      break
+    end
+  end
+  for _, id in pairs(named_to_id) do
+    local session = active_sessions[id]
+    if session and session.buf == buf then through = math.min(through, session.start_seq) end
   end
   buffer_history.trim(buf, through)
 end
@@ -697,29 +748,26 @@ end
 ---@param atom VF.Atom
 function M.ingest_recall_atom(atom)
   local mark = mark_atom(atom)
-  -- Extend every still-active recall record in this buffer with this atom.
-  for _, id in ipairs(recall_id_order) do
-    local rec = active_sessions[id]
-    if rec and rec.buf == atom.buf then M.append_atom(rec, atom) end
+  local stream = recall_stream(atom.buf)
+  if not atom.tick or stream.tick ~= atom.tick then
+    stream.tick = atom.tick
+    stream.burst_begin = stream.tail
+    stream.burst_start = stream.previous
   end
-
-  local burst = bursts[atom.buf]
-  if not burst or not atom.tick or burst.tick ~= atom.tick then
-    burst = { tick = atom.tick, start = recall_prev_state[atom.buf], atoms = {} }
-    bursts[atom.buf] = burst
-  end
-  burst.atoms[#burst.atoms + 1] = atom
-  local prev = burst.start
-  recall_prev_state[atom.buf] = mark
+  local tail = { index = stream.tail.index + 1 }
+  stream.tail.atom = atom
+  stream.tail.next = tail
+  stream.tail = tail
+  stream.previous = mark
+  local prev = stream.burst_start
 
   -- Without a predecessor mark we can't frame "before this atom"; seed and wait.
   if not prev then return end
 
   local id = util.new_id(atom.buf)
-  local rec = M.new_active_session(id, nil, atom.win, atom.buf, prev.view, "recall")
+  local rec = M.new_active_session(id, nil, atom.win, atom.buf, prev.view, "recall", mark.mono_ns)
   rec.start_seq = prev.seq
-  rec.atoms = vim.list_slice(burst.atoms)
-  rec.last_atom_mono_ns = rec.started_mono_ns
+  rec.recall_start = stream.burst_begin
   M.store_recall(rec)
   trim_history(atom.buf, prev.seq)
 end
@@ -728,12 +776,12 @@ end
 --- predecessor mark, so the next atom reseeds.
 ---@param buf integer
 local function drop_recall(buf)
+  if not recall_streams[buf] then return end
   for _, id in ipairs(vim.list_slice(recall_id_order)) do
     local rec = active_sessions[id]
     if rec and rec.buf == buf then M.remove(id) end
   end
-  recall_prev_state[buf] = nil
-  bursts[buf] = nil
+  recall_streams[buf] = nil
 end
 
 buffer_history.set_reset_handler(function(buf)
@@ -745,16 +793,17 @@ buffer_history.set_reset_handler(function(buf)
 end)
 
 --- An unreplayable atom changed `buf`: its active recall records can no longer
---- reach their end state, so drop them and restart the predecessor chain from
---- the post-abort state.
+--- reach their end state. A live window can immediately seed the next burst.
 ---@param buf integer
----@param win integer
+---@param win? integer
 function M.abort_recall(buf, win, tick)
   drop_recall(buf)
-  local mark = { view = capture_state.capture_view(buf, win), seq = buffer_history.mark(buf) }
+  if not win then return end
+  local mark = capture_mark(buf, win)
   trim_history(buf, mark.seq)
-  recall_prev_state[buf] = mark
-  bursts[buf] = { tick = tick, atoms = {} }
+  local stream = recall_stream(buf)
+  stream.previous = mark
+  stream.tick = tick
 end
 
 --------------------------------------------------------------------------------

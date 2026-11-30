@@ -139,11 +139,7 @@ private:
   }
 
   inline int caretTargetCol(const CursorPos& pos) const {
-    return VimCore::caretTargetColInLine(lines_[pos.line], pos.col);
-  }
-
-  inline int firstNonBlankCol(int line) const {
-    return VimCore::firstNonBlankColInLine(lines_[line]);
+    return VimCore::firstNonBlankCursorCol(lines_[pos.line]);
   }
 
   inline int clampTargetColToLine(int targetCol, int line) const {
@@ -320,7 +316,7 @@ private:
     if (pos.col < bounds.lastCol - bounds.right)
       emitMotion(KSId::l, {pos.line, pos.col + 1}, onStatic);
 
-    if (pos.col > bounds.left)
+    if (pos.col > bounds.left || (bounds.left == 0 && pos.col == 0 && pos.targetCol != 0))
       emitMotion(KSId::Zero, {pos.line, bounds.left}, onStatic);
 
     int fnb = caretTargetCol(pos);
@@ -341,15 +337,17 @@ private:
     emitMotion(Down ? KSId::j : KSId::k, {newLine, newCol, pos.targetCol}, onStatic);
   }
 
+  inline CursorPos jumpLanding(CursorPos pos, int line) const {
+    if constexpr (VimOptions::startOfLine()) return {line, VimCore::firstNonBlankCursorCol(lines_[line])};
+    return {line, clampTargetColToLine(pos.targetCol, line), pos.targetCol};
+  }
+
   template<bool Top, class OnStatic>
   void emitBufferEdge(const NavState& base, OnStatic& onStatic) {
     if (Top ? hasLinesAboveBoundary() : hasLinesBelowBoundary()) return;
     CursorPos pos = base.getPos();
     int line = Top ? 0 : maxLineIndex();
-    int endpointCol = VimOptions::startOfLine()
-        ? firstNonBlankCol(line)
-        : clampTargetColToLine(pos.targetCol, line);
-    emitMotion(Top ? KSId::gg : KSId::G, {line, endpointCol, pos.targetCol}, onStatic);
+    emitMotion(Top ? KSId::gg : KSId::G, jumpLanding(pos, line), onStatic);
   }
 
   template<class OnStatic>
@@ -452,11 +450,7 @@ private:
           hasLinesAboveBoundary(), hasLinesBelowBoundary());
 
       if (targetLine != VimCore::LINE_OUTSIDE_BOUNDARY) {
-        int endpointCol = VimOptions::startOfLine()
-            ? firstNonBlankCol(targetLine)
-            : clampTargetColToLine(pos.targetCol, targetLine);
-        CursorPos endpoint(targetLine, endpointCol, pos.targetCol);
-        emitMotion(spec.ksId, endpoint, onStatic);
+        emitMotion(spec.ksId, jumpLanding(pos, targetLine), onStatic);
       }
     }
   }
@@ -522,6 +516,10 @@ private:
 
     auto isAllowedEndpoint = [&](Pos indexedPos) {
       CursorPos localPos(indexedPos.line - off, indexedPos.col);
+      if constexpr (LT == LandingType::Paragraph) {
+        if (Forward && localPos.line == maxLineIndex() && boundary_.hasLinesBelow()) return false;
+        if (!Forward && localPos.line == 0 && boundary_.hasLinesAbove()) return false;
+      }
       return isValidLocalLandingPosition(localPos);
     };
     auto results = bufferIndex_.getClosestInRange<Forward>(

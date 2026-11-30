@@ -90,6 +90,8 @@ struct SearchRegion {
   int paddingAbove;
   int paddingBelow;
 
+  int querySize(const Lines& initial, const Lines& goal) const;
+
   inline int paddedHeight() const {
     return std::max(initialEnd, goalEnd) - begin + paddingAbove + paddingBelow;
   }
@@ -98,9 +100,6 @@ struct SearchRegion {
 SearchRegion computeSearchRegion(
     int startRow, int endRow, const Lines& startLines, const Lines& endLines,
     int padding, UntouchedRows untouched = {});
-
-// Whether `keys` is one screen-line motion: `[count]gj` or `[count]gk`.
-bool isScreenLineMotion(std::string_view keys);
 
 // Rows `region` (from computeSearchRegion) of a session, as one search problem.
 SearchSlice sliceSearch(

@@ -3,10 +3,10 @@ local M = {}
 function M.check()
   vim.health.start("vimficiency")
 
-  if vim.fn.has("nvim-0.11") == 1 then
-    vim.health.ok("Neovim " .. tostring(vim.version()))
+  if require("vimficiency.util").has_cmd_atom() then
+    vim.health.ok("Neovim supports CmdAtom capture")
   else
-    vim.health.error("Neovim 0.11 or newer is required")
+    vim.health.error("This Neovim lacks the CmdAtom event required for session capture")
   end
 
   local ok, core = pcall(require, "vimficiency.ffi.core")

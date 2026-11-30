@@ -14,6 +14,11 @@ function M.decorate(win)
   ui_windows.configure_scratch_window(win, {
     cursorline = true,
     cursorcolumn = true,
+    wrap = true,
+    number = true,
+    numberwidth = 2,
+    statuscolumn = "",
+    showbreak = "NONE",
   })
 end
 
@@ -63,7 +68,7 @@ end
 ---@param row integer
 ---@param col integer
 function M.setup_window(win, buf, lines, row, col)
-  v.nvim_win_set_buf(win, buf)
+  ui_windows.show_buffer(win, buf)
 
   local line_count = #lines
   local safe_row = max(1, min(row + 1, line_count))
@@ -72,6 +77,20 @@ function M.setup_window(win, buf, lines, row, col)
   v.nvim_win_set_cursor(win, { safe_row, safe_col })
 
   M.decorate(win)
+end
+
+---@param ctx table
+local function create_headers(ctx)
+  for _, entry in ipairs(ctx.state.windows) do
+    local buf = v.nvim_create_buf(false, true)
+    vim.bo[buf].bufhidden = "wipe"
+    local win = v.nvim_open_win(buf, false, {
+      win = entry.win, split = "above", height = 1, focusable = false, mouse = false,
+      noautocmd = true,
+    })
+    ui_windows.configure_scratch_window(win, { winfixheight = true, statusline = " ", fillchars = "eob: " })
+    entry.header_win = win
+  end
 end
 
 ---@param ctx table
@@ -118,6 +137,23 @@ function M.build_grid(ctx, lines, row, col, plan)
 
   local primary = v.nvim_get_current_win()
   ctx.create_status_bar()
+  create_headers(ctx)
+  local tab = ctx.state.sim_tab
+  local group = v.nvim_create_augroup("vimfy_replay_" .. tab, { clear = true })
+  v.nvim_create_autocmd("WinResized", {
+    group = group,
+    callback = util.entry(function()
+      if v.nvim_get_current_tabpage() == ctx.state.sim_tab then ctx.update_cursor_highlights() end
+    end),
+  })
+  v.nvim_create_autocmd("TabClosed", {
+    group = group,
+    callback = util.entry(function()
+      if v.nvim_tabpage_is_valid(tab) then return end
+      v.nvim_del_augroup_by_id(group)
+      if ctx.state.sim_tab == tab then ctx.cleanup() end
+    end),
+  })
   if v.nvim_win_is_valid(primary) then
     v.nvim_set_current_win(primary)
   end
@@ -172,6 +208,7 @@ function M.focus(ctx, idx)
     default_rank = focused.default_rank,
   } }
   ctx.set_focus_state({ saved_entries = saved_entries, focused_idx = idx })
+  create_headers(ctx)
   ctx.refresh()
 end
 
@@ -185,9 +222,11 @@ function M.escape(ctx)
   local saved_entries = focus_state.saved_entries
   local focused_idx = focus_state.focused_idx
 
-  local current_win = v.nvim_get_current_win()
+  local current_win = ctx.state.windows[1].win
+  v.nvim_win_close(ctx.state.windows[1].header_win, true)
+  v.nvim_set_current_win(current_win)
   local first = saved_entries[1]
-  v.nvim_win_set_buf(current_win, first.buf)
+  ui_windows.show_buffer(current_win, first.buf)
   M.decorate(current_win)
 
   local new_windows = { {
@@ -201,7 +240,7 @@ function M.escape(ctx)
     cmd("rightbelow vsplit")
     local new_win = v.nvim_get_current_win()
     local saved = saved_entries[i]
-    v.nvim_win_set_buf(new_win, saved.buf)
+    ui_windows.show_buffer(new_win, saved.buf)
     M.decorate(new_win)
     new_windows[i] = {
       win = new_win,
@@ -226,6 +265,7 @@ function M.escape(ctx)
   local primary = new_windows[focused_idx].win
   v.nvim_set_current_win(primary)
   ctx.create_status_bar()
+  create_headers(ctx)
   if v.nvim_win_is_valid(primary) then
     v.nvim_set_current_win(primary)
   end
@@ -236,6 +276,8 @@ end
 
 ---@param ctx table
 function M.teardown_keep_pool(ctx)
+  local tab = ctx.state.sim_tab
+  ctx.state.sim_tab = nil
   ctx.state.precompute_gen = ctx.state.precompute_gen + 1
   ctx.destroy_status_bar()
 
@@ -256,14 +298,13 @@ function M.teardown_keep_pool(ctx)
   end
   ctx.state.windows = {}
 
-  if ctx.state.sim_tab and v.nvim_tabpage_is_valid(ctx.state.sim_tab) then
+  if tab and v.nvim_tabpage_is_valid(tab) then
     if ctx.state.saved_tab and v.nvim_tabpage_is_valid(ctx.state.saved_tab) then
       v.nvim_set_current_tabpage(ctx.state.saved_tab)
     end
-    local sim_tab_nr = v.nvim_tabpage_get_number(ctx.state.sim_tab)
+    local sim_tab_nr = v.nvim_tabpage_get_number(tab)
     pcall(function() cmd("tabclose " .. sim_tab_nr) end)
   end
-  ctx.state.sim_tab = nil
 end
 
 return M

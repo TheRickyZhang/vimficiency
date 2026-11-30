@@ -12,6 +12,47 @@ local config        = require("vimficiency.config")
 local validate = require("vimficiency.config.validate")
 local h             = require("_helpers")
 
+test("setup rejects bad config before replacing scoring globals or cancelling searches", function()
+  local vimfy = require("vimficiency")
+  local optimizer = require("vimficiency.ffi.optimizer")
+  local core = require("vimficiency.ffi.core")
+  local stamp = require("vimficiency.stats.log").stamp
+  local function request()
+    return optimizer.build_search_request({
+      initial_lines = { "abc" }, goal_lines = { "abc" }, start_row = 0, start_col = 0,
+      end_row = 0, end_col = 2, user_seq = "ll", user_typed = "ll", window_height = 24, scroll_amount = 12,
+    }, 0, 50)
+  end
+  vimfy.setup({})
+  local baseline, baseline_stamp = core.debug_config(), stamp()
+  local custom = {
+    default_keyboard = 2, shiftwidth = 3, weights = { key_weight = 3 },
+    optimizer = { maxNodesPopped = 75 }, count_penalty_overrides = { [0] = { base = 4 } },
+  }
+  vimfy.setup(custom)
+  local expected = vim.deepcopy(stamp())
+  local job = optimizer.analyze_start_async(request(), 1, 0)
+  assert_match(core.debug_config(), "shiftwidth: 3")
+  custom.weights.key_weight = 10
+  assert_error(function() vimfy.setup({ optimizer = { maxNodePopped = 100 } }) end, "unknown optimizer key")
+  assert_error(function() vimfy.setup({ optimizer = { maxNodesPopped = "100" } }) end, "must be a number")
+  assert_error(function() vimfy.setup({ optimizer = { maxPrefixCount = 100 } }) end, "invalid value")
+  assert_error(function() vimfy.setup({ KEY_SESSION_CAPACITY = "500" }) end, "KEY_SESSION_CAPACITY")
+  assert_error(function() vimfy.setup({ explore = { display_mode = "sideways" } }) end, "display_mode")
+  assert_error(function() vimfy.setup({ default_keyboard = 99 }) end, "default_keyboard")
+  assert_error(function() vimfy.setup({ shiftwidth = "2" }) end, "shiftwidth")
+  assert_error(function() vimfy.setup({ weights = { key_weight = math.huge } }) end, "key_weight")
+  assert_eq(stamp(), expected)
+  assert_true(optimizer.analyze_cancel(job), "the invalid setups preserved the job")
+
+  job = optimizer.analyze_start_async(request(), 1, 0)
+  vimfy.setup({})
+  assert_true(not optimizer.analyze_cancel(job), "the successful setup retired the job")
+  assert_eq(core.debug_config(), baseline)
+  assert_match(core.debug_config(), "shiftwidth: 8")
+  assert_eq(stamp(), baseline_stamp)
+end)
+
 -- Thin wrappers around the normalizers that also assign the result onto
 -- `config`. Matches what the plugin's setup path does on real user input.
 local function validate_watch(raw)
@@ -50,6 +91,11 @@ test("configure: validates weight keys", function()
 end)
 
 test("configure: validates count penalty override shape", function()
+  local core = require("vimficiency.ffi.core")
+  assert_error(function()
+    core.call(core.lib.vf_apply_config, "vf.config.Config",
+      { count_penalty_overrides = { { base = 1.0 } } }, "vf.Empty")
+  end, "Missing count penalty class")
   local class_name = first_count_class()
   assert_error(
     function()
@@ -281,6 +327,15 @@ test("validate journal.sampling: sizes are positive integers, deadline may be ze
   assert_eq(ok.sampling.idle_gap_ms, 30000)
 end)
 
+test("validate sessions: saved by default, save is a boolean", function()
+  assert_eq(config._defaults.sessions.save, true)
+  assert_eq(validate.normalize_sessions({ save = false }).save, false)
+  assert_error(function() validate.normalize_sessions({ save = "no" }) end,
+    "sessions.save", "non-boolean must error")
+  assert_error(function() validate.normalize_sessions({ save = true, keep_days = 3 }) end,
+    "unknown key", "unknown sub-key must error")
+end)
+
 test("validate stats: weight is effort by default, or uniform", function()
   assert_eq(config._defaults.stats.weight, "effort")
   assert_eq(validate.normalize_stats({ weight = "uniform" }).weight, "uniform")
@@ -293,7 +348,7 @@ end)
 test("appearance settings: edit shared selection styles and restore setup defaults", function()
   h.use_temp_data_home()
   local appearance = require("vimficiency.ui.appearance")
-  local command = require("vimficiency.subcommands").appearance
+  local command = assert(require("vimficiency.subcommands").find("appearance"))
   local origin = vim.api.nvim_get_current_win()
   local tab = vim.api.nvim_get_current_tabpage()
   command.run({})

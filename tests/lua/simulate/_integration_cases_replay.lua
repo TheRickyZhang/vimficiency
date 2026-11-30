@@ -10,23 +10,51 @@ return function(ctx)
 
   return {
   {
-    name = "Play shows observed plugin edits and groups commands in the same delivery",
+    name = "View stops a failed change before its insert text can run in Normal mode",
     run = function(next)
-      with_replay({}, { "abc" }, function()
-        local user = assert(sim._debug_get_pool().user)
-        assert_eq(#user.tokens, 1, "one observed boundary")
-        assert_eq(user.tokens[1].text, "Vdww", "all the delivered keys")
-        sim._debug_seek_to(1)
-        assert_eq(get_snapshot(1, 1), { lines = { "aXbc" }, cursor = { 1, 1 }, mode = "n" }, "recorded state")
-        sim._debug_seek_to(0)
-        assert_eq(get_snapshot(1, 0).lines, { "abc" }, "original text")
-      end, next, { recording = { row = 0, col = 0, mode = "n", steps = { {
-        keys = "Vdww", row = 0, col = 1, mode = "n", deltas = { { first = 0, old_count = 1, lines = { "aXbc" } } },
-      } } } })
+      with_replay({ "9cawx<Esc>dd", "2cawX<Esc>" }, { "alpha beta" }, function()
+        local suggestions = sim._debug_get_pool().suggestions
+        assert_eq(#suggestions[1].tokens, 1, "only the attempted change is shown")
+        assert_eq(#suggestions[1].states, 2, "initial and failed change snapshots")
+        assert_true(suggestions[1].tokens[1].error ~= nil, "pane explains why replay stopped")
+        assert_eq(get_snapshot(1, 1), { lines = { "alpha beta" }, cursor = { 1, 9 }, mode = "n" },
+          "failed selection preserves Neovim's cursor and returns to Normal")
+        assert_eq(get_snapshot(2, 1), { lines = { "X" }, cursor = { 1, 0 }, mode = "n" },
+          "successful change replays its text and escape")
+      end, next)
     end,
   },
   {
-    name = "simulate replays insert and visual sequence with virtual header",
+    name = "View shows observed plugin edits and groups commands in the same delivery",
+    run = function(next)
+      with_replay({}, { "abc" }, function()
+        local user = assert(sim._debug_get_pool().user)
+        assert_eq(#user.tokens, 2, "two observed boundaries")
+        assert_eq(user.tokens[1].text, "Vdww", "all the delivered keys")
+        sim._debug_seek_to(1)
+        assert_eq(header_lines(get_window(1))[2], "[you] Recorded 1/2 · 3 commands")
+        assert_eq(get_snapshot(1, 1), { lines = { "aXbc" }, cursor = { 1, 1 }, mode = "n" }, "recorded state")
+        sim._debug_seek_to(2)
+        assert_eq(header_lines(get_window(1))[2], "[you] Recorded 2/2")
+        sim._debug_seek_to(0)
+        assert_eq(get_snapshot(1, 0).lines, { "abc" }, "original text")
+      end, next, { recording = { row = 0, col = 0, mode = "n", steps = { {
+        keys = "Vdww", command_end = 3, row = 0, col = 1, mode = "n", deltas = { { first = 0, old_count = 1, lines = { "aXbc" } } },
+      }, { keys = "l", command_end = 4, row = 0, col = 2, mode = "n", deltas = {} } } } })
+    end,
+  },
+  {
+    name = "View replays an operator on a Visual selection",
+    run = function(next)
+      with_replay({ "vjd", "Vjcxy<Esc>" }, { "abc def", "ghi jkl", "mno" }, function()
+        local suggestions = sim._debug_get_pool().suggestions
+        assert_eq(get_snapshot(1, #suggestions[1].tokens), { lines = { "hi jkl", "mno" }, cursor = { 1, 0 }, mode = "n" })
+        assert_eq(get_snapshot(2, #suggestions[2].tokens), { lines = { "xy", "mno" }, cursor = { 1, 1 }, mode = "n" })
+      end, next)
+    end,
+  },
+  {
+    name = "simulate replays insert and visual sequence with fixed header",
     run = function(next)
       with_replay({ "jf;i<BS>3<Esc><Space>ve", "j" }, {
         "one two",
@@ -34,35 +62,23 @@ return function(ctx)
         "last line",
       }, function()
         local seq1 = get_window(1)
-        assert_eq(get_snapshot(1, 3).cursor, { 2, 3 }, "snapshot cursor after entering insert")
-        assert_eq(get_snapshot(1, 3).mode, "i", "snapshot mode after entering insert")
-
-        sim._debug_seek_to(3)
-        assert_true(header_lines(seq1.buf)[3]:find("Mode INSERT") ~= nil,
-          "insert header on mode row")
-
-        assert_eq(get_snapshot(1, 4).lines,
-          { "one two", "ab;def ghi", "last line" }, "snapshot lines after <BS>")
-        sim._debug_seek_to(4)
-        assert_eq(vim.api.nvim_buf_get_lines(seq1.buf, 0, -1, true),
-          { "one two", "ab;def ghi", "last line" }, "rendered lines after <BS>")
-
-        assert_eq(get_snapshot(1, 5).lines,
+        assert_eq(get_snapshot(1, 3).mode, "n", "insert completes in one step")
+        assert_eq(get_snapshot(1, 3).lines,
           { "one two", "ab3;def ghi", "last line" }, "snapshot lines after typed 3")
-        sim._debug_seek_to(5)
+        sim._debug_seek_to(3)
         assert_eq(vim.api.nvim_buf_get_lines(seq1.buf, 0, -1, true),
           { "one two", "ab3;def ghi", "last line" }, "rendered lines after typed 3")
 
-        assert_eq(get_snapshot(1, 8).mode, "v", "snapshot mode after visual enter")
-        sim._debug_seek_to(8)
-        assert_true(header_lines(seq1.buf)[3]:find("Mode VISUAL") ~= nil,
+        assert_eq(get_snapshot(1, 5).mode, "v", "snapshot mode after visual enter")
+        sim._debug_seek_to(5)
+        assert_true(header_lines(seq1)[3]:find("Mode VISUAL") ~= nil,
           "visual header on mode row")
-        assert_eq(get_snapshot(1, 9).cursor, { 2, 6 }, "snapshot cursor after visual e")
+        assert_eq(get_snapshot(1, 6).cursor, { 2, 6 }, "snapshot cursor after visual e")
       end, next)
     end,
   },
   {
-    name = "Play uses the saved buffer's tab stop for the probe and pane",
+    name = "View uses the saved buffer's tab stop for the probe and pane",
     run = function(next)
       local seq = "oX<Esc>"
       with_replay({ seq }, { "    source" }, function()
@@ -83,7 +99,7 @@ return function(ctx)
       }, function()
         local seq3 = get_window(3)
         assert_eq(get_snapshot(2, 3).cursor, { 1, 10 }, "snapshot cursor after leading-space replay")
-        assert_eq(get_snapshot(3, 3).cursor, { 1, 19 }, "snapshot append-at-eol cursor")
+        assert_eq(get_snapshot(3, 1).cursor, { 1, 19 }, "snapshot append-at-eol cursor")
         sim._debug_seek_to(3)
         assert_eq(vim.api.nvim_buf_get_lines(seq3.buf, 0, -1, true),
           { "alpha beta; gammaxyz", "delta epsilon", "zeta" }, "rendered append-at-eol lines")

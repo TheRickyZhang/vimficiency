@@ -30,7 +30,7 @@ function M.open(view, rows, on_change)
   local panel_buf, panel_win = buf_window.create_side_pane(
     view.scratch.win,
     "right",
-    "vimficiency://explore/panel",
+    v.nvim_buf_get_name(view.scratch.buf) .. "/settings",
     { filetype = "vimficiency" },
     { cursorline = false })
 

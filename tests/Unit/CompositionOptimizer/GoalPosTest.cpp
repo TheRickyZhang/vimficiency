@@ -188,7 +188,7 @@ TEST_F(CompositionOptimizerGoalPosTest, ClampedColumn_LinewiseDeleteLandsAtCursw
   Lines initial = {"0123456789ab", "abc", "0123456789abcdef"};
   Lines goal = {"0123456789ab", "0123456789abcdef"};
   CursorPos initialPos(0, 10);
-  CursorPos goalPos(1, 10);
+  CursorPos goalPos(1, VimOptions::startOfLine() ? 0 : 10);
 
   CompositionResult res = opt.optimize(
       initial, initialPos, goal, goalPos, CompositionOptimizerParams{}.withMaxResults(5));
@@ -202,11 +202,26 @@ TEST_F(CompositionOptimizerGoalPosTest, ClampedColumn_LinewiseDeleteLandsAtCursw
   }
 }
 
+TEST_F(CompositionOptimizerGoalPosTest, RetainsDesiredColumnAcrossShortLineOnWayToEdit) {
+  const Lines initial = {"aaaaa", "b aaaa bb", "c c a", "ccc b bbbb"};
+  const Lines goal = {"aaaaa", "b aaaabb", "c c a", "ccc b bbbb"};
+  const CursorPos start(3, 9), finish(1, 6);
+  const Config keyboard = Config::qwerty();
+  CompositionOptimizer optimizer(keyboard);
+  const auto result = optimizer.optimize(initial, start, goal, finish, {});
+  const auto& answers = result.getResults();
+  ASSERT_FALSE(answers.empty());
+  ASSERT_TRUE(OracleReplay::matches(*oracle, initial, start, "bkkx", goal, finish,
+                                    Mode::Normal, "cross short line with desired column 6"));
+  EXPECT_LE(answers.front().getCost(), getEffort("bkkx", keyboard) + 1e-9);
+  verifyGoalReached(answers.front(), initial, start, goal, finish, "short-line composition");
+}
+
 TEST_F(CompositionOptimizerGoalPosTest, ClampedColumn_LinewiseDeleteResetsCurswant) {
   Lines initial = {"0123456789ab", "abc", "012345", "0123456789abcdef"};
   Lines goal = {"0123456789ab", "012345", "0123456789abcdef"};
   CursorPos initialPos(0, 10);
-  CursorPos goalPos(2, 5);
+  CursorPos goalPos(2, VimOptions::startOfLine() ? 0 : 5);
 
   CompositionResult res = opt.optimize(
       initial, initialPos, goal, goalPos, CompositionOptimizerParams{}.withMaxResults(5));

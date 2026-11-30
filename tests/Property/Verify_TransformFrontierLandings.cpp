@@ -2,7 +2,7 @@
 #include <gtest/gtest.h>
 
 import std.compat;
-import vf.Optimizer.TransformOptimizer.TransformFrontier;
+import vf.Optimizer.CompositionOptimizer.TransformFrontier;
 import vf.tests.Property.PropertyDomains;
 import vf.tests.Utils.OracleReplay;
 

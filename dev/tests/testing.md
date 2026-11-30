@@ -80,7 +80,9 @@ reproducer files, see [Coverage-guided fuzzing](fuzzing.md).
 Compare Vimficiency and embedded Neovim side by side in `tests/Debug/Debug.cpp`. Compare
 buffer, cursor, and mode at the first divergent command. The C++ oracle API takes and returns
 zero-based positions. Fixtures can reuse an oracle across cases. `simulate()` manages
-subprocess restarts automatically. [Oracle implementation](../../tests/Utils/NeovimOracle.cpp)
+subprocess restarts automatically. `scripts/test-legacy-vim.sh` checks the historical
+`startofline`, `joinspaces`, and `noautoindent` defaults with embedded Neovim.
+[Oracle implementation](../../tests/Utils/NeovimOracle.cpp)
 
 Use `OracleReplay::matches` for an exact replay and
 `OptimizerResultChecks::expectTopResultsReplay` to check a bucket of optimizer results against
@@ -91,8 +93,9 @@ through `build/tests/vimfy_debug`.
 
 `ScoringSignature` hashes the effort model and the best costs, outcomes, and stop reasons of
 reference search windows. Stats compare scores within one `SCORING_VERSION`. An intended
-change to those costs requires updating both the version and the printed `SCORING_SIGNATURE`
-in `src/Versions.cppm`. Investigate unexpected changes before updating the signature.
+change to those costs requires updating the scoring revision and checking the Neovim and
+legacy-profile signatures in `src/Versions.cppm`. Investigate unexpected changes before
+updating a signature.
 
 The effort section covers built-in configs, key modifiers, sequence bindings, printable Insert
 input, and count penalties. Add a search window when a component can determine the winning

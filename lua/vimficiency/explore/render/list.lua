@@ -53,6 +53,9 @@ function M.render(active, continuation)
 
   local label = METRIC_LABELS[active.recommendation_sort]
   local lines = { "Recommendations (" .. label .. ")", "" }
+  if active.poll_handle and not active.poll_handle.done and not active.poll_handle.cancelled then
+    lines[#lines + 1] = "Updating plan…"
+  end
   local hl_entries = {}
 
   ---@type VF.Explore.RecRow[]

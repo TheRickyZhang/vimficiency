@@ -61,7 +61,7 @@ local function render_suggestion(result, started_mono_ns)
 
   local timing = result.analyze_ms and string.format(" · %.0fms", result.analyze_ms) or ""
   local body = string.format(
-    "vimfy regression · %s · %.0f → %.0f%s\n:Vimfy view $  ·  play $  ·  explore $",
+    "vimfy regression · %s · %.0f → %.0f%s\n:Vimfy view $  ·  explore $",
     ago, result.user_cost, optimal.cost, timing)
 
   vim.notify(body, vim.log.levels.INFO, { title = "vimfy suggest", id = "vimfy_suggest" })
@@ -90,26 +90,25 @@ local function fire_with_window(recall_alias, gate, kind)
   -- skipped silently but still counts toward the cooldown.
   if active.buf ~= vim.api.nvim_get_current_buf() then return true end
 
-  -- Snapshot the live buffer on the main thread, then offload the analyze to a
-  -- worker; finish + render in the callback.
-  local end_state = compute.capture_end_state(active)
+  local end_state = compute.completed_end_state(active)
+  if not end_state then return false end
   in_flight = compute.compute_result_for_active_async(active, end_state, deadline_ms, function(result)
     in_flight = nil
     if not result then return end
 
     -- Cost gate: consume the record but suppress the notification.
     if gate and not gate(result) then
-      session_store.convert_to_finished(id, result, recall_alias, kind)
+      session_store.convert_to_finished(id, result, kind)
       return
     end
 
     local fp = fingerprint_result(result)
     if fp == last_fingerprint then
-      session_store.convert_to_finished(id, result, recall_alias, kind)
+      session_store.convert_to_finished(id, result, kind)
       return
     end
 
-    if not session_store.convert_to_finished(id, result, recall_alias, kind) then
+    if not session_store.convert_to_finished(id, result, kind) then
       return
     end
 

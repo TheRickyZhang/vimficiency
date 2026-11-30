@@ -50,7 +50,7 @@ end
 function M.apply_globals(user_config)
   local request, consumed = build_request(user_config)
   core.call(lib.vf_apply_config, "vf.config.Config", request, "vf.Empty")
-  applied = request
+  applied = vim.deepcopy(request)
   return consumed
 end
 

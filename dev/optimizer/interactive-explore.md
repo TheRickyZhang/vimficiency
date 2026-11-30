@@ -24,8 +24,8 @@ activate the view tears it down.
 `compute_deadline_ms` bounds search after setup. Zero uses the natural search caps.
 Composition and its nested Nav searches consult `SearchControl` while popping states and can
 return the best result found so far. Cancellation is also checked between setup stages.
-`vf_explore_cancel` joins the worker, so an in-flight planning or precomputation stage can
-delay teardown.
+Cancelling invalidates the job handle immediately. A worker already in a setup stage can
+finish that stage in the background.
 
 ## Planned edits
 
@@ -35,9 +35,10 @@ possible post-edit landings. A navigation target can cover positions where no ed
 executable.
 
 Deviating from a suggested movement keeps the same planned edit. Changing planner settings
-calls `View::reconfigurePlan`. It resets progress and history if the resulting composition
-plan differs. The traced plan also carries byte spans so the header can align explored and
-optimal sequences by planned edit.
+starts a new worker with the view's plan deadline. The current plan stays usable while it
+runs. Only the latest request for a live view can install its result. An equivalent plan
+preserves progress and undo history. A different plan resets both. The traced plan also
+carries byte spans so the header can align explored and optimal sequences by planned edit.
 [Composition result](../../src/Optimizer/CompositionOptimizer/CompositionOptimizer.cppm)
 
 ## Phase machine
@@ -70,7 +71,8 @@ the next phase from the observed buffer, cursor, and mode.
   text object at its enumerated location, or a join that makes progress.
 - Transform offers edit tokens such as `dw`, `cl`, and `rX`. A join that reaches the fencepost
   can complete the edit. A replacement can also expose its deletion first and offer the
-  residual insertion on the next query.
+  residual insertion on the next query. A single-line, equal-length replacement can also
+  advance by replacing part of the region with its goal text.
 
 Duplicate tokens within an emitter are an invariant failure checked in Release builds. Explore
 merges suggestions from different start queries by token. Batch optimization can return a full
@@ -79,9 +81,9 @@ multi-token sequence, including visual-delete shortcuts.
 
 ## Snapshots, rejection, and history
 
-`View::applyEdit` accepts eligible edits before Explore ranks and limits the menu. It can also
-apply a complete Transform result from its original buffer and start position. Live input reaches `acceptSnapshot`
-with the observed lines, cursor, mode, and normalized keys. Insert entry must be in scope. A
+Both free input and an accepted suggestion run in Neovim. Explore passes the observed lines, cursor, mode, and normalized keys to `View::acceptSnapshot`. The same transition records progress and undo history regardless of the menu size. Before a scratch UI mapping or
+focus change, Explore checks the cursor and buffer change tick recorded before each key.
+It commits pending scratch movement or edits and drops the trailing UI command. Insert entry must be in scope. A
 wrong insert exit rolls back, and Lua restores the scratch buffer from the backend. If the
 live buffer, cursor, or mode still disagrees after recovery, Lua shows the invariant warning
 in the panel. [Snapshot recovery](../../lua/vimficiency/explore/input/handlers.lua) ·

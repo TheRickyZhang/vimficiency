@@ -23,11 +23,10 @@ end
 function M.build(a, refresh_ui)
   -- LuaJIT 5.1 lacks math.maxinteger.
   local DEDUP_OFF = 2147483647
-  local store = settings.settings_store()
   local function dedup_toggle(scope, key)
     return
       function()
-        local value = store[scope][key]
+        local value = settings.settings_store()[scope][key]
         if value == nil then value = default_for(scope, key) end
         return value == 1
       end,
@@ -38,7 +37,7 @@ function M.build(a, refresh_ui)
 
   local function opt_get(scope, key)
     return function()
-      local v = store[scope][key]
+      local v = settings.settings_store()[scope][key]
       if v ~= nil then return v end
       return default_for(scope, key)
     end

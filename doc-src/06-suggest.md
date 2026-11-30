@@ -26,14 +26,17 @@ is already saved as a session, reachable with the `$` alias (the most
 recent suggestion):
 
 ```vim
-:Vimfy play $           " side-by-side: before/after buffer + your vs suggested sequences
+:Vimfy view $           " side-by-side: before/after buffer + your vs suggested sequences
 :Vimfy explore $        " step through interactively
-:Vimfy save $           " persist to disk as suggest-<timestamp>.json
+:Vimfy pin $            " keep a copy as pinned/suggest-<date>-<time>.json
 ```
 
 `$` is a slot, not a history: the next suggestion replaces it. Older
 suggestions stay listed in `:Vimfy list` until the recall ring rotates them
-out, so save the ones you want to keep.
+out.
+
+Every suggestion is also saved to disk as it finishes and listed in
+`:Vimfy stats`. Pin the ones you want to find by name.
 
 To tune this gate, set `auto_suggest = { default_cost = { ... } }` (any subset
 merges over the defaults) — this alone does not auto-enable at startup. To
@@ -98,11 +101,9 @@ cost exceeds the optimal by a configurable margin. Because it runs
 the optimizer, it's idle-gated on `cost.ms` — the check only runs at
 micro-pauses between commands, not on every command.
 
-> **v1 caveat.** Cost runs the optimizer synchronously on the idle
-> tick. With `idle.ms = 3000` and `cost.ms = 300` armed together a 3s
-> pause will re-run the analyzer every 300ms until the cooldown
-> elapses. Acceptable for v1; the ADR describes a debounced-subprocess
-> plan if this shows up as a measured cost.
+Suggest starts one background search at a time. If an idle timer expires
+during Insert or Visual mode, its search ends at the last observed
+Normal-mode action in the window. A window with no such action is skipped.
 
 ## Dedup
 

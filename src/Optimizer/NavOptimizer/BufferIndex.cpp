@@ -6,33 +6,28 @@ module vf.Optimizer.NavOptimizer.BufferIndex;
 import std.compat;
 import vf.VimCore.CharMask;
 import vf.VimCore.VimCore;
+import vf.VimCore.VimMotionUtils;
 
 using namespace VimCore;
 
 BufferIndex::BufferIndex(const Lines& buffer) {
   if (buffer.empty()) return;
 
-  bool prevLineWasEmpty = true;  // Treat sentinel as empty for paragraph detection
+  const auto indexParagraphs = [&](CursorPos pos, auto motion, std::vector<Pos>& stops) {
+    while (true) {
+      const Pos before = pos.pos();
+      motion(pos, buffer);
+      if (pos.pos() == before) break;
+      stops.push_back(pos.pos());
+    }
+  };
+  indexParagraphs({0, 0}, motionParagraphNext, get(LandingType::Paragraph));
+  indexParagraphs({buffer.lastLine(), buffer.back().lastCol()}, motionParagraphPrev, backwardParagraphs_);
+  std::ranges::reverse(backwardParagraphs_);
 
   for (int line = 0; line < static_cast<int>(buffer.size()); ++line) {
     const std::string& ln = buffer[line];
-    bool lineEmpty = ln.empty() ||
-      std::all_of(ln.begin(), ln.end(), [](char c) {
-        return CharMask::isBlank(c);
-      });
-    // Paragraph boundary: empty line, or first non-empty after empty
-    if (lineEmpty) {
-      get(LandingType::Paragraph).emplace_back(line, 0);
-    } else if (prevLineWasEmpty) {
-      // First non-empty line after empty - also a paragraph boundary for {
-      get(LandingType::Paragraph).emplace_back(line, 0);
-    }
-    prevLineWasEmpty = lineEmpty;
-
-    // A truly empty line is itself a word and a WORD: w/W and b/B stop on it
-    // (e/ge have no "end" there, so WordEnd/BigWordEnd are left out). A
-    // whitespace-only line is not a word, so this is gated on ln.empty(), not
-    // lineEmpty.
+    // An empty line is a word with no word-end landing.
     if (ln.empty()) {
       get(LandingType::WordBegin).emplace_back(line, 0);
       get(LandingType::BigWordBegin).emplace_back(line, 0);
@@ -84,7 +79,7 @@ BufferIndex::BufferIndex(const Lines& buffer) {
 Pos BufferIndex::apply(LandingType type, Pos current, int count) const {
   if (count == 0) return current;
 
-  const auto& positions = get(type);
+  const auto& positions = get(type, count > 0);
   if (positions.empty()) return current;
 
   Pos result = current;
@@ -129,7 +124,7 @@ std::vector<RepeatMovementResult>
 BufferIndex::getClosestInRange(
     LandingType type, Pos currPos, Pos rangeFirst, Pos rangeLast,
     const std::function<bool(Pos)>& isAllowedEndpoint) const {
-  const auto& positions = get(type);
+  const auto& positions = get(type, Forward);
   if (positions.empty()) return {};
 
   if constexpr (Forward) {

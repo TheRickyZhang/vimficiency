@@ -38,8 +38,7 @@ string journalOf(int atoms) {
 
 // Eight atoms moving over and deleting from rows 10 and 11 of twenty, so a
 // slice cuts rows off both ends. The filetype changes from cpp to lua in the
-// tick of atom 3. Atom 2 is a `gj` that crossed a line, which the search
-// scores as `j`.
+// tick of atom 3. Atom 2 is a `j` press mapped to `gj` that crossed a line.
 string editedJournal() {
   vector<string> lines;
   for (int i = 0; i < 20; i++) lines.push_back(format("line {} of the text", i));
@@ -47,7 +46,7 @@ string editedJournal() {
   JournalBuilder j;
   j.header(5000).snapshot(lines, JournalBuilder::BUF, "cpp").resync(10, 0);
   j.next().atom("l", 10, 1);
-  j.next().atom("gj", 11, 1);
+  j.next().atom("gj", 11, 1, {.typed = "j"});
   lines[11].erase(1, 1);
   j.next().delta(11, 1, {lines[11]}).atom("x", 11, 1, edit);
   j.next().snapshot(lines, JournalBuilder::BUF, "lua").atom("k", 10, 1);
@@ -130,7 +129,7 @@ protected:
 
 }  // namespace
 
-TEST_F(JournalSamplerTest, WritesParamsThenSamplesThenTheJournalSize) {
+TEST_F(JournalSamplerTest, CoverageAdvancesBetweenSamples) {
   const string journal = journalOf(5);
   writeFile(dir / "a.vfj", journal);
 
@@ -140,7 +139,7 @@ TEST_F(JournalSamplerTest, WritesParamsThenSamplesThenTheJournalSize) {
   EXPECT_EQ(result.evaluated, 2);
 
   const vector<vf::journal::SampleRecord> written = records();
-  ASSERT_EQ(written.size(), 4u);
+  ASSERT_EQ(written.size(), 5u);
   ASSERT_TRUE(written[0].has_params());
   EXPECT_EQ(written[0].params().stamp().scoring_version(), SCORING_VERSION);
   EXPECT_EQ(written[0].params().samples_format(), SAMPLES_FORMAT);
@@ -161,8 +160,9 @@ TEST_F(JournalSamplerTest, WritesParamsThenSamplesThenTheJournalSize) {
   EXPECT_EQ(first.commands(1).keys(), "l");
   EXPECT_EQ(first.commands(1).kind(), "motion");
 
-  EXPECT_EQ(written[2].sample().first_atom(), 2);
-  EXPECT_EQ(written[3].journal_size(), ssize(journal));
+  EXPECT_EQ(written[2].journal_size(), ssize(journalOf(3)));
+  EXPECT_EQ(written[3].sample().first_atom(), 2);
+  EXPECT_EQ(written[4].journal_size(), ssize(journal));
   EXPECT_FALSE(fs::exists(dir / "a.inprogress"));
 }
 
@@ -193,6 +193,45 @@ TEST_F(JournalSamplerTest, AnUnchangedJournalIsNotSampledAgain) {
   EXPECT_EQ(readFile(dir / "a.samples"), before);
 }
 
+TEST_F(JournalSamplerTest, UnsupportedJournalsKeepTheirSourceAndSamples) {
+  JournalBuilder journal;
+  journal.header(1000, JOURNAL_FORMAT + 1).snapshot({"text"}).resync(0, 0);
+  writeFile(dir / "a.vfj", journal.bytes());
+  fs::last_write_time(dir / "a.vfj", fs::file_time_type::clock::now() - chrono::days(keepDays + 1));
+  vf::journal::SampleFile old;
+  auto& previous = *old.add_records()->mutable_params();
+  previous = params;
+  stampSampleParams(previous);
+  previous.set_samples_format(SAMPLES_FORMAT - 1);
+  old.add_records()->set_journal_size(journal.bytes().size());
+  writeFile(dir / "a.samples", old.SerializeAsString());
+
+  const auto result = run();
+  EXPECT_EQ(result.error, "");
+  EXPECT_EQ(result.rolledUp, 0);
+  EXPECT_EQ(readFile(dir / "a.vfj"), journal.bytes());
+  EXPECT_EQ(readFile(dir / "a.samples"), old.SerializeAsString());
+}
+
+TEST_F(JournalSamplerTest, PartialJournalTailWaitsForTheRestBeforeRetention) {
+  const string whole = journalOf(5);
+  writeFile(dir / "a.vfj", whole.substr(0, whole.size() - 1));
+  fs::last_write_time(dir / "a.vfj", fs::file_time_type::clock::now() - chrono::days(keepDays + 1));
+
+  auto partial = run();
+  ASSERT_EQ(partial.error, "");
+  EXPECT_EQ(partial.rolledUp, 0);
+  ASSERT_TRUE(fs::exists(dir / "a.vfj"));
+  EXPECT_EQ(records().back().journal_size(), ssize(journalOf(4)));
+
+  writeFile(dir / "a.vfj", whole);
+  fs::last_write_time(dir / "a.vfj", fs::file_time_type::clock::now() - chrono::days(keepDays + 1));
+  const auto complete = run();
+  EXPECT_EQ(complete.error, "");
+  EXPECT_EQ(complete.rolledUp, 1);
+  EXPECT_FALSE(fs::exists(dir / "a.vfj"));
+}
+
 TEST_F(JournalSamplerTest, AGrownJournalIsSampledFromItsNewPart) {
   writeFile(dir / "a.vfj", journalOf(5));
   run();
@@ -213,9 +252,11 @@ TEST_F(JournalSamplerTest, OtherParamsStartTheSamplesOver) {
   EXPECT_EQ(run().evaluated, 2);
 
   const vector<vf::journal::SampleRecord> written = records();
-  ASSERT_EQ(written.size(), 4u);
+  ASSERT_FALSE(written.empty());
   EXPECT_EQ(written[0].params().window_sizes(0), 4);
-  EXPECT_EQ(written[1].sample().window_size(), 4);
+  const auto all = samples();
+  ASSERT_EQ(all.size(), 2u);
+  EXPECT_EQ(all[0].window_size(), 4);
 }
 
 TEST_F(JournalSamplerTest, AWindowARunDiedOnIsRecordedAndSkipped) {
@@ -247,7 +288,7 @@ TEST_F(JournalSamplerTest, ACommittedWindowWithACrashMarkerIsCountedOnce) {
 
   vf::journal::SampleFile file;
   ASSERT_TRUE(file.ParseFromString(readFile(dir / "a.samples")));
-  file.mutable_records()->DeleteSubrange(2, 2);
+  file.mutable_records()->DeleteSubrange(2, file.records_size() - 2);
   writeFile(dir / "a.samples", file.SerializeAsString());
   auto& marker = *file.mutable_records(1)->mutable_sample();
   marker.set_outcome(vf::journal::Sample::crashed);
@@ -270,11 +311,11 @@ TEST_F(JournalSamplerTest, ATruncatedSamplesRecordIsRedone) {
 
   EXPECT_EQ(run().evaluated, 1);
 
-  const vector<vf::journal::SampleRecord> written = records();
-  ASSERT_EQ(written.size(), 4u);
-  EXPECT_EQ(written[1].sample().first_atom(), 0);
-  EXPECT_EQ(written[2].sample().first_atom(), 2);
-  EXPECT_TRUE(written[3].has_journal_size());
+  const auto all = samples();
+  ASSERT_EQ(all.size(), 2u);
+  EXPECT_EQ(all[0].first_atom(), 0);
+  EXPECT_EQ(all[1].first_atom(), 2);
+  EXPECT_EQ(records().back().journal_size(), ssize(journalOf(5)));
 }
 
 TEST_F(JournalSamplerTest, EachJournalGetsItsOwnSamples) {
@@ -293,6 +334,20 @@ TEST_F(JournalSamplerTest, RejectsAWindowSizeBelowOne) {
   params.set_window_sizes(0, 0);
 
   EXPECT_EQ(run().error, "window_sizes must be positive");
+}
+
+TEST_F(JournalSamplerTest, RejectsInvalidScoringParametersBeforeSampling) {
+  params.set_deadline_ms(-1);
+  EXPECT_EQ(run().error, "deadline_ms must be non-negative");
+  params.set_deadline_ms(0);
+  params.mutable_stamp()->set_slice_padding(-1);
+  EXPECT_EQ(run().error, "slice_padding must be non-negative");
+  const auto invalidDetail = detail(journalRun("a.vfj", 2, 1));
+  ASSERT_FALSE(invalidDetail);
+  EXPECT_EQ(invalidDetail.error(), "slice_padding must be non-negative");
+  params.mutable_stamp()->set_slice_padding(0);
+  params.mutable_stamp()->set_results_calculated(0);
+  EXPECT_EQ(run().error, "results_calculated must be positive");
 }
 
 TEST_F(JournalSamplerTest, RejectsKeepDaysBelowOne) {
@@ -363,12 +418,12 @@ TEST_F(JournalSamplerTest, EverySampledRunIsSlicedAgainAsItWasScored) {
     ASSERT_TRUE(got.has_value()) << got.error();
 
     string typed;
-    string scored;
+    string resolved;
     for (const vf::stats::Command& command : sample.commands()) {
-      typed += command.keys();
-      scored += command.keys() == "gj" ? "j" : command.keys();
+      typed += command.keys() == "gj" ? "j" : command.keys();
+      resolved += command.keys();
     }
-    EXPECT_EQ(got->keys(), scored);
+    EXPECT_EQ(got->keys(), resolved);
     EXPECT_EQ(got->typed(), typed);
     EXPECT_EQ(got->filetype(), sample.first_atom() >= 4 ? "lua" : "cpp");
 
@@ -393,6 +448,8 @@ TEST_F(JournalSamplerTest, EverySampledRunIsSlicedAgainAsItWasScored) {
     for (int i = 0; i < recording.steps_size(); i++) {
       const auto& step = recording.steps(i);
       EXPECT_EQ(step.keys(), sample.commands(i).keys());
+      if (step.keys() == "gj") EXPECT_EQ(step.typed(), "j");
+      else EXPECT_FALSE(step.has_typed());
       EXPECT_EQ(step.mode(), "n");
       for (const auto& delta : step.deltas()) {
         ASSERT_GE(delta.first(), 0);

@@ -118,6 +118,7 @@ perl -CSD -i -ne '
     $line = "$text$pad$anchor\n";
   }
 
+  $line =~ s/[ \t]+$//;
   print $line;
   $prev_rule = $cur_is_rule;
 ' "$target"

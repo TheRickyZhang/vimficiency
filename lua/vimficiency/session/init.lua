@@ -62,7 +62,7 @@ local function make_session_listener(alias, id)
         session.lossy_warned = true
         vim.schedule(function()
           vim.notify("Vimfy: session [" .. alias .. "] recorded Lua mapping `" .. atom.keys ..
-            "` by its typed keys; Play shows the recorded result " ..
+            "` by its typed keys; View shows the recorded result " ..
             "(lossy_mappings = \"allow\" silences this)", vim.log.levels.WARN)
         end)
       end
@@ -85,7 +85,7 @@ local function start_named_session(alias, kind)
   local id = util.new_id(buf)
   local start_state = capture_state.capture_state(buf, win)
 
-  atom_stream.add_listener(id, make_session_listener(alias, id))
+  atom_stream.add_listener(id, make_session_listener(alias, id), true)
 
   return session_store.new_active_session(id, id, win, buf, start_state, kind)
 end
@@ -104,49 +104,77 @@ function M.start(alias)
   notify_started("started", alias, session_store.store_named(alias, active))
 end
 
----@param alias string
-function M.watch(alias)
-  local cfg = config.watch
-  if not cfg or not cfg.idle then
-    error("Watch is not configured. Add `watch = { idle = { ms = N }, cooldown_ms = N }` to setup{}.", 0)
-  end
-
-  local active = start_named_session(alias, "watch")
-  local id = active.id
-
-  local disarm = end_trigger.arm_idle({
-    name = "watch_" .. id,
-    idle_ms = cfg.idle.ms,
-    cooldown_ms = cfg.cooldown_ms,
-    on_fire = function()
-      local rec = session_store.get_active(alias)
-      if not rec or rec.id ~= id then return false end
-      M.finish(alias)
-      return true
-    end,
-  })
-  if not disarm then
-    atom_stream.remove_listener(active.stream_sub)
-    error("vimfy watch [" .. alias .. "] failed to arm idle trigger", 0)
-  end
-
-  active.watch_disarm = disarm
-  notify_started("watching", alias, session_store.store_named(alias, active))
-end
-
 --- Compute, store, and announce the result for an active record. The record's
 --- kind is already decided (mark/watch at start, recall from the ring)
 ---@param active VF.Session.Active
 ---@param alias string
-local function finish_active(active, alias)
-  local result = compute.compute_result_for_active(active, compute.capture_end_state(active))
-  session_store.convert_to_finished(active.id, result, alias)
+---@param end_state VF.BufferState
+local function finish_active(active, alias, end_state)
+  local result, reason = compute.compute_result_for_active(active, end_state)
+  if not result then
+    session_store.remove(active.id)
+    vim.notify("vimfy dropped [" .. alias .. "]: " .. reason, vim.log.levels.WARN)
+    return
+  end
+  session_store.convert_to_finished(active.id, result)
 
   local message = result_view.format_message("vimfy finished [" .. alias .. "]", result)
   if result.analyze_ms then
     message = message .. string.format("\n  optimizer: %.0f ms", result.analyze_ms)
   end
   vim.notify(message, vim.log.levels.INFO)
+end
+
+local function arm_watch(alias, active)
+  local cfg = config.watch
+  if not cfg or not cfg.idle then return true end
+
+  active.watch_disarm = end_trigger.arm_idle({
+    name = "watch_" .. active.id,
+    idle_ms = cfg.idle.ms,
+    cooldown_ms = cfg.cooldown_ms,
+    win = active.win,
+    on_fire = function()
+      if session_store.get_active(alias) ~= active then return false end
+      if not v.nvim_win_is_valid(active.win) or v.nvim_win_get_buf(active.win) ~= active.buf then
+        session_store.remove(active.id)
+        return false
+      end
+      local state = compute.completed_end_state(active)
+      if not state then return false end
+      finish_active(active, alias, state)
+      return true
+    end,
+  })
+  return active.watch_disarm ~= nil
+end
+
+function M.rearm_watches()
+  for _, alias in ipairs(session_store.list_aliases()) do
+    if alias_mod.is_named(alias) then
+      local active = session_store.get_active(alias)
+      if active and active.kind == "watch" then
+        if active.watch_disarm then active.watch_disarm() end
+        active.watch_disarm = nil
+        if not arm_watch(alias, active) then
+          vim.notify("vimfy watch [" .. alias .. "] could not reset its timer; use :Vimfy finish", vim.log.levels.WARN)
+        end
+      end
+    end
+  end
+end
+
+---@param alias string
+function M.watch(alias)
+  if not config.watch then
+    error("Watch is not configured. Add `watch = { idle = { ms = N }, cooldown_ms = N }` to setup{}.", 0)
+  end
+  local active = start_named_session(alias, "watch")
+  if not arm_watch(alias, active) then
+    atom_stream.remove_listener(active.stream_sub)
+    error("vimfy watch [" .. alias .. "] failed to arm idle trigger", 0)
+  end
+  notify_started("watching", alias, session_store.store_named(alias, active))
 end
 
 ---@param alias string
@@ -157,7 +185,7 @@ function M.finish(alias)
   if not active then
     error("Session '" .. alias .. "' not found or already finished.", 0)
   end
-  finish_active(active, alias)
+  finish_active(active, alias, compute.capture_end_state(active))
 end
 
 ---@param alias string
@@ -167,12 +195,12 @@ function M.recall(alias)
   local active = session_store.get_active(alias)
   if not active then
     if kind == "recall_key" then
-      error("No recall session found for '" .. alias .. "' commands ago.", 0)
+      error("No recall session found for '" .. alias .. "' recorded command atoms ago.", 0)
     end
     error("No recall session found within '" .. alias .. "'. " ..
       "Try a larger window or indexing by key count (e.g. 'recall 20').", 0)
   end
-  finish_active(active, alias)
+  finish_active(active, alias, compute.capture_end_state(active))
 end
 
 ---@param alias string

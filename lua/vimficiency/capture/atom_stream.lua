@@ -10,8 +10,7 @@
 -- state use the preceding delivery's mark. See `dev/lua/atom-stream.md`.
 
 ---@class (exact) VF.AtomStream
----@field supported       fun(): boolean
----@field add_listener    fun(name: string, listener: fun(atom: VF.Atom, decision: VF.Atom.Decision)): boolean
+---@field add_listener    fun(name: string, listener: fun(atom: VF.Atom, decision: VF.Atom.Decision), recover_skipped_input?: boolean): boolean
 ---@field remove_listener fun(name: string)
 ---@field shutdown        fun()
 ---@field in_live_file_buffer fun(buf: integer, win: integer): boolean
@@ -25,6 +24,7 @@ local M = {}
 local config = require("vimficiency.config")
 local ffi_session = require("vimficiency.ffi.session")
 local keynorm = require("vimficiency.capture.keynorm")
+local insert_folds = require("vimficiency.capture.insert_folds")
 local capture_state = require("vimficiency.capture.state")
 local util = require("vimficiency.util")
 
@@ -42,6 +42,7 @@ local util = require("vimficiency.util")
 ---@field keys         string        # Replayable post-mapping sequence (notation); "" when unavailable. Feed this to the simulator/optimizer.
 ---@field kind         string        # The event's `type`: operator, insert, motion, normal, visual, jump, scroll, excmd, mouse or mapping.
 ---@field typed        string        # Physical keys pressed since the previous atom (notation). Cost the user by these; never replay them. Atoms delivered together cannot be told apart, so an earlier one carries the keys of a later one, which gets "".
+---@field fold_offsets? integer[]   # Pairs of byte offsets in typed, half-open.
 ---@field typed_insert string        # Of `typed`, the insert text: keys pressed in an insert that did not end it. `keys` also holds what mappings typed there.
 ---@field buf          integer       # Buffer the atom fired for (`ev.buf`).
 ---@field win          integer       # Focused window at atom time.
@@ -62,7 +63,7 @@ local util = require("vimficiency.util")
 ---@return VF.Atom.Decision
 local function classify(atom_type, keys_raw, keys_norm, changed, moved)
   local replayable = keys_raw ~= nil and keys_raw ~= ""
-    and atom_type ~= "excmd" and not keynorm.is_mouse(keys_norm)
+    and atom_type ~= "excmd" and atom_type ~= "mouse" and not keynorm.is_mouse(keys_norm)
   if replayable then return "record" end
   return (changed or moved) and "abort" or "skip"
 end
@@ -113,13 +114,6 @@ end
 local listener_by_name = {}
 local listener_count = 0
 local augroup = nil
-local autocmd_id = nil
-
---- True when the running Neovim exposes `##CmdAtom`.
----@return boolean
-function M.supported()
-  return vim.fn.exists("##CmdAtom") == 1
-end
 
 -- Vim prepends an additional 1 onto commands, which we want to drop for accurate replay and effort
 ---@param s string
@@ -144,6 +138,7 @@ local on_key_ns = vim.api.nvim_create_namespace("vimfy_atom_typed")
 ---@type VF.AtomStream.Input[]
 local inputs = {}
 local any_fed = false
+local pressed_bytes = 0
 -- The latest press that may be insert text, until the mode after it is seen.
 ---@type VF.AtomStream.Input|nil
 local unsettled = nil
@@ -151,7 +146,8 @@ local unsettled = nil
 local last_mapping_in_visual = false
 
 local function reset_pressed()
-  inputs, any_fed, unsettled = {}, false, nil
+  inputs, any_fed, unsettled, pressed_bytes = {}, false, nil, 0
+  return insert_folds.take()
 end
 
 ---@param raw string
@@ -161,6 +157,7 @@ local function add_input(raw, fed)
   local keys = keynorm.without_mouse(keynorm.normalize(raw))
   if keys == "" then return end
   local input = { keys = keys, fed = fed, insert = false }
+  pressed_bytes = pressed_bytes + #keys
   inputs[#inputs + 1] = input
   any_fed = any_fed or fed
   return input
@@ -273,20 +270,21 @@ end
 --- text; forgets them.
 ---@return string typed
 ---@return string typed_insert
+---@return integer[]? fold_offsets
 local function take_pressed()
   settle()
   local taken, fed = inputs, any_fed
-  reset_pressed()
+  local fold_offsets = reset_pressed()
   if fed then
     local pressed = ffi_session.typed_keys(taken)
-    return pressed.typed, pressed.typed_insert
+    return pressed.typed, pressed.typed_insert, nil
   end
   local typed, typed_insert = {}, {}
   for i, input in ipairs(taken) do
     typed[i] = input.keys
     if input.insert then typed_insert[#typed_insert + 1] = input.keys end
   end
-  return table.concat(typed), table.concat(typed_insert)
+  return table.concat(typed), table.concat(typed_insert), fold_offsets
 end
 
 local tick = 0
@@ -322,7 +320,7 @@ local function dispatch(ev)
     keys_norm = (d.count and d.count > 1 and tostring(d.count) or "") .. lhs_norm
   end
   local decision = classify(d.type, keys_raw, keys_norm, changed, moved)
-  local typed, typed_insert = take_pressed()
+  local typed, typed_insert, fold_offsets = take_pressed()
   local rows = visited_rows(d, {})
   if rows[2] == rows[1] then rows[2] = nil end
   if not tick_open then
@@ -339,6 +337,7 @@ local function dispatch(ev)
     kind  = d.type,
     typed = typed,
     typed_insert = typed_insert,
+    fold_offsets = fold_offsets,
     buf   = ev.buf,
     win   = vim.api.nvim_get_current_win(),
     lossy = lossy,
@@ -353,21 +352,35 @@ local function dispatch(ev)
 end
 
 local function ensure_autocmd()
-  if autocmd_id then return end
+  if augroup then return end
   reset_pressed()
   augroup = vim.api.nvim_create_augroup("VimficiencyAtoms", { clear = true })
-  autocmd_id = vim.api.nvim_create_autocmd("CmdAtom", {
+  vim.api.nvim_create_autocmd("CmdAtom", {
     group = augroup,
     callback = util.entry(dispatch),
+  })
+  vim.api.nvim_create_autocmd("SafeState", {
+    group = augroup,
+    callback = util.entry(function()
+      if pressed_bytes == 0 or any_fed or vim.api.nvim_get_mode().mode ~= "i" then return end
+      local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+      if M.in_live_file_buffer(buf, win) then insert_folds.observe(buf, win, pressed_bytes) end
+    end),
+  })
+  vim.api.nvim_create_autocmd("ModeChanged", {
+    group = augroup, callback = insert_folds.leave,
+  })
+  vim.api.nvim_create_autocmd({ "BufLeave", "WinLeave" }, {
+    group = augroup, callback = function() insert_folds.take() end,
   })
   vim.on_key(on_key, on_key_ns)
   wrap_input_functions().record = record_input
 end
 
 local function stop_autocmd()
-  if not autocmd_id then return end
-  vim.api.nvim_del_autocmd(autocmd_id)
-  autocmd_id = nil
+  if not augroup then return end
+  vim.api.nvim_del_augroup_by_id(augroup)
+  augroup = nil
   vim.on_key(nil, on_key_ns)
   if input_hooks and input_hooks.record == record_input then input_hooks.record = nil end
   reset_pressed()
@@ -376,11 +389,26 @@ end
 --- Attach a named atom listener
 ---@param name string
 ---@param listener fun(atom: VF.Atom, decision: VF.Atom.Decision)
+---@param recover_skipped_input? boolean  For session consumers that discard skipped events.
 ---@return boolean success
-function M.add_listener(name, listener)
+function M.add_listener(name, listener, recover_skipped_input)
   if listener_by_name[name] then return false end
   ensure_autocmd()
-  listener_by_name[name] = listener
+  if recover_skipped_input then
+    local skipped
+    listener_by_name[name] = function(atom, decision)
+      local previous = skipped
+      skipped = decision == "skip" and atom.keys == "" and atom.typed ~= "" and atom or nil
+      if previous and decision == "record" and atom.tick == previous.tick and atom.buf == previous.buf
+          and atom.win == previous.win and atom.typed == "" and atom.keys == previous.typed then
+        atom = vim.tbl_extend("force", atom, { typed = previous.typed, typed_insert = previous.typed_insert })
+        atom.fold_offsets = previous.fold_offsets
+      end
+      listener(atom, decision)
+    end
+  else
+    listener_by_name[name] = listener
+  end
   listener_count = listener_count + 1
   return true
 end
@@ -397,10 +425,6 @@ end
 --- Tear down the autocmd and drop every listener.
 function M.shutdown()
   stop_autocmd()
-  if augroup then
-    vim.api.nvim_del_augroup_by_id(augroup)
-    augroup = nil
-  end
   listener_by_name = {}
   listener_count = 0
 end

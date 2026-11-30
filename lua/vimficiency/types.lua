@@ -5,10 +5,15 @@
 ---@field data ffi.cdata*
 ---@field len ffi.cdata*
 
+---@class VF.QueryShape
+---@field nav_only boolean
+---@field query_size integer
+
 --- One search problem for analyze or explore-start: `vf.search.SearchRequest`
 --- (src/LuaExports/proto/search.proto). Rows/cols are 0-indexed and relative to
 --- the slice.
 ---@class VF.SearchRequest
+---@field query? VF.QueryShape
 ---@field initial_lines string[]
 ---@field goal_lines string[]
 ---@field start_row integer
@@ -47,7 +52,19 @@
 ---@field transform? table<string, number|integer|boolean>
 ---@field composition? table<string, number|integer|boolean>
 
+---@class VF.Sequence.InsertPart
+---@field correction boolean
+---@field fold? string
+---@field text string
+---@field literal boolean
+---@field label? [string, string]
+---@field first_step? integer
+
 ---@class VF.Sequence.Token
+---@field command_count? integer
+---@field insert_parts? VF.Sequence.InsertPart[]
+---@field recorded_parts? VF.Sequence.Token[]
+---@field parts? VF.Sequence.Token[]
 ---@field text string
 ---@field kind "movement"|"delete"|"change"|"visual"|"typed"|"escape"|"unavailable"|"recorded"
 ---@field error? string

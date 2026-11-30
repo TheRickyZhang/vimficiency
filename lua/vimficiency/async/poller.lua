@@ -27,7 +27,11 @@ local POLL_INTERVAL_MS = 25
 ---@param on_error fun()
 ---@return VF.Async.PollHandle
 function M.start(poll_fn, cancel_fn, on_ready, on_error)
-  local timer = assert(vim.uv.new_timer())
+  local timer, timer_err = vim.uv.new_timer()
+  if not timer then
+    cancel_fn()
+    error(timer_err, 0)
+  end
   local handle = { done = false, cancelled = false, cancel_fn = cancel_fn }
 
   local function close_timer()
@@ -59,6 +63,7 @@ function M.start(poll_fn, cancel_fn, on_ready, on_error)
   end)))
   if not started then
     close_timer()
+    cancel_fn()
     error(start_err, 0)
   end
 

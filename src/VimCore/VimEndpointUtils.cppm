@@ -75,11 +75,6 @@ enum class WordOperatorTarget {
   DeleteBackToWordEnd,
 };
 
-enum class WordTextObjectKind {
-  Inner,
-  Around,
-};
-
 struct WordBoundaryContext {
   int leftColOffset = 0;
   int rightColOffset = 0;
@@ -120,18 +115,6 @@ CharRange wordOperatorRange(CursorPos cursor,
                             WordOperatorTarget target,
                             bool isBigWord,
                             WordBoundaryContext boundary = {});
-
-CharRange wordTextObjectRange(CursorPos cursor,
-                              const Lines& lines,
-                              WordTextObjectKind kind,
-                              bool isBigWord,
-                              WordBoundaryContext boundary = {});
-
-CharRange wordTextObjectChangeRange(CursorPos cursor,
-                                    const Lines& lines,
-                                    WordTextObjectKind kind,
-                                    bool isBigWord,
-                                    WordBoundaryContext boundary = {});
 
 CharRange quotePairRange(std::string_view line, Pos open, int closeCol, bool isInner);
 bool isBackslashEscaped(std::string_view line, int col);

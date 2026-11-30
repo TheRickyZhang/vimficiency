@@ -118,7 +118,7 @@ test("explore flow: insert mismatch suggests backspace repair", function()
 
       local list_lines = vim.api.nvim_buf_get_lines(view.list_buf, 0, -1, false)
       assert_true(
-        table.concat(list_lines, "\n"):find("<BS> ␣%*␣i", 1) ~= nil,
+        table.concat(list_lines, "\n"):find("⌫ ␣%*␣i", 1) ~= nil,
         "insert suggestion should repair the astray suffix with backspace")
     end)
   end)

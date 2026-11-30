@@ -2,6 +2,7 @@
 
 import std.compat;
 import vf.LuaExports.AsyncJob;
+import vf.Optimizer.GlobalRuntimeOptions;
 import vf.Optimizer.SearchControl;
 
 using VF::LuaExports::AsyncJob;
@@ -21,6 +22,26 @@ TEST(AsyncJobTest, ThrowingRunBecomesReadyWithAnError) {
       0, 0, [](int&, const SearchControl&) { throw std::out_of_range("boom"); });
   while (!job->ready()) std::this_thread::yield();
   EXPECT_EQ(job->error(), "C++ exception: boom");
+}
+
+TEST(AsyncJobTest, WorkerUsesCountPenaltiesFromLaunch) {
+  auto& options = globalRuntimeOptions();
+  const auto previous = options;
+  options.useCountPenaltyOverrides = true;
+  auto& word = options.countPenaltyOverrides[toIndex(CountClass::EditWord)];
+  word = PartialCountPenaltyParams{.base = 17.0};
+  std::promise<void> configured;
+  AsyncJob<double> job(0, 0, [&](double& effort, const SearchControl&) {
+    configured.get_future().wait();
+    effort = runtimeCountPenalty<CountClass::EditWord>({.count = 2});
+  });
+  const double expected = runtimeCountPenalty<CountClass::EditWord>({.count = 2});
+  word->base = 29.0;
+  configured.set_value();
+  while (!job.ready()) std::this_thread::yield();
+  EXPECT_EQ(job.state(), expected);
+  EXPECT_NE(job.state(), runtimeCountPenalty<CountClass::EditWord>({.count = 2}));
+  options = previous;
 }
 
 // Records, at destruction, whether the run body had finished with it.

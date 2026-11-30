@@ -26,11 +26,12 @@ using Explore::Outcome;
 
 ViewRegistry g_registry;
 
-SuggestionSortMode suggestionSortMode(vf::explore::RecommendationsRequest::SortMode mode) {
+Expected<SuggestionSortMode> suggestionSortMode(vf::explore::RecommendationsRequest::SortMode mode) {
   switch (mode) {
     case vf::explore::RecommendationsRequest::distance: return SuggestionSortMode::Distance;
     case vf::explore::RecommendationsRequest::score:    return SuggestionSortMode::Score;
-    default:                                            return SuggestionSortMode::Effort;
+    case vf::explore::RecommendationsRequest::effort:   return SuggestionSortMode::Effort;
+    default: return unexpectedError("unknown recommendation sort_mode");
   }
 }
 
@@ -104,21 +105,46 @@ Proto headerRowsMessage(const View& v) {
   return proto(msg);
 }
 
-// Background composition search. The job owns its inputs and config so the
-// worker is independent of the request bytes and the main thread. The View is
-// constructed from the precomputed plan only once `vf_explore_poll` observes
-// `ready()`.
 struct ExploreState {
-  SearchInputs inputs;
-  CompositionOptimizerParams compositionParams;
-  Config config;
+  Explore::PlanRequest request;
   CompositionTraceResult trace;
 };
 using ExploreJob = AsyncJob<ExploreState>;
 
-JobRegistry<ExploreJob> g_jobs;
+JobRegistry<ExploreJob>& exploreJobs() {
+  static JobRegistry<ExploreJob> jobs;
+  return jobs;
+}
+
+unordered_map<int, int> g_reconfigureJobs;
+
+int startPlan(Explore::PlanRequest request, int deadlineMs) {
+  return exploreJobs().create(make_unique<ExploreJob>(
+      ExploreState{std::move(request), {}}, deadlineMs,
+      [](ExploreState& s, const SearchControl& control) {
+        s.trace = s.request.compute(control);
+      }));
+}
+
+auto reconfigureJob(int jobId) {
+  return ranges::find_if(g_reconfigureJobs, [jobId](const auto& entry) {
+    return entry.second == jobId;
+  });
+}
+
+Proto jobHandle(int jobId) {
+  vf::JobHandle handle;
+  handle.set_job_id(jobId);
+  return proto(handle);
+}
 
 }  // namespace
+
+void VF::LuaExports::closeExploreViewsAndJobs() {
+  exploreJobs().cancelAll();
+  g_reconfigureJobs.clear();
+  g_registry.clear();
+}
 
 extern "C" {
 
@@ -126,25 +152,18 @@ VFByteSlice vf_explore_start_async(const char* request, size_t request_len) {
   static string storage;
   return guardedRequest<vf::explore::StartRequest>(
       storage, request, request_len, [](const vf::explore::StartRequest& req) -> ProtoResult {
-        auto inputs = logic::decodeSearchRequest(req.search());
+        auto inputs = logic::decodeSearchRequest(req);
         if (!inputs) return unexpected(inputs.error());
         CompositionOptimizerParams compositionParams =
             inputs->overrides.resolved(CompositionOptimizerParams{});
         compositionParams.transform.indent = inputs->indent;
 
-        auto job = std::make_unique<ExploreJob>(
-            ExploreState{std::move(*inputs), std::move(compositionParams), g_config_internal, {}},
-            req.deadline_ms(),
-            [](ExploreState& s, const SearchControl& control) {
-              s.trace = View::computeTrace(
-                  s.inputs.initialLines, s.inputs.initialPos,
-                  s.inputs.goalLines, s.inputs.goalPos,
-                  s.compositionParams, s.inputs.userSeq,
-                  s.inputs.boundary, s.inputs.navContext, s.config, control);
-            });
-        vf::JobHandle handle;
-        handle.set_job_id(g_jobs.create(std::move(job)));
-        return proto(handle);
+        auto context = make_shared<const Explore::PlanInputs>(Explore::PlanInputs{
+            std::move(inputs->initialLines), inputs->initialPos,
+            std::move(inputs->goalLines), inputs->goalPos,
+            std::move(inputs->boundary), inputs->navContext, g_config_internal,
+            std::move(inputs->userTyped)});
+        return jobHandle(startPlan({std::move(context), std::move(compositionParams)}, req.deadline_ms()));
       });
 }
 
@@ -153,30 +172,30 @@ VFByteSlice vf_explore_start_async(const char* request, size_t request_len) {
 // view_id, or returns the worker's failure.
 VFByteSlice vf_explore_poll(int job_id) {
   static string storage;
-  return guardedPoll(storage, g_jobs, job_id, [](ExploreState& s) {
-    SearchInputs& in = s.inputs;
+  if (reconfigureJob(job_id) != g_reconfigureJobs.end()) {
+    return guarded(storage, []() -> ProtoResult { return unexpectedError("expected an Explore open job"); });
+  }
+  return guardedPoll(storage, exploreJobs(), job_id, [](ExploreState& s) {
     vf::explore::ViewHandle handle;
-    handle.set_view_id(g_registry.create(
-        std::move(in.initialLines),
-        in.initialPos,
-        std::move(in.goalLines),
-        in.goalPos,
-        std::move(in.boundary),
-        in.navContext,
-        std::move(s.config),
-        in.userSeq,
-        s.compositionParams,
-        std::move(s.trace)));
+    handle.set_view_id(g_registry.create(std::move(s.request), std::move(s.trace)));
     return proto(handle);
   });
 }
 
 int vf_explore_cancel(int job_id) {
-  return noUnwind([&] { return g_jobs.cancel(job_id) ? 1 : 0; });
+  return noUnwind([&] {
+    auto it = reconfigureJob(job_id);
+    if (it != g_reconfigureJobs.end()) g_reconfigureJobs.erase(it);
+    return exploreJobs().cancel(job_id) ? 1 : 0;
+  });
 }
 
 int vf_explore_destroy(int view_id) {
-  return noUnwind([&] { return g_registry.destroy(view_id) ? 1 : 0; });
+  return noUnwind([&] {
+    auto job = g_reconfigureJobs.extract(view_id);
+    if (job) exploreJobs().cancel(job.mapped());
+    return g_registry.destroy(view_id) ? 1 : 0;
+  });
 }
 
 VFByteSlice vf_explore_state(int view_id) {
@@ -190,28 +209,52 @@ VFByteSlice vf_explore_recommendations(const char* request, size_t request_len) 
       storage, request, request_len,
       [](const vf::explore::RecommendationsRequest& req) -> ProtoResult {
         if (req.max_count() < 0) return unexpectedError("max_count must be non-negative");
+        auto sort = suggestionSortMode(req.sort_mode());
+        if (!sort) return unexpected(sort.error());
         auto overrides = logic::parseOverrides(req.optimizer_overrides());
         if (!overrides) return unexpected(overrides.error());
         return g_registry.with(req.view_id(), [&](View& v) {
           return recommendationsMessage(v.recommendations(
-              req.max_count(), &*overrides, suggestionSortMode(req.sort_mode())));
+              req.max_count(), &*overrides, *sort));
         });
       });
 }
 
-VFByteSlice vf_explore_reconfigure_plan(const char* request, size_t request_len) {
+VFByteSlice vf_explore_reconfigure_start_async(const char* request, size_t request_len) {
   static string storage;
   return guardedRequest<vf::explore::ReconfigurePlanRequest>(
       storage, request, request_len,
       [](const vf::explore::ReconfigurePlanRequest& req) -> ProtoResult {
+        if (req.deadline_ms() < 0) return unexpectedError("deadline_ms must be non-negative");
         auto overrides = logic::parseOverrides(req.optimizer_overrides());
         if (!overrides) return unexpected(overrides.error());
         return g_registry.with(req.view_id(), [&](View& v) {
-          vf::explore::ReconfigurePlanResult msg;
-          msg.set_reset(v.reconfigurePlan(overrides->resolved(CompositionOptimizerParams{})));
-          return proto(msg);
+          auto request = v.planRequest(overrides->resolved(CompositionOptimizerParams{}));
+          int& pending = g_reconfigureJobs[req.view_id()];
+          int jobId = startPlan(std::move(request), req.deadline_ms());
+          if (pending) exploreJobs().cancel(pending);
+          pending = jobId;
+          return jobHandle(jobId);
         });
       });
+}
+
+VFByteSlice vf_explore_reconfigure_poll(int job_id) {
+  static string storage;
+  auto pending = reconfigureJob(job_id);
+  if (pending == g_reconfigureJobs.end()) {
+    return guarded(storage, [&]() -> ProtoResult { return unexpectedError("unknown job_id " + to_string(job_id)); });
+  }
+  if (exploreJobs().running(job_id)) return storePending(storage);
+  int viewId = pending->first;
+  g_reconfigureJobs.erase(pending);
+  return guardedPoll(storage, exploreJobs(), job_id, [viewId](ExploreState& s) {
+    return g_registry.with(viewId, [&](View& v) {
+      vf::explore::ReconfigurePlanResult msg;
+      msg.set_reset(v.applyPlan(std::move(s.request.params), std::move(s.trace)));
+      return proto(msg);
+    });
+  });
 }
 
 VFByteSlice vf_explore_current_lines(int view_id) {

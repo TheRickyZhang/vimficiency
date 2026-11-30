@@ -12,7 +12,6 @@ export import vf.Effort.EffortBank;
 export import vf.Optimizer.CompositionOptimizer.CompositionOptimizer;
 export import vf.Optimizer.CompositionOptimizer.EditSequenceSpan;
 export import vf.Optimizer.FrontierCommon;
-export import vf.Explore.Rejected;
 export import vf.Types.CursorPos;
 export import vf.Types.Lines;
 export import vf.Types.NavContext;
@@ -54,7 +53,7 @@ inline int phaseIndex(const Phase& p) {
 // cost of ~128 bytes per snapshot. Equality compares only the active prefix
 // `[0, size)` so trailing zero-initialized entries don't break State equality.
 struct EditSpanList {
-  std::array<EditSequenceSpan, 16> spans{};
+  std::array<EditSequenceSpan, CompositionOptimizer::MAX_PLANNED_EDITS> spans{};
   uint8_t size = 0;
 
   inline bool operator==(const EditSpanList& other) const {
@@ -63,7 +62,7 @@ struct EditSpanList {
   }
 
   inline void push(EditSequenceSpan s) {
-    assert(size < spans.size() && "EditSpanList overflow (>16 edits)");
+    assert(size < spans.size());
     spans[size++] = s;
   }
 };
@@ -92,36 +91,29 @@ struct State {
 
 // Action outcomes. Successful transitions return void; the new live state
 // is read back via View::state(). Failures return Rejected with a reason.
+struct Rejected { std::string reason; };
 using Outcome = std::expected<void, Rejected>;
+
+struct PlanInputs {
+  Lines initialLines;
+  CursorPos initialPos;
+  Lines goalLines;
+  CursorPos goalPos;
+  NavBoundary boundary;
+  NavContext navContext;
+  Config config;
+  std::string userSequence;
+};
+
+struct PlanRequest {
+  std::shared_ptr<const PlanInputs> inputs;
+  CompositionOptimizerParams params;
+  CompositionTraceResult compute(const SearchControl& control) const;
+};
 
 class View {
 public:
-  View(Lines initialLines, CursorPos initialPos,
-       Lines goalLines, CursorPos goalPos,
-       NavBoundary boundary, NavContext navContext, Config config,
-       std::string_view userSequence = "",
-       CompositionOptimizerParams compositionParams = {});
-
-  // Async variant: the heavy composition search has already run (on a worker
-  // thread via `computeTrace`); this just installs the precomputed plan, so the
-  // View is always fully formed — never in a "plan pending" state.
-  View(Lines initialLines, CursorPos initialPos,
-       Lines goalLines, CursorPos goalPos,
-       NavBoundary boundary, NavContext navContext, Config config,
-       std::string_view userSequence,
-       CompositionOptimizerParams compositionParams,
-       CompositionTraceResult precomputedPlan);
-
-  // Runs the composition search (the heavy, blocking work). Static so the async
-  // FFI worker can run it off-thread, then hand the result to the precomputed-
-  // plan constructor. The synchronous path passes NEVER_STOP.
-  static CompositionTraceResult computeTrace(
-      const Lines& initialLines, CursorPos initialPos,
-      const Lines& goalLines, CursorPos goalPos,
-      const CompositionOptimizerParams& compositionParams,
-      std::string_view userSequence,
-      const NavBoundary& boundary, const NavContext& navContext,
-      const Config& config, const SearchControl& control);
+  View(PlanRequest request, CompositionTraceResult trace);
 
   // --- Query ---
   inline const Phase& phase() const { return state_.phase; }
@@ -146,7 +138,8 @@ public:
       const OptimizerParamOverrides* overrides = nullptr,
       SuggestionSortMode sortMode = SuggestionSortMode::Effort) const;
   // Returns true when the new plan differs and live state was reset.
-  bool reconfigurePlan(CompositionOptimizerParams compositionParams);
+  bool applyPlan(CompositionOptimizerParams params, CompositionTraceResult trace);
+  PlanRequest planRequest(CompositionOptimizerParams params) const;
 
   // Explored/optimal rows are plan-aligned; user input has no such boundary.
   struct HeaderRows {
@@ -157,39 +150,18 @@ public:
 
   // Sequence-text inputs are Vim key notation. Lua normalizes raw input with
   // `vim.fn.keytrans` before crossing the FFI.
-  Outcome applyMovement(std::string_view movementText);
-  Outcome acceptCursorMove(CursorPos newCursor, std::string_view rawKeys);
-  Outcome applyEdit(std::string_view text, const OptimizerParamOverrides* overrides = nullptr);
-  Outcome acceptBufferState(const Lines& newLines, CursorPos newCursor,
-                            std::string_view rawKeys);
-  Outcome beginInsert();
-  // Buffer-state completion for Insert. Accept iff `newLines` matches the
-  // planned fencepost after the in-flight edit. On mismatch, state is unchanged.
-  Outcome acceptInsertExit(const Lines& newLines, CursorPos newCursor,
-                           std::string_view rawKeys);
   Outcome acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
                          std::string_view rawKeys, bool insertMode);
-  // Abort Insert without polluting redo. Pops the matching undo entry
-  // (the beginInsert commit) in-place.
-  Outcome cancelInsert();
   Outcome undo();
   Outcome redo();
 
 private:
-  // Immutable view context
-  Lines initialLines_;
-  CursorPos initialPos_;
-  Lines goalLines_;
-  CursorPos goalPos_;
-  NavBoundary boundary_;
-  NavContext navContext_;
-  Config config_;
-  EffortBank bank_;
-  std::string userSequence_;
-  // Single source of truth for composition params: shared between the
-  // initial plan computation and any per-phase recomputation
-  // (e.g. join plans during recommendations()), so the two paths cannot drift.
+  Outcome finishEdit(int editIndex, CursorPos cursor, std::string_view keys);
+  void cancelInsert(int editIndex);
+
+  std::shared_ptr<const PlanInputs> inputs_;
   CompositionOptimizerParams compositionParams_;
+  EffortBank bank_;
   int totalEdits_ = 0;
 
   // Persistent composition plan + phase-scoped frontier artifacts. Always
@@ -210,8 +182,6 @@ private:
 
   // --- Internal helpers ---
 
-  CompositionTraceResult computePlan(
-      CompositionOptimizerParams compositionParams) const;
   void installPlan(CompositionTraceResult traced);
   void resetToInitial();
 
@@ -245,26 +215,6 @@ private:
       int editIndex,
       int maxCount) const;
 
-  // Motion gate: succeed iff phase is Navigate/Transform, returning the
-  // navigation/edit index. Navigate(totalEdits) is valid here because the
-  // post-final-edit nav segment still accepts cursor movement.
-  std::expected<int, Rejected> requireNavigateOrTransform(
-      std::string_view action) const;
-
-  // Edit-bearing gate: succeed iff phase is Navigate/Transform and the index
-  // references a real planned edit. Use this before plannedEditAt(...).
-  std::expected<int, Rejected> requirePlannedEditTarget(
-      std::string_view action) const;
-
-  // Gate helper: succeed iff phase is Insert, returning the edit index.
-  std::expected<int, Rejected> requireInsert(std::string_view action) const;
-
-  // Advance phase after an edit completes: Transform/Insert(i) →
-  // Navigate/Transform(i+1) (snapping lines to the next fencepost). When
-  // `editIndex == totalEdits_ - 1`, transitions to Navigate(totalEdits_) —
-  // the post-final-edit nav segment. Completion is then a derived predicate
-  // (see isCompleted) that triggers when the cursor reaches goalPos.
-  Outcome afterEditCompleted(State next, int editIndex);
 };
 
 }  // namespace Explore

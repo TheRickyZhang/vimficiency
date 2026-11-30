@@ -6,6 +6,7 @@
 
 import std.compat;
 import vf.tests.Unit.NavOptimizer.ManualTestHelpers;
+import vf.tests.Utils.NeovimOracle;
 
 using namespace std;
 
@@ -15,6 +16,21 @@ namespace {
 //  0   4   8     14   19   24  28    34      word begins
 //  2   6   12    17   22   26  32    38      word ends
 const Lines WORD_LINE = {"one two three four five six seven eight"};
+
+TEST_F(NavOptimizer_ManualTest, CountedParagraphRecommendationsLandWhereNeovimDoes) {
+  const Lines lines = {"first", "", "", "a", " ", "b", "", "", "c", "", "d", "", "last"};
+  NeovimOracle oracle;
+  NavOptimizer opt(Config::uniform());
+  const auto params = NavOptimizerParams{}.withDistanceWeight(0)
+      .withMaxResults(150).withMaxResultsPerEndPos(150);
+  for (const string command : {"4}", "4{"}) {
+    const CursorPos start(command.back() == '}' ? 0 : lines.lastLine(), 0);
+    const auto actual = oracle.simulate(lines, start.line, start.col, command);
+    const CursorPos goal(actual.row, actual.col);
+    const auto results = opt.optimize(lines, start, goal, params).getResults();
+    EXPECT_TRUE(hasSequence(results, command)) << command << " should reach " << goal;
+  }
+}
 
 TEST_F(NavOptimizer_ManualTest, CountedWordMotionsAreDiscovered) {
   EXPECT_TRUE(contains_all(runOptimizer(WORD_LINE, {0, 0}, {0, 19}, "wwww"), {"4w"}));

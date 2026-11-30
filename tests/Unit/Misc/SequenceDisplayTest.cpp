@@ -70,7 +70,7 @@ TEST(SequenceDisplayTest, TypedChunksJoinDisplayedParts) {
           {.kind = "key", .text = "<BS>"},
           {.kind = "literal", .text = " * i"},
       }),
-      "<BS> " + string(VF::PrettyText::SPACE) + "*" +
+      "⌫ " + string(VF::PrettyText::SPACE) + "*" +
           string(VF::PrettyText::SPACE) + "i");
 }
 

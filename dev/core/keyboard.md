@@ -6,7 +6,7 @@ The `src/Keyboard/` module handles physical keyboard representation, key mapping
 
 | Concept | Description | Source |
 |---------|-------------|--------|
-| `Key` | Physical key enum (61 keys) | `Key.cppm` |
+| `Key` | Physical key enum | `Key.cppm` |
 | `PhysicalKeys` | Ordered list of keys representing keystrokes | `PhysicalKeys.cppm` |
 | `Hand`, `Finger` | Ergonomic metadata for effort calculation | `Hand.cppm`, `Finger.cppm` |
 | `CharToKeys` | Single character → key sequence | `ToKeys/CharToKeys.cppm` |
@@ -115,7 +115,7 @@ The `RunningEffort` class (`Effort/RunningEffort.cppm`) computes typing cost fro
 - Base key cost (some keys harder than others)
 - Same-finger bigrams on different keys (penalty)
 - Same-key repeats (priced separately, not as same-finger)
-- Hand alternation (bonus)
+- Hand alternation (additive cost)
 - Good/bad rolls (inward vs outward finger sequences)
 
 Only the running total, the stroke count, the additive penalty, and the

@@ -1,15 +1,4 @@
-// Primitive-level oracle property tests for word text objects.
-//
-// Uses VimCore::currentWord (a faithful port of Vim's current_word from
-// textobject.c) plus operator-level extensions applied at the
-// wordTextObjectRange layer:
-//   - daw extension through trailing empty line when starting on blank
-//   - op_delete linewise promotion when inclusive end lands on NUL of empty
-//   - clearopbeep cursor placement on failed text-object motions (in
-//     interpreter), with no insert-mode transition for c
-//   - <Esc> as Normal-mode no-op for the post-failure-c case
-//
-// All daw/diw/daW/diW and caw/ciw/caW/ciW variants are covered.
+// Compare Interpreter word-object edits and failed selections with Neovim.
 
 #include <fuzztest/fuzztest.h>
 #include <gtest/gtest.h>
@@ -43,13 +32,15 @@ struct TextObjectSpec {
   vector<string> lines;
   int cursorIndex;
   int commandKind;
+  int count;
 };
 
 auto TextObjectSpecDomain() {
   return fuzztest::StructOf<TextObjectSpec>(
       WordLinesDomain(1, 4),
       fuzztest::InRange<int>(0, 200),
-      fuzztest::InRange<int>(0, 7));
+      fuzztest::InRange<int>(0, 7),
+      fuzztest::InRange<int>(1, 5));
 }
 
 string textObjectCommand(int kind) {
@@ -66,6 +57,7 @@ class VerifyWordTextObjects {
     Lines lines(spec.lines);
     CursorPos cursor = lines.cursorFromFlatIndexClamped(spec.cursorIndex);
     string seq = textObjectCommand(spec.commandKind);
+    if (spec.count > 1) seq = to_string(spec.count) + seq;
 
     OracleReplay::expectModelMatchesOracle(oracle_, lines, cursor, seq, "word text object primitive");
   }
@@ -77,4 +69,9 @@ class VerifyWordTextObjects {
 }  // namespace
 
 FUZZ_TEST_F(VerifyWordTextObjects, WordTextObjectsMatchOracle)
-    .WithDomains(TextObjectSpecDomain());
+    .WithDomains(TextObjectSpecDomain())
+    .WithSeeds({{TextObjectSpec{{"abc  a.b"}, 5, 0, 3}},
+                {TextObjectSpec{{"abc", "", "bac"}, 1, 4, 2}},
+                {TextObjectSpec{{"a", ""}, 0, 2, 5}},
+                {TextObjectSpec{{"a  b, c"}, 2, 5, 3}},
+                {TextObjectSpec{{"", "", "c"}, 0, 7, 2}}});

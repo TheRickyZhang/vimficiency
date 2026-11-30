@@ -37,7 +37,7 @@ Counted motion emitters apply penalty at creation time:
 `TransformExplorer` counted emitters apply penalty into the emitted `RunningEffort`:
 - `{n}dd` -> `CountClass::EditLine`
 - `{n}J`, `{n}gJ` -> `CountClass::Join`
-- `{n}de/{n}dw/{n}db/{n}dge` -> `CountClass::EditWord`
+- `{n}de/{n}dw/{n}db/{n}dge` and counted `aw` -> `CountClass::EditWord`
 - `{n}dE/{n}dW/{n}dB/{n}dgE` -> `CountClass::EditBigWord`
 - `{n}x` -> `CountClass::EditChar`
 

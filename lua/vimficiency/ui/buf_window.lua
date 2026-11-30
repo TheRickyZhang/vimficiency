@@ -72,7 +72,7 @@ function M.create_side_pane(anchor_win, side, name, buffer_options, window_optio
 
   local win = split_and_capture(split_cmd)
   local buf = M.create_scratch_buffer(name, buffer_options)
-  v.nvim_win_set_buf(win, buf)
+  ui_windows.show_buffer(win, buf)
   ui_windows.configure_side_pane(win, window_options)
   return buf, win
 end

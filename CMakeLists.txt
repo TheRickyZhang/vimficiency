@@ -11,7 +11,7 @@ if(NOT CMAKE_GENERATOR MATCHES "Ninja")
   message(FATAL_ERROR "C++ modules need the Ninja generator: cmake -G Ninja -B build ...")
 endif()
 
-project(vimficiency VERSION 0.4.0 LANGUAGES CXX)
+project(vimficiency VERSION 0.5.0 LANGUAGES CXX)
 
 # Third-party targets inherit C++23 and would otherwise be dependency-scanned
 # for modules they don't use; only project targets opt in.
@@ -78,7 +78,7 @@ endif()
 # Key differences when enabled:
 #   - startofline: ON (cursor goes to first non-blank on gg/G/dd/etc)
 #   - joinspaces: ON (two spaces after .!? when joining lines)
-#   - Y: yy behavior (yank line) instead of y$ (yank to EOL)
+#   - autoindent: OFF when no buffer-local indent options were supplied
 option(VIMF_LEGACY_VIM "Use legacy Vim defaults instead of Neovim defaults" OFF)
 
 # Produces STATIC libvimfy_core.a.
@@ -226,9 +226,6 @@ if(VIMF_WASM)
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_BINARY_DIR}/generated
   )
-  target_compile_definitions(vimfy_planner_wasm PRIVATE
-    $<$<BOOL:${VIMF_LEGACY_VIM}>:VIMF_LEGACY_VIM>
-  )
   set_target_properties(vimfy_planner_wasm PROPERTIES
     OUTPUT_NAME vimfy_planner
     SUFFIX ".js"
@@ -286,14 +283,7 @@ target_include_directories(vimfy_core PUBLIC
     ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
-# VIMF_TRACK_STATES is consumed via the generated BuildConfig.h (see above).
-# VIMF_DEBUG and VIMF_LEGACY_VIM are still surfaced as raw macros here because
-# their source-side readers currently use mismatched names (tracked as
-# cleanup items in dev/architecture/todo.md).
-target_compile_definitions(vimfy_core PUBLIC
-    $<$<BOOL:${VIMF_DEBUG}>:VIMF_DEBUG>
-    $<$<BOOL:${VIMF_LEGACY_VIM}>:VIMF_LEGACY_VIM>
-)
+target_compile_definitions(vimfy_core PUBLIC $<$<BOOL:${VIMF_DEBUG}>:VIMF_DEBUG>)
 
 # Protobuf carries the FFI requests and results declared in src/LuaExports/proto/
 # (dev/lua/ffi-payloads.md). Generated C++ only compiles against the exact

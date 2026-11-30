@@ -415,8 +415,7 @@ optimizeImpl(
             + ")-[" + to_string(nextEdit.endPos.line) + "," +
             to_string(nextEdit.endPos.col) + ")");
 
-      // Toward the starts the edit was solved from, split at the cursor: they
-      // can have gaps, and the nav search never leaves a start inside its goal.
+      // Split the solved starts at the cursor so a gap does not become a zero-motion goal.
       const vector<CursorPos>& starts = transformResult.startPositions();
       auto exploreToStarts = [&](auto first, auto last) {
         if (first == last) return;
@@ -538,8 +537,8 @@ CompositionResult CompositionOptimizer::optimize(
 
   // Only the search is declined; the plan still travels (stored session diffs
   // and the explore view read it).
-  if (ctx.totalEdits() > 16) {
-    debug("Cannot support more than 16 edits");
+  if (ctx.totalEdits() > MAX_PLANNED_EDITS) {
+    debug("Too many planned edits:", ctx.totalEdits());
     return buildCompositionResult({}, initialLines, goalPos, ctx);
   }
 
@@ -573,8 +572,8 @@ CompositionTraceResult CompositionOptimizer::optimizeWithEditSpans(
                                params, config, nullptr, control);
   if (ctx.aborted) return {};
 
-  if (ctx.totalEdits() > 16) {
-    debug("Cannot support more than 16 edits");
+  if (ctx.totalEdits() > MAX_PLANNED_EDITS) {
+    debug("Too many planned edits:", ctx.totalEdits());
     return {buildCompositionResult({}, initialLines, goalPos, ctx), {}};
   }
 

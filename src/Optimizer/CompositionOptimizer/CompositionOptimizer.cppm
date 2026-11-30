@@ -108,6 +108,7 @@ struct CompositionTraceResult {
 };
 
 struct CompositionOptimizer {
+  static constexpr int MAX_PLANNED_EDITS = 16;
   Config config;
 
   inline explicit CompositionOptimizer(const Config& config) : config(config) {}

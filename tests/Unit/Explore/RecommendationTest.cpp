@@ -2,6 +2,7 @@
 
 import std.compat;
 import vf.tests.Unit.Explore.TestHelpers;
+import vf.tests.Utils.OracleReplay;
 
 using namespace std;
 
@@ -60,7 +61,7 @@ TEST_F(ExploreViewTest, RecommendationCostDiffIncludesAcceptedSequence) {
   Lines lines{Line("foo bar baz")};
   auto view = makeView(lines, {0, 0}, lines, {0, 8});
 
-  ASSERT_TRUE(view.applyMovement("w").has_value());
+  ASSERT_TRUE(runInNeovim(view, "w").has_value());
 
   auto recs = view.recommendations(5);
   auto rec = find_if(recs.begin(), recs.end(), [](const Suggestion& candidate) {
@@ -179,7 +180,7 @@ TEST_F(ExploreViewTest, TransformPhaseSurfacesReplaceCharForSingleCharacterDiff)
   Lines goal{Line("aBc")};
   auto view = makeView(initial, {0, 0}, goal, {0, 1});
 
-  ASSERT_TRUE(view.applyMovement("l").has_value());
+  ASSERT_TRUE(runInNeovim(view, "l").has_value());
   ASSERT_TRUE(std::holds_alternative<Explore::Transform>(view.phase()));
 
   auto recs = view.recommendations(20);
@@ -361,6 +362,92 @@ TEST(TransformFrontier, LinewiseDeletePreservesRequestedLineCount) {
   EXPECT_TRUE(suggests(Lines{"one"}, {0, 0}, {0, 3}, "dd"));
 }
 
+TEST(TransformFrontier, WordEndDeleteExaminesTheWholePrefixForLinewisePromotion) {
+  const Config config = Config::uniform();
+  const EffortBank bank(config);
+  NeovimOracle oracle;
+  const CursorPos begin{1, 3}, end{2, 1};
+  for (const string prefix : {"YXX", "   "}) {
+    const Lines before{"d", prefix + " ", "d"};
+    const DiffState diff(begin, end, before.getSpan(begin, end).flatten(), "",
+                         TransformBoundary(before, begin, end));
+    const auto suggestions = collectTransformEdits(
+        TransformFrontierQuery{FrontierQuery{.lines = before, .cursor = begin}, diff}, config, bank);
+    const bool preservesPrefix = prefix == "YXX";
+    for (const string command : {"de", "dE"}) {
+      SCOPED_TRACE(command + " with prefix '" + prefix + "'");
+      const Lines expected = preservesPrefix ? Lines{"d", prefix} : Lines{"d"};
+      const CursorPos landing = preservesPrefix ? CursorPos(1, 2) : CursorPos(0, 0);
+      EXPECT_TRUE(OracleReplay::matches(oracle, before, begin, command, expected, landing));
+      const auto rec = ranges::find(suggestions, command, &Suggestion::token);
+      EXPECT_EQ(rec != suggestions.end(), preservesPrefix);
+      if (rec != suggestions.end()) EXPECT_EQ(rec->landingPos, landing);
+    }
+  }
+}
+
+TEST(TransformFrontier, AroundWordFromBlankLineMatchesDeleteAndChangeInNeovim) {
+  const Lines before{"first", "", "one", "  two", "third"};
+  const CursorPos start{1, 0};
+  const Config config = Config::uniform();
+  const EffortBank bank(config);
+  NeovimOracle oracle;
+  for (bool change : {false, true}) {
+    const CursorPos end = change ? CursorPos(2, 3) : CursorPos(3, 0);
+    const string inserted = change ? "#" : "";
+    const DiffState diff(start, end, before.getSpan(start, end).flatten(), inserted,
+                         TransformBoundary(before, start, end));
+    const auto suggestions = collectTransformEdits(
+        TransformFrontierQuery{FrontierQuery{.lines = before, .cursor = start}, diff}, config, bank);
+    const Lines expected = change ? Lines{"first", "#", "  two", "third"}
+                                  : Lines{"first", "  two", "third"};
+    for (char word : {'w', 'W'}) {
+      const string command = string(change ? "ca" : "da") + word;
+      SCOPED_TRACE(command);
+      const string replay = change ? command + "#<Esc>" : command;
+      const CursorPos landing{start.line, !change && VimOptions::startOfLine() ? 2 : 0};
+      EXPECT_TRUE(OracleReplay::matches(oracle, before, start, replay, expected, landing));
+      const auto rec = ranges::find(suggestions, command, &Suggestion::token);
+      EXPECT_NE(rec, suggestions.end());
+      if (rec != suggestions.end()) EXPECT_EQ(rec->landingPos, landing);
+    }
+  }
+}
+
+TEST(TransformFrontier, CountedAroundWordFinishesExactlyTheProtectedRegion) {
+  const Lines before{"keep alpha beta gamma delta after"};
+  const CursorPos cursor{0, 7};
+  const Config config = Config::uniform();
+  const EffortBank bank(config);
+  NeovimOracle oracle;
+  auto suggestions = [&](int begin, int end, string replacement,
+                         const OptimizerParamOverrides* overrides = nullptr) {
+    const CursorPos first{0, begin}, last{0, end};
+    const DiffState diff(first, last, before.getSpan(first, last).flatten(), replacement,
+                         TransformBoundary(before, first, last));
+    return collectTransformEdits(
+        TransformFrontierQuery{FrontierQuery{.lines = before, .cursor = cursor, .overrides = overrides},
+                               diff}, config, bank);
+  };
+  for (bool change : {false, true}) {
+    const string token = change ? "4caw" : "4daw";
+    const auto recs = suggestions(5, 28, change ? "X" : "");
+    const auto rec = ranges::find(recs, token, &Suggestion::token);
+    ASSERT_NE(rec, recs.end()) << token;
+    EXPECT_EQ(rec->landingPos, CursorPos(0, 5));
+    EXPECT_TRUE(OracleReplay::matches(oracle, before, cursor, token + (change ? "X<Esc>" : ""),
+                                      Lines{change ? "keep Xafter" : "keep after"}, CursorPos(0, 5)));
+  }
+  for (auto [begin, end] : {pair{6, 28}, pair{5, 27}, pair{5, 29}}) {
+    EXPECT_FALSE(ranges::contains(suggestions(begin, end, ""), "4daw", &Suggestion::token));
+  }
+  const auto minTwo = *OptimizerParamOverrides::parse("transform:minPrefixCount=2");
+  EXPECT_FALSE(ranges::contains(suggestions(5, 16, ""), "2daw", &Suggestion::token));
+  EXPECT_TRUE(ranges::contains(suggestions(5, 16, "", &minTwo), "2daw", &Suggestion::token));
+  const auto maxThree = *OptimizerParamOverrides::parse("transform:maxPrefixCount=3");
+  EXPECT_FALSE(ranges::contains(suggestions(5, 28, "", &maxThree), "4daw", &Suggestion::token));
+}
+
 // A replacement whose edit region is two empty lines ("\n"): a bare J joins
 // them to the cleared shell ([prefix+suffix] = [""]) that the goal text is then
 // typed into. deleteToChangeChar has no J case, so routing J through the
@@ -411,7 +498,7 @@ TEST_F(ExploreViewTest, NavigateMotionRecommendationsLandOnEditStarts) {
 
     motionCount++;
     auto probe = makeView(initial, {0, 0}, goal, {0, 22});
-    auto moved = probe.acceptCursorMove(rec.landingPos, rec.token);
+    auto moved = runInNeovim(probe, rec.token);
     ASSERT_TRUE(moved.has_value()) << "motion rec rejected: " << rec.token;
     if (std::holds_alternative<Explore::Transform>(probe.phase())) {
       hasRecoveryMotion = true;
@@ -492,8 +579,10 @@ TEST_F(ExploreViewTest, InsertRecommendationRetypesSuffixSpacesForMultiLineRepla
   // typed tail must re-type them, as the batch ChangeGoalHandler does.
   Lines initial{Line("x foo  bar")};
   Lines goal{Line("x a"), Line("b  bar")};
-  auto view = makeView(initial, {0, 2}, goal, {1, 2});
-  ASSERT_TRUE(view.beginInsert().has_value());
+  CompositionOptimizerParams params;
+  params.transform.indent.autoindent = true;
+  auto view = makeView(initial, {0, 2}, goal, {1, 2}, params);
+  ASSERT_TRUE(runInNeovim(view, "i").has_value());
 
   auto recs = view.recommendations(5);
   ASSERT_EQ(recs.size(), 1u);

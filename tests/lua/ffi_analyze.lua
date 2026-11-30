@@ -262,6 +262,15 @@ test("ffi.analyze: accepts one empty physical line", function()
   assert_true(user_cost >= 0, "user cost should parse")
 end)
 
+test("ffi.analyze: the physical key cost bounds mapped sequences", function()
+  local lines = { "abcdefghijklmnopqrstuvwxyz" }
+  local results, user_cost = ffi_lib.analyze(request(lines, lines, {
+    end_col = 12, user_seq = string.rep("l", 12), user_typed = "a",
+  }), 20)
+  assert_true(#results > 0)
+  for _, result in ipairs(results) do assert_true(result.cost <= 2 * user_cost) end
+end)
+
 test("ffi.analyze: preserves trailing empty physical lines", function()
   local results, user_cost = ffi_lib.analyze(request({ "a", "" }, { "a", "" }, {
     end_row = 1,
@@ -284,6 +293,18 @@ test("ffi.analyze: typed non-ASCII text is analyzed, not rejected", function()
     assert_true(result.seq:find("é", 1, true) ~= nil,
       "typed bytes must cross intact; got " .. vim.inspect(result.seq))
   end
+end)
+
+test("ffi: analyze and Explore reject invalid search settings at the call site", function()
+  local req = request({ "" }, { "" }, {})
+  assert_error(function() ffi_lib.analyze(req, 0) end, "results_calculated must be positive")
+  assert_error(function() ffi_lib.analyze_start_async(req, 0, 0) end, "results_calculated must be positive")
+  assert_error(function() ffi_lib.analyze_start_async(req, 1, -1) end, "deadline_ms")
+  assert_error(function() ffi_lib.explore_start_async(req, -1) end, "deadline_ms")
+  req.scroll_amount = -1
+  assert_error(function() ffi_lib.analyze(req, 1) end, "scroll_amount")
+  assert_error(function() ffi_lib.analyze_start_async(req, 1, 0) end, "scroll_amount")
+  assert_error(function() ffi_lib.explore_start_async(req, 0) end, "scroll_amount")
 end)
 
 test("ffi.analyze: rejects empty line arrays", function()

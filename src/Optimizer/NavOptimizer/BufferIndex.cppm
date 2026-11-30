@@ -10,9 +10,7 @@ export import vf.Types.LandingType;
 
 export {
 
-// One line of context is enough for all current indexed landing classes:
-// paragraph starts need previous-line state; word/bigWord classes are line-local.
-// Callers may still use symmetric halos to keep window math simple.
+// A one-line halo keeps artificial end-of-buffer paragraph landings outside the slice.
 inline constexpr int BUFFER_INDEX_CONTEXT_LINES = 1;
 
 struct RepeatMovementResult {
@@ -31,8 +29,10 @@ class BufferIndex {
   // Future optimization: could merge all vectors into one contiguous array
   // with offset indices per type, improving cache locality
   std::array<std::vector<Pos>, static_cast<size_t>(LandingType::COUNT)> positions_;
+  std::vector<Pos> backwardParagraphs_;
 
-  inline const std::vector<Pos>& get(LandingType type) const {
+  inline const std::vector<Pos>& get(LandingType type, bool forward) const {
+    if (!forward && type == LandingType::Paragraph) return backwardParagraphs_;
     return positions_[static_cast<size_t>(type)];
   }
   inline std::vector<Pos>& get(LandingType type) {
@@ -42,8 +42,6 @@ class BufferIndex {
 public:
   BufferIndex() = default;
 
-  // Builds index with single forward scan through buffer
-  // Contains positions that you could land on by applying motion, including the very start/end positions (even if they don't match the pattern)
   BufferIndex(const Lines& buffer);
 
   // Apply motion: count > 0 forward, count < 0 backward
@@ -66,8 +64,8 @@ public:
       const std::function<bool(Pos)>& isAllowedEndpoint) const;
 
   // Debug
-  inline size_t count(LandingType type) const { return get(type).size(); }
-  inline const std::vector<Pos>& getPositions(LandingType type) const { return get(type); }
+  inline size_t count(LandingType type, bool forward = true) const { return get(type, forward).size(); }
+  inline const std::vector<Pos>& getPositions(LandingType type, bool forward = true) const { return get(type, forward); }
 };
 
 }  // export

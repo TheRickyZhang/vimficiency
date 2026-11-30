@@ -125,7 +125,7 @@ test("journal: an atom from a non-current window keeps that window's viewport", 
     vim.api.nvim_win_close(0, true)
   end)
   local view = records[#records - 1].atom.view
-  assert_eq({ view.top_row, view.bottom_row }, { 1, 3 })
+  assert_eq({ view.top_row, view.bottom_row }, { 0, 2 })
 end)
 
 test("journal: recall marking first still yields every delta once", function()

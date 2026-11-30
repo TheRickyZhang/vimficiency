@@ -21,7 +21,7 @@ bash "$repo_root/scripts/build-vimdoc-source.sh"
 "$panvimdoc_dir/panvimdoc.sh" \
   --project-name vimficiency \
   --input-file "$repo_root/build/vimficiency.md" \
-  --vim-version "Neovim >= 0.11" \
+  --vim-version "Neovim with CmdAtom" \
   --treesitter true \
   --ignore-rawblocks true \
   --dedup-subheadings true

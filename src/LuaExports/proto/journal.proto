@@ -14,11 +14,12 @@ option optimize_for = LITE_RUNTIME;
 message ViewState {
   int32 row = 1;
   int32 col = 2;
-  int32 top_row = 3;
-  int32 bottom_row = 4;
+  reserved 3, 4; // Older writers stored one-based viewport rows here.
   int32 window_height = 5;
   int32 scroll_amount = 6;
   vf.IndentOptions indent = 7;
+  optional int32 top_row = 8;
+  optional int32 bottom_row = 9;
 }
 
 message Header {
@@ -84,6 +85,7 @@ message Atom {
   ViewState view = 8;
   // Extremes of the starting rows reported by this atom and its subatoms.
   repeated int32 visited_rows = 13;
+  repeated uint32 fold_offsets = 14; // Half-open byte pairs in typed.
 }
 
 // The tick of the records before it is complete. Absent after a tick the

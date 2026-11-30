@@ -3,11 +3,16 @@
 ---@field basename                   fun(path: string): string
 ---@field find_plugin_root           fun(): string
 ---@field new_id                     fun(buf: integer): string
+---@field has_cmd_atom               fun(): boolean
 local M = {}
 
 local v = vim.api
 local uv = vim.uv
 local fs = vim.fs
+
+function M.has_cmd_atom()
+  return vim.fn.exists("##CmdAtom") == 1
+end
 
 M.basename = fs.basename or function(p)
   return p:match("([^/\\]+)$") or p

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 import std.compat;
+import vf.Interpreter.SequenceParser;
 import vf.tests.Unit.TransformOptimizer.ManualTestHelpers;
 
 using namespace std;
@@ -91,6 +92,18 @@ TEST_F(TransformOptimizer_ManualTest, Boundary_VisualDeleteFallbackRespectsBound
       CursorPos fullGoal(localGoal.line + initialPos.line, localGoal.col);
       EXPECT_EQ(CursorPos(nvim.row, nvim.col), fullGoal)
           << "Sequence '" << seq.str() << "' recorded the wrong visual-delete cursor";
+
+      // View parses it and feeds the tokens one at a time.
+      auto tokens = parseSequence(seq.view());
+      ASSERT_TRUE(tokens.has_value()) << formatSequenceParseError(tokens.error(), seq.view());
+      vector<string> parts;
+      for (const TaggedToken& token : *tokens) parts.emplace_back(token.token);
+      EXPECT_EQ(parts | views::join | ranges::to<string>(), seq.str());
+      EXPECT_EQ(tokens->front().kind, TokenKind::Visual) << seq.str();
+      EXPECT_EQ(tokens->back().kind, TokenKind::Delete) << seq.str();
+      SimulationResult stepped = oracle->simulateTokens(fullBuffer, fullPos.line, fullPos.col, parts);
+      EXPECT_EQ(stepped.lines, nvim.lines) << seq.str();
+      EXPECT_EQ(CursorPos(stepped.row, stepped.col), fullGoal) << seq.str();
     }
   }
   EXPECT_TRUE(sawVisualDelete);

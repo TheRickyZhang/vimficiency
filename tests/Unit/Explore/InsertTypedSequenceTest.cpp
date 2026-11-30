@@ -28,21 +28,21 @@ TEST_F(InsertTypedSequenceTest, OpenBelowUsesTheCapturedIndentForEntryAndContinu
   NeovimOracle oracle;
   for (const bool expandtab : {true, false}) {
     CompositionOptimizerParams params;
-    params.transform.indent = {.expandtab = expandtab, .tabstop = 4, .shiftwidth = 0};
-    Explore::View view(initial, {0, 8}, goal, {1, 8}, sliceBoundary(initial, false, false),
-                       navContext, config, "", params);
-    view.reconfigurePlan({});
+    params.transform.indent = {.autoindent = true, .expandtab = expandtab, .tabstop = 4, .shiftwidth = 0};
+    auto view = makeView(initial, {0, 8}, goal, {1, 8}, params);
+    auto request = view.planRequest({});
+    view.applyPlan(request.params, request.compute(SearchControl::NEVER_STOP));
     const auto recs = view.recommendations(100);
     const auto open = ranges::find(recs, "o", &Suggestion::token);
     ASSERT_NE(open, recs.end());
     const int entryCol = expandtab ? 8 : 2;
     EXPECT_EQ(open->landingPos, CursorPos(1, entryCol));
-    ASSERT_TRUE(view.applyEdit("o").has_value());
+    ASSERT_TRUE(runInNeovim(view, "o", expandtab ? "ai et ts=4 sw=0" : "ai noet ts=4 sw=0").has_value());
     EXPECT_EQ(view.state().cursor, CursorPos(1, entryCol));
     const auto continuations = view.recommendations(1);
     ASSERT_EQ(continuations.size(), 1u);
     const string keys = "o" + string(string_view(continuations.front().token)) + "<Esc>";
-    const auto replay = oracle.simulate(initial, 0, 8, keys, expandtab ? "et ts=4 sw=0" : "noet ts=4 sw=0");
+    const auto replay = oracle.simulate(initial, 0, 8, keys, expandtab ? "ai et ts=4 sw=0" : "ai noet ts=4 sw=0");
     EXPECT_EQ(replay.lines, goal);
     EXPECT_EQ(CursorPos(replay.row, replay.col), continuations.front().landingPos);
   }
@@ -53,26 +53,21 @@ TEST_F(InsertTypedSequenceTest, OpenAboveContinuationClearsCopiedIndent) {
   const Lines goal{"left", "payload", "  right"};
   const CursorPos start{1, 2};
   NeovimOracle oracle;
-  for (bool snapshot : {false, true}) {
-    SCOPED_TRACE(snapshot ? "snapshot" : "applyEdit");
-    auto view = makeView(initial, start, goal, {1, 6});
-    const auto recommendations = view.recommendations(100);
-    ASSERT_TRUE(ranges::any_of(recommendations, [](const Suggestion& s) {
-      return s.token == "O";
-    }));
-    const auto accepted = snapshot
-        ? view.acceptSnapshot(Lines{"left", "  ", "  right"}, {1, 2}, "O", true)
-        : view.applyEdit("O");
-    ASSERT_TRUE(accepted.has_value());
-    const auto continuations = view.recommendations(1);
-    ASSERT_EQ(continuations.size(), 1u);
-    const string tail = string(string_view(continuations[0].token)) + "<Esc>";
-    const auto replay = oracle.simulate(initial, start.line, start.col, "O" + tail);
-    EXPECT_EQ(replay.lines, goal);
-    EXPECT_EQ(CursorPos(replay.row, replay.col), continuations[0].landingPos);
-    EXPECT_TRUE(view.acceptInsertExit(replay.lines, {replay.row, replay.col}, tail).has_value());
-    EXPECT_TRUE(view.isCompleted());
-  }
+  auto view = makeView(initial, start, goal, {1, 6});
+  const auto recommendations = view.recommendations(100);
+  ASSERT_TRUE(ranges::any_of(recommendations, [](const Suggestion& s) {
+    return s.token == "O";
+  }));
+  const auto accepted = runInNeovim(view, "O");
+  ASSERT_TRUE(accepted.has_value());
+  const auto continuations = view.recommendations(1);
+  ASSERT_EQ(continuations.size(), 1u);
+  const string tail = string(string_view(continuations[0].token)) + "<Esc>";
+  const auto replay = oracle.simulate(initial, start.line, start.col, "O" + tail);
+  EXPECT_EQ(replay.lines, goal);
+  EXPECT_EQ(CursorPos(replay.row, replay.col), continuations[0].landingPos);
+  EXPECT_TRUE(view.acceptSnapshot(replay.lines, {replay.row, replay.col}, "O" + tail, false).has_value());
+  EXPECT_TRUE(view.isCompleted());
 }
 
 TEST_F(InsertTypedSequenceTest, MatchesCompositionStrategies) {
@@ -87,14 +82,21 @@ TEST_F(InsertTypedSequenceTest, MatchesCompositionStrategies) {
       {"mid line multi indented suffix", {"ab   cd"}, {"ab X", "Y   cd"}, {0, 3}},
       {"first non blank at fnb", {"  ab"}, {"  Xab"}, {0, 2}},
       {"first non blank from col 0", {"  ab"}, {"  Xab"}, {0, 0}},
-      {"blank line at fnb", {"  ", "z"}, {"  X", "z"}, {0, 2}},
+      {"blank line at fnb", {"  ", "z"}, {"  X", "z"}, {0, 1}},
   };
 
+  CompositionOptimizerParams params;
+  params.transform.indent.autoindent = true;
   for (const Case& c : cases) {
     SCOPED_TRACE(c.name);
-    auto view = makeView(c.initial, c.start, c.goal, c.goal.lastPos());
+    auto view = makeView(c.initial, c.start, c.goal, c.goal.lastPos(), params);
     ASSERT_EQ(view.totalEdits(), 1);
-    ASSERT_TRUE(view.beginInsert().has_value());
+    const auto offered = view.recommendations(100);
+    const auto action = ranges::find_if(offered, [](const Suggestion& item) {
+      return string_view("iaIAoO").contains(item.token) && item.token.size() == 1;
+    });
+    ASSERT_NE(action, offered.end());
+    ASSERT_TRUE(runInNeovim(view, action->token, "autoindent").has_value());
     auto recs = view.recommendations(5);
     ASSERT_EQ(recs.size(), 1u);
     const Suggestion& rec = recs[0];
@@ -110,7 +112,7 @@ TEST_F(InsertTypedSequenceTest, MatchesCompositionStrategies) {
 
     vector<pair<string, CursorPos>> enumerated;
     CompositionStrategies::enumerateInsertions(
-        diff, c.initial, {}, [&](const CompositionStrategies::Insertion& s) {
+        diff, c.initial, params.transform.indent, [&](const CompositionStrategies::Insertion& s) {
           string typed = s.insertCmd.substr(s.structural.size());
           ASSERT_TRUE(typed.ends_with("<Esc>"));
           typed.resize(typed.size() - 5);

@@ -20,13 +20,14 @@ message SearchRequest {
   bool has_lines_below = 8;
   int32 window_height = 9;
   int32 scroll_amount = 10;
-  // Resolved keys: bound the search.
+  // Resolved keys that executed, in order.
   bytes user_seq = 11;
-  // Physical keys: cost the user.
+  // Physical keys used to score the user and bound the search.
   bytes user_typed = 13;
   // `scope:key=value` lines; empty for none.
   bytes optimizer_overrides = 12;
   vf.IndentOptions indent = 14;
+  vf.QueryShape query = 15;
 }
 
 // A session over its whole buffers. `vf_build_search_request` cuts it to the
@@ -43,11 +44,18 @@ message BuildSearchRequest {
   bytes user_seq = 9;
   bytes user_typed = 12;
   int32 padding = 10;
-  // A taller region is an error.
+  // Maximum distance between the first and last padded rows.
   int32 max_search_lines = 11;
   optional int32 untouched_above = 13;
   optional int32 untouched_below = 14;
   vf.IndentOptions indent = 15;
+}
+
+message BuildSearchResult {
+  oneof outcome {
+    SearchRequest search = 1;
+    int32 exceeded_row_distance = 2;
+  }
 }
 
 message AnalyzeRequest {
