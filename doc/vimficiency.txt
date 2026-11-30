@@ -1,4 +1,4 @@
-*vimficiency.txt*  *vimficiency*     For Neovim with CmdAtom    Last change: 2026 November 28
+*vimficiency.txt*  *vimficiency*     For Neovim with CmdAtom    Last change: 2026 November 30
 
 ==============================================================================
 Table of Contents                              *vimficiency-table-of-contents*
@@ -96,10 +96,10 @@ outlined here:
   ------------------------------------------------------------------------
 See the per-type pages for details:
 
-- 3. Mark — manual start, manual end.
-- 4. Watch — manual start, auto end.
-- 5. Recall — auto start, manual end.
-- 6. Suggest — auto start, auto end.
+- 1. Mark — manual start, manual end.
+- 1. Watch — manual start, auto end.
+- 1. Recall — auto start, manual end.
+- 1. Suggest — auto start, auto end.
 
 
 WHERE A SESSION LIVES
@@ -137,9 +137,9 @@ session manually.
 
 SEE ALSO
 
-- 7. Inspecting results — how to read the output and replay
+- 1. Inspecting results — how to read the output and replay
     the suggestions.
-- 8. Binding keys — bind `<Cmd>Vimfy start a<CR>` /
+- 1. Binding keys — bind `<Cmd>Vimfy start a<CR>` /
     `<Cmd>Vimfy finish a<CR>` so your session markers don’t need typing `:Vimfy ...`.
 
 
@@ -179,8 +179,8 @@ Suggest’s auto-start side does. Ask if you’d use them and we can extend.
 
 SEE ALSO
 
-- 8. Binding keys — bind `<Cmd>Vimfy watch a<CR>`.
-- 9. Configuration — full shape of the `watch` key in `setup{}`.
+- 1. Binding keys — bind `<Cmd>Vimfy watch a<CR>`.
+- 1. Configuration — full shape of the `watch` key in `setup{}`.
 
 
 ==============================================================================
@@ -282,9 +282,9 @@ makes it the handle to pin one by:
 
 SEE ALSO
 
-- 6. Suggest — surface results automatically
+- 1. Suggest — surface results automatically
     without calling `finish`.
-- 7. Inspecting results — what the output looks like
+- 1. Inspecting results — what the output looks like
     and how to replay it.
 
 
@@ -490,6 +490,19 @@ you later undid. A step advances each pane to its next available state.
 Opening an older v1 save shows a warning. Its user pane has one step between
 the two states that file contains. Suggestions still animate normally.
 
+Insert text of one or two characters appears literally. For longer inserts, a
+filled diamond (◆₁) marks shared insert text. A hollow diamond (◇₁)
+marks text exclusive to one compared sequence. The subscript identifies the
+text. View warns once if it contains more than 30 distinct insert labels. Press
+`I` to toggle the insert legend beneath each sequence. A marker such as ↶₁
+folds Insert-mode keys that returned the buffer and cursor to an earlier
+observed state. A single fold can cover a newline and backspace followed by a
+word and Ctrl-W. Older recordings and uninterrupted input bursts can still fold
+matching printable ASCII and backspaces. Press `C` to toggle the fold legend,
+which lists the keys behind each marker. Open legends stack beneath the
+sequence; scroll them with `<C-d>` and `<C-u>`. Surplus backspaces appear as
+⌫.
+
 Each replay pane keeps its header visible while you scroll the buffer or step
 through the sequence. The header shows:
 
@@ -628,9 +641,9 @@ Reopen Explore to start a plan with the new settings.
 
 SEARCH AND PERFORMANCE
 
-Finish, Recall, and Watch run the optimizer on Neovim’s main thread. Suggest
-and Explore’s opening search run on workers. These settings bound the work
-for both paths.
+Finish, Recall, and Watch run the optimizer on Neovim’s main thread. Suggest,
+Explore’s opening search, and Explore plan recalculation run on workers.
+These settings bound the work for both paths.
 
   ------------------------------------------------------------------------
   Field                Default                   Meaning
@@ -1173,7 +1186,7 @@ list cursor without leaving insert mode; `<CR>` opens the current entry;
 - `r` / `y` — on Pinned, renames/duplicates the file. On Active, renames
     the named alias / registers a duplicate finished record under a new
     alias. Only entries with a stable name alias are renameable this
-    way; for recall and auto-suggest results, pin first (`:Vimfy pin <alias> <filename>`) and then rename from the Pinned pane.
+    way; for recall and auto-suggest results, pin first (`:Vimfy pin   <alias> <filename>`) and then rename from the Pinned pane.
 
 **Blocked on in-progress sessions:** `<CR>`, `r`, `y` all refuse to run on a
 still-accumulating session. Finish it with `:Vimfy finish` (or let Watch’s
@@ -1333,11 +1346,17 @@ Sections:
     list starts with five rows. Press `<CR>` on
     _… and N more_ to reveal the remaining rows in place or on _Show fewer_
     to collapse them again. The target of `f`/`F`/`t`/`T`/`r`/`R` is
-    collapsed to `_`, an insert counts its entry command and editing keys
-    such as `<BS>` (typed characters are only totalled), and `ce`/`cw`
-    share a row, as do `cE`/`cW`; the row’s run list names your split. A `gj` or `gk`
-    that crossed to another line shares a row with `j` or `k`; one that
-    moved along a wrapped line is listed apart, as `gj (same line)`.
+    collapsed to `_`, and an insert counts its entry command and editing keys
+    such as `<BS>` (typed characters are only totalled).
+    A command shares a row with its opposite-direction twin, as `j|k`,
+    `w|b`, `e|ge`, `{|}`, `f_|F_`, `n|N` or `dw|db` do, and with the
+    commands of the same count size: none or 1, `×2–3`, `×4–6` or `×7+`.
+    The whole count is used, so `2d3w` is `dw|db ×4–6`. A count that is a
+    position (`5G`, `3|`, `50%`) gives one row, such as `gg|G (line number)`.
+    `ce` counts as `cw`, and `cE` as `cW`. A `gj` or `gk`
+    that crossed to another line counts as `j` or `k`; one that
+    moved along a wrapped line is listed apart, as `gj|gk (same line)`.
+    A row’s run list names your split.
     Under the lists, _Extra typed text_ is how much more you typed in insert
     mode than the best sequences did; `<CR>` lists the runs where you typed
     more.
