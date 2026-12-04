@@ -23,7 +23,7 @@ struct Run {
   bool navOnly = false;
   bool deadlineHit = false;
   double userCost = 0;
-  // An unbeaten run's is its user cost.
+  // A search without a result uses the user's cost.
   double bestCost = 0;
   double analyzeMs = 0;
   int querySize = 0;
@@ -37,6 +37,11 @@ struct Run {
 
   inline bool hasTiming() const { return analyzeMs > 0 && std::isfinite(analyzeMs); }
 };
+
+template <typename Recorded>
+bool hasNoResult(const Recorded& recorded) {
+  return recorded.outcome() == Recorded::no_result || recorded.outcome() == Recorded::unbeaten;
+}
 
 // Tallies a `vf.journal.Sample` or `vf.stats.Session` and `run.bestSeq`. One
 // recorded before `typed_insert` existed counts no insert text on either side.
@@ -58,7 +63,7 @@ void tallyCommands(Run& run, const Recorded& recorded, std::span<const int> with
   CommandCounts optimizer;
   countKeys(optimizer, run.bestSeq, insertText);
   const bool beats = recorded.outcome() == Recorded::scored && run.userCost < run.bestCost;
-  if (beats || recorded.outcome() == Recorded::unbeaten) run.tag = tagLabel(user, beats);
+  if (beats || hasNoResult(recorded)) run.tag = tagLabel(user, beats);
   run.user = intern(user);
   run.optimizer = intern(optimizer);
 }
@@ -74,7 +79,7 @@ Run journalRun(const Sample& sample) {
           .navOnly = sample.nav_only(),
           .deadlineHit = sample.deadline_hit(),
           .userCost = sample.user_cost(),
-          .bestCost = sample.outcome() == Sample::unbeaten ? sample.user_cost() : sample.best_cost(),
+          .bestCost = hasNoResult(sample) ? sample.user_cost() : sample.best_cost(),
           .analyzeMs = sample.analyze_ms(),
           .querySize = sample.query_size(),
           .bestSeq = sample.best_seq()};

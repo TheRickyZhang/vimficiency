@@ -330,8 +330,6 @@ TEST_F(StatsRunsTest, OverTypedListsTheRunsThatTypedMoreAndTypedOrdersByTheExces
   ASSERT_EQ(ordered.runs_size(), 14);
   for (int i = 0; i < 4; i++) EXPECT_EQ(ordered.runs(i).user_typed_chars(), 3) << i;
   for (int i = 0; i < 4; i++) EXPECT_EQ(ordered.runs(i).best_typed_chars(), 0) << i;
-  // The session with no result has no excess, so it is last.
-  EXPECT_EQ(ordered.runs(13).outcome(), Sample::no_result);
 }
 
 TEST_F(StatsRunsTest, EveryDrillFilterListsWhatItsRowCounted) {
@@ -343,8 +341,8 @@ TEST_F(StatsRunsTest, EveryDrillFilterListsWhatItsRowCounted) {
     const auto& journal = summary.journal();
 
     EXPECT_EQ(runs(sessions.no_result_drill()).total(), sessions.no_result());
-    EXPECT_EQ(runs(sessions.unbeaten_drill()).total(), sessions.unbeaten());
-    EXPECT_EQ(runs(journal.unbeaten_drill()).total(), journal.unbeaten());
+    EXPECT_EQ(runs(journal.no_result_drill()).total(), journal.no_result());
+    EXPECT_EQ(runs(journal.crashed_drill()).total(), journal.crashed());
     ASSERT_GT(journal.unscored_size(), 0);
     int unscored = 0;
     for (const auto& entry : journal.unscored()) {
@@ -367,6 +365,7 @@ TEST_F(StatsRunsTest, EveryDrillFilterListsWhatItsRowCounted) {
       scoring.set_source(Filter::journal);
       scoring.add_outcomes(Sample::scored);
       scoring.add_outcomes(Sample::unbeaten);
+      scoring.add_outcomes(Sample::no_result);
       expectScore(scoring, size.score());
     }
     charted = 0;
@@ -398,7 +397,7 @@ TEST_F(StatsRunsTest, EveryDrillFilterListsWhatItsRowCounted) {
   }
 }
 
-TEST_F(StatsRunsTest, UnbeatenTagsCountTheRunsHoldingTheirCommands) {
+TEST_F(StatsRunsTest, NoResultTagsCountTheRunsHoldingTheirCommands) {
   auto unbeaten = [](int lastAtom, initializer_list<string> commands) {
     auto s = sample(4, 10, 0, Sample::unbeaten);
     s.set_last_atom(lastAtom);
@@ -408,13 +407,16 @@ TEST_F(StatsRunsTest, UnbeatenTagsCountTheRunsHoldingTheirCommands) {
   auto scored = sample(4, 10, 5);
   scored.set_last_atom(3);
   addCommand(scored, "p");
-  journal("a", 10, params, {unbeaten(0, {"p"}), unbeaten(1, {"u", "P"}), unbeaten(2, {"w"}), scored});
+  auto timeout = unbeaten(1, {"u", "P"});
+  timeout.set_outcome(Sample::no_result);
+  timeout.set_deadline_hit(true);
+  journal("a", 10, params, {unbeaten(0, {"p"}), timeout, unbeaten(2, {"w"}), scored});
   auto undone = session(8, 0, vf::stats::Session::unbeaten);
   addCommand(undone, "<C-r>");
   append(stamp, undone);
 
   const auto summary = summarize();
-  const auto& tags = summary.journal().unbeaten_tags();
+  const auto& tags = summary.journal().no_result_tags();
   ASSERT_EQ(tags.size(), 3);
   EXPECT_EQ(tags[0].name(), "paste");
   EXPECT_EQ(tags[0].runs(), 2);
@@ -431,9 +433,9 @@ TEST_F(StatsRunsTest, UnbeatenTagsCountTheRunsHoldingTheirCommands) {
 
   Filter scoredOnly;
   scoredOnly.add_outcomes(Sample::scored);
-  EXPECT_EQ(summarize(scoredOnly).journal().unbeaten_tags_size(), 0);
+  EXPECT_EQ(summarize(scoredOnly).journal().no_result_tags_size(), 0);
 
-  const auto& sessionTags = summary.sessions().unbeaten_tags();
+  const auto& sessionTags = summary.sessions().no_result_tags();
   ASSERT_EQ(sessionTags.size(), 1);
   EXPECT_EQ(sessionTags[0].name(), "undo or redo");
   EXPECT_EQ(runs(sessionTags[0].drill()).total(), 1);

@@ -207,8 +207,7 @@ message CommandTally {
 }
 
 // The samples of one local day, window size, nav/edit and outcome, reduced so
-// that entries merge exactly. Like the summary, it leaves out scored and
-// unbeaten samples with no user cost.
+// that entries merge exactly. Only positive user effort contributes to the score.
 message RollupEntry {
   // Days since 1970-01-01, local time.
   int64 day = 1;

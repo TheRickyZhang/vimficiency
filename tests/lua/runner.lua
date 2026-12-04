@@ -122,6 +122,12 @@ vim.env.XDG_DATA_HOME = test_data_home
 
 local test_files = {}
 if vim.env.VF_TEST_FILE and vim.env.VF_TEST_FILE ~= "" then
+  local lib = vim.env.VIMFICIENCY_LIB_PATH
+  if lib and lib ~= "" and vim.fn.filereadable(lib) == 0 then
+    package.preload["vimficiency.ffi.core"] = function()
+      error("Native test requires " .. lib, 0)
+    end
+  end
   test_files[1] = vim.fn.fnamemodify(vim.env.VF_TEST_FILE, ":p")
 else
   -- Discover test files recursively, skipping this runner, `_` helpers,

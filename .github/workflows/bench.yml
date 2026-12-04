@@ -20,15 +20,15 @@ jobs:
         run: ./scripts/lint-module-deps.sh
       - name: Lint module inline rule
         run: ./scripts/lint-module-inline.sh
+      - name: Check test fixture names against production types
+        run: ./scripts/check-test-fixture-names.sh
 
   lua-lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      # Neovim only supplies $VIMRUNTIME so .luarc.json resolves the vim.* types.
-      # The plugin targets nightly (CmdAtom), so its types are the ones to lint
-      # against; same date-stamped cache as the test job.
+      # Use the same nightly API types and runtime as the Lua test job.
       - name: Date stamp for nightly cache
         id: nightly-date
         run: echo "ymd=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
@@ -67,19 +67,27 @@ jobs:
           mkdir -p "${HOME}/.local/lua-language-server"
           tar -xzf "${archive}" -C "${HOME}/.local/lua-language-server"
 
+      - name: Test recall aliases before building the native library
+        run: VF_NVIM="${HOME}/.local/neovim/nightly/bin/nvim" scripts/vimfy_tests lua tests/lua/session/alias.lua
+
       - name: Lint Lua
         run: |
           set -euo pipefail
           export PATH="${HOME}/.local/lua-language-server/bin:${PATH}"
-          nvim="${HOME}/.local/neovim/nightly/bin/nvim"
-          VIMRUNTIME="$("$nvim" --clean --headless +'lua io.stdout:write(vim.env.VIMRUNTIME)' +q)"
-          export VIMRUNTIME
-          ./scripts/lint-lua.sh
+          VF_NVIM="${HOME}/.local/neovim/nightly/bin/nvim" ./scripts/lint-lua.sh
 
   doc-lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check web source language and package manager
+        run: |
+          files=$(git ls-files -- 'web/*/src/*.js' 'web/*/src/*.jsx' 'web/*/src/*.mjs' 'web/*/src/*.cjs' \
+            'web/*/package-lock.json' 'web/*/npm-shrinkwrap.json' 'web/*/yarn.lock' 'web/*/pnpm-lock.yaml')
+          if [[ -n "$files" ]]; then
+            printf 'Use TypeScript for web source and Bun for dependencies:\n%s\n' "$files" >&2
+            exit 1
+          fi
       - name: Verify doc-src frontmatter titles match H1 headings
         # `doc-src/*.md` feeds two consumers: Astro Starlight (reads
         # `title:` from frontmatter) and panvimdoc (reads the H1). Drift

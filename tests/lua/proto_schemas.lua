@@ -5,6 +5,29 @@ local ffi_versions = require("vimficiency.ffi.versions")
 -- module table sees the descriptor ffi.core loaded.
 local pb = assert(package.loadlib(ffi_core.lib_path, "luaopen_pb"))()
 
+test("FFI: each declared function resolves in the loaded library", function()
+  local path = require("vimficiency.util").find_plugin_root() .. "/src/LuaExports/Api.def"
+  local declarations = table.concat(vim.fn.readfile(path), "\n"):gsub("//[^\n]*", "")
+  local found = {}
+  for name in declarations:gmatch("([%a_][%w_]*)%s*%b()%s*;") do
+    assert_true(name:match("^vf_[a-z][a-z0-9_]*$") ~= nil, name)
+    assert_true(ffi_core.lib[name] ~= nil, name)
+    found[name] = true
+  end
+  assert_true(found.vf_proto_descriptor)
+end)
+
+test("proto schema: Lua-facing field names are snake_case", function()
+  for name, _, kind in pb.types() do
+    if name:match("^%.vf%.") and kind == "message" then
+      for field in pb.fields(name) do
+        assert_true(field:match("^[a-z][a-z0-9_]*$") and field:sub(-1) ~= "_"
+          and not field:find("__", 1, true), name .. "." .. field)
+      end
+    end
+  end
+end)
+
 ---@param name string
 ---@return string
 local function bare(name)
