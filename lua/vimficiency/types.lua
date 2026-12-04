@@ -24,6 +24,8 @@
 ---@field has_lines_below boolean
 ---@field window_height integer
 ---@field indent? VF.IndentOptions
+---@field screen? VF.ScreenLayout
+---@field start_curswant? integer
 ---@field scroll_amount integer
 ---@field user_seq string                   # Resolved keys; bound the search
 ---@field user_typed? string                # Pressed keys; cost the user. Only analyze reads them

@@ -92,7 +92,7 @@ protected:
       KeyedSequence counted(count, ks);
       candidates.push_back({counted.seq.str(), endpoint});
     };
-    auto onFMotion = [](const KeyedSequence&, int) {};
+    auto onFMotion = [](const KeyedSequence&, CursorPos) {};
     explorer.exploreCountedMotions(base, onCounted, onFMotion);
     return candidates;
   }

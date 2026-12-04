@@ -10,7 +10,7 @@ export namespace Stats {
 // In the journal directory; written by `vimfy_journal`, read by the summary.
 inline constexpr std::string_view ROLLUP_FILE = "rollup.vfr";
 
-// Scored or unbeaten. An individual run also needs positive user effort.
+// An evaluated outcome. An individual score also needs positive user effort.
 bool isScoring(int outcome);
 bool isScoring(const Run& run);
 
@@ -20,6 +20,7 @@ struct RunKey {
   bool navOnly = false;
   // A `vf.journal.Sample.Outcome`.
   int outcome = 0;
+  bool scoring = false;
 
   auto operator<=>(const RunKey&) const = default;
 };
@@ -44,7 +45,7 @@ using RunTable = std::map<RunKey, RunTotals>;
 // A journal run's.
 RunKey keyOf(const Run& run);
 
-// False for a scoring journal run with no user cost: no count includes it.
+// Solved journal runs with no user effort are omitted.
 bool isCounted(const Run& run);
 
 // Adds a journal run, unless it is not counted.

@@ -13,6 +13,7 @@ import vf.Optimizer.GlobalRuntimeOptions;
 import vf.Optimizer.SearchControl;
 import vf.Optimizer.SearchStats;
 import vf.Types.Lines;
+import vf.Types.NavContext;
 import vf.Versions;
 import vf.VimCore.VimOptions;
 
@@ -117,6 +118,7 @@ struct Case {
   string keys;
   bool uniformToo = false;
   IndentOptions indent;
+  ScreenLayout screen;
 };
 
 Lines numbered(int count, string_view stem) {
@@ -248,6 +250,9 @@ vector<Case> referenceCases() {
       {"open_with_spaces", {"        source"}, {"        source", "        X"}, {0, 8}, {1, 8},
        "oX<Esc>", false, {.expandtab = true}},
 
+      {"wrapped_screen_row", {string(40, 'a')}, {string(40, 'a')}, {0, 2}, {0, 12}, "gj",
+       true, {}, {.wrap = true, .firstWidth = 10, .continuationWidth = 10, .tabstop = 8}},
+
       // composition exploreFactor: best just over the cap of a paste
       {"outcome_unbeaten", {"ab cd"}, {"ab zcd"}, {0, 3}, {0, 3}, "p"},
       // composition exploreFactor: best just under the cap of a paste
@@ -280,6 +285,7 @@ Scored score(const Case& c, const Config& config) {
                       .keys = c.keys,
                       .typed = c.keys};
   window.start.indent = c.indent;
+  window.start.screen = window.end.screen = c.screen;
   const Journal::WindowSlice sliced = Journal::sliceWindow(window, PARAMS);
   if (sliced.outcome != Outcome::Scored) return {.outcome = "unscorable"};
   const AnalyzeOutput analyzed =
@@ -309,6 +315,16 @@ string searchCanonical() {
                     to_string(scored.stopReason));
     }
   }
+  Config repeatPenalty = Config::uniform();
+  for (auto& key : repeatPenalty.keyInfo) key.base_cost = 20;
+  repeatPenalty.keyInfo[static_cast<size_t>(Key::Key_L)].base_cost = 1;
+  repeatPenalty.keyInfo[static_cast<size_t>(Key::Key_W)].base_cost = 2;
+  repeatPenalty.weights.same_key_weight = 3;
+  const Case repeat{"same_key", {"a..b"}, {"a..b"}, {0, 0}, {0, 2}, "wl"};
+  const Scored scored = score(repeat, repeatPenalty);
+  EXPECT_DOUBLE_EQ(scored.bestCost, 3);
+  out += format("{} repeat_penalty {} {:.6f} {}\n", repeat.name, scored.outcome, scored.bestCost,
+                to_string(scored.stopReason));
   return out;
 }
 

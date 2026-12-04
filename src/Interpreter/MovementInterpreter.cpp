@@ -9,6 +9,7 @@ import vf.Types.NavContext;
 import vf.VimCore.VimCore;
 import vf.VimCore.VimMotionUtils;
 import vf.VimCore.VimOptions;
+import vf.VimCore.Upstream.ScreenMotion;
 import vf.Interpreter.ParserChar;
 import vf.Types.KeyNotation;
 import vf.Keyboard.ToKeys.MovementToKeys;
@@ -162,7 +163,7 @@ std::expected<std::vector<ParsedMovement>, MovementParseError> parseMovements(st
  * bB, eE, fF, h j k l, wW,
  *
  * g-prefix:
- * ge, gE, gg
+ * ge, gE, gg, gj, gk
  *
  * Special:
  * G
@@ -180,20 +181,33 @@ static void applyParsedMovementWithState(CursorPos& pos,
                        const ParsedMovement& parsedMotion,
                        const Lines& lines,
                        const NavContext& navContext,
-                       CharFindState& charFind) {
+                       const VimCore::ScreenLines& screen, CharFindState& charFind) {
   int n = lines.lastLine() + 1;
   std::string_view motion = parsedMotion.motion;
   bool hasCount = parsedMotion.hasCount();
   int count = parsedMotion.effectiveCount();
+  const Pos origin = pos;
+  auto landAtDesiredColumn = [&] {
+    pos.col = screen.supported() ? screen.byteColAtDisplayCol(pos.line, pos.targetCol)
+                                 : VimCore::clampCol(lines, pos.targetCol, pos.line);
+  };
   // Fundamental movements
   if (motion == "h") {
     VimCore::moveCol(pos, lines, -count);
   } else if (motion == "l") {
     VimCore::moveCol(pos, lines, count);
-  } else if (motion == "j") {
-    VimCore::moveLine(pos, lines, count);
-  } else if (motion == "k") {
-    VimCore::moveLine(pos, lines, -count);
+  } else if (motion == "j" || motion == "k") {
+    const int delta = motion == "j" ? std::min(count, n - 1 - pos.line) : -std::min(count, pos.line);
+    if (delta != 0) {
+      pos.line += delta;
+      landAtDesiredColumn();
+    }
+    return;
+  } else if (motion == "gj" || motion == "gk") {
+    const auto landing = screen.motion(pos, pos.targetCol, motion == "gj" ? count : -count);
+    if (!landing) throw std::invalid_argument("screen-line motion requires a supported window layout");
+    pos = CursorPos(landing->pos.line, landing->pos.col, landing->desiredDisplayCol);
+    return;
   } else if (motion == "0") {
     pos.setCol(0);
   } else if (motion == "$") {
@@ -221,7 +235,8 @@ static void applyParsedMovementWithState(CursorPos& pos,
     if constexpr (VimOptions::startOfLine()) {
       pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
-      pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
+      landAtDesiredColumn();
+      return;
     }
   } else if (motion == "G") {
     // Special: set line. Because it's 1 based, subtract 1
@@ -229,7 +244,8 @@ static void applyParsedMovementWithState(CursorPos& pos,
     if constexpr (VimOptions::startOfLine()) {
       pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
-      pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
+      landAtDesiredColumn();
+      return;
     }
   }
   // Words
@@ -307,7 +323,8 @@ static void applyParsedMovementWithState(CursorPos& pos,
     if constexpr (VimOptions::startOfLine()) {
       pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
-      pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
+      landAtDesiredColumn();
+      return;
     }
   }
   else if (motion == "<C-u>") {
@@ -316,16 +333,12 @@ static void applyParsedMovementWithState(CursorPos& pos,
     if constexpr (VimOptions::startOfLine()) {
       pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
-      pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
+      landAtDesiredColumn();
+      return;
     }
   }
-  // <C-f>/<C-b> are approximate: Vim's full-page scroll places the cursor based
-  // on the window's topline (e.g. with the whole buffer visible, <C-b> does not
-  // move at all), which the minimal-state model does not track. We jump by ~one
-  // window height and clamp. Accurate enough for interpreting a recorded session
-  // (where the captured cursor is ground truth) but NOT exact, so these are
-  // excluded from optimizer search (MovementToSpec.cpp). <C-d>/<C-u> above move
-  // by a fixed 'scroll' offset and ARE exact (Verify_ScrollMotions).
+  // Full-page scrolling also depends on the viewport. Search excludes these
+  // approximations and suppresses half-page scrolling on known wrapped rows.
   else if (motion == "<C-f>") {
     for(int i = 0; i < count; i++) {
       int jump = max(0, navContext.windowHeight - 2);
@@ -334,7 +347,8 @@ static void applyParsedMovementWithState(CursorPos& pos,
     if constexpr (VimOptions::startOfLine()) {
       pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
-      pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
+      landAtDesiredColumn();
+      return;
     }
   }
   else if (motion == "<C-b>") {
@@ -345,11 +359,15 @@ static void applyParsedMovementWithState(CursorPos& pos,
     if constexpr (VimOptions::startOfLine()) {
       pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
     } else {
-      pos.clampColPreservingTarget(VimCore::clampCol(lines, pos.targetCol, pos.line));
+      landAtDesiredColumn();
+      return;
     }
   }
   else {
     assert(false && "Unsupported motion");
+  }
+  if (screen.supported() && motion != "$" && (pos.pos() != origin || motion == "0" || motion == "^")) {
+    pos.targetCol = screen.cursorDisplayCol(pos);
   }
 }
 
@@ -357,8 +375,9 @@ void applyParsedMovement(CursorPos& pos,
                          const ParsedMovement& parsedMotion,
                          const Lines& lines,
                          const NavContext& navContext) {
+  const VimCore::ScreenLines screen(lines, navContext.screen);
   CharFindState charFind;
-  applyParsedMovementWithState(pos, parsedMotion, lines, navContext, charFind);
+  applyParsedMovementWithState(pos, parsedMotion, lines, navContext, screen, charFind);
 }
 
 void applySingleMovement(CursorPos& pos, string_view motion, const Lines& lines, const NavContext& navContext) {
@@ -375,9 +394,10 @@ CursorPos simulateMovements(CursorPos pos, std::string_view movementSeq, const L
   // in release it throws `std::bad_expected_access` rather than UB on a
   // bare `*motions` dereference.
   auto motions = parseMovements(movementSeq).value();
+  const VimCore::ScreenLines screen(lines, navContext.screen);
   CharFindState charFind;
   for (const auto& motion : motions) {
-    applyParsedMovementWithState(pos, motion, lines, navContext, charFind);
+    applyParsedMovementWithState(pos, motion, lines, navContext, screen, charFind);
   }
   return pos;
 }

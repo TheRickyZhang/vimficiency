@@ -4,6 +4,8 @@ module;
 module vf.Explore.Explore;
 
 import std.compat;
+import vf.VimCore.Upstream.ScreenMotion;
+import vf.Optimizer.Analyze;
 import vf.Effort.RunningEffort;
 import vf.Keyboard.ToKeys.MovementToKeys;
 import vf.Optimizer.BuildTypedCommands;
@@ -229,16 +231,27 @@ vector<Suggestion> View::recommendations(
   }, state_.phase);
 }
 
-PlanRequest View::planRequest(CompositionOptimizerParams params) const {
+PlanRequest View::planRequest(CompositionOptimizerParams params, optional<ScreenLayout> screen) const {
   params.transform.indent = compositionParams_.transform.indent;
-  return {inputs_, std::move(params)};
+  if (screen) *screen = screenForSearch(inputs_->initialLines, inputs_->goalLines, *screen);
+  if (!screen || *screen == inputs_->navContext.screen) return {inputs_, std::move(params)};
+  auto inputs = make_shared<PlanInputs>(*inputs_);
+  inputs->navContext.screen = *screen;
+  auto& pos = inputs->initialPos;
+  if (!screen->known()) pos.targetCol = pos.col;
+  else if (!inputs_->navContext.screen.known()) {
+    pos.targetCol = VimCore::cursorDisplayCol(inputs->initialLines[pos.line], pos.col, screen->tabstop).value_or(pos.col);
+  }
+  return {std::move(inputs), std::move(params)};
 }
 
-bool View::applyPlan(CompositionOptimizerParams compositionParams, CompositionTraceResult traced) {
-  const bool resetState = !sameCompositionResult(plan_, traced.result);
+bool View::applyPlan(PlanRequest request, CompositionTraceResult traced) {
+  const bool resetState = inputs_->navContext.screen.tabstop != request.inputs->navContext.screen.tabstop ||
+                          !sameCompositionResult(plan_, traced.result);
 
   installPlan(std::move(traced));
-  compositionParams_ = std::move(compositionParams);
+  inputs_ = std::move(request.inputs);
+  compositionParams_ = std::move(request.params);
 
   if (resetState) {
     resetToInitial();
@@ -372,6 +385,7 @@ vector<Suggestion> View::recommendInsert(int editIndex, int maxCount) const {
 
   // Mode entry can change the text, including copying an opened line's indent.
   const auto plannedEdit = plan_.plannedEditAt(editIndex);
+  if (state_.lines == plannedEdit.postFencepost) return {};
   auto currentResidual = insertResidualBetween(
       state_.lines, plannedEdit.postFencepost, state_.cursor);
   const DiffState& insertDiff = currentResidual
@@ -551,8 +565,10 @@ Outcome View::acceptSnapshot(const Lines& liveLines, CursorPos liveCursor,
     if (!inputs_->boundary.isPositionInBounds(liveCursor, liveLines.lastLine(), liveLines.back().size())) {
       return unexpected(Rejected{"motion landed outside the allowed boundary"});
     }
-    if (liveCursor == state_.cursor && rawKeys.empty())
+    if (liveCursor == state_.cursor && rawKeys.empty()) {
+      state_.cursor.targetCol = liveCursor.targetCol;
       return {};
+    }
 
     State next = state_;
     next.cursor = liveCursor;

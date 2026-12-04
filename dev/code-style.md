@@ -1,83 +1,25 @@
-# Code Style Guide
+# C++ style
 
-# C++
+Use Google C++ style with two-space indentation, attached braces, `#pragma once`, west `const` and left-binding references and pointers. Early returns are encouraged. Implementation files may use `using namespace`.
 
-Baseline: **Google C++ Style Guide**, with deviations noted below.
+## Names
 
-## Where We Differ from Google
+| Construct | Convention | Reason for local deviations |
+|---|---|---|
+| Functions and public struct fields | `camelCase` | Existing function naming convention |
+| Compile-time constants and macros | `UPPER_SNAKE_CASE` | The few macros use the `VIMF` prefix, so collisions are unlikely |
+| Scoped enumerators | `PascalCase` | The enum already provides the namespace |
+| Classes, structs, template parameters and namespaces | `PascalCase` | A single capitalization convention keeps qualified names readable |
+| Private members | Trailing underscore | |
+| Source files | `PascalCase.cpp` or `PascalCase.cppm` | The original decision deferred reconsidering filename case until Windows support |
 
-| Construct | Google | Ours | Example | Reason |
-|-----------|--------|------|---------|--------|
-| Functions/methods | `PascalCase` | **`camelCase`** | `getLines()`, `parseSequence()` | Overwhelmingly used outside of Google conventions
-| Constants | `kPascalCase` | **`UPPER_SNAKE_CASE`** | `POSITION_OUTSIDE_BOUNDARY`, `MAX_PREFIX_COUNT` | We sparingly use macros (all prefixed with VIMF), so low collision risk |
-| Enum values | `kPascalCase` | **`PascalCase`** | `Mode::Normal`, `EdgeType::WordEdge` | `k` prefix is redundant with scoped enums (`enum class`) providing the namespace |
-| Namespaces | `snake_case` | **`PascalCase`** | `VimCore`, `EditCategory` | We don't need visual disambiguation; combining snake_case and camelCase function names looks bad.
-| File names | `snake_case.cc` | **`PascalCase.cpp`** | `TransformOptimizer.cpp`, `CursorPos.cppm` | .cpp/.h is overwhelmingly used, and we will only transition to snake_case when developing windows support.
+## Types and linkage
 
-## Common Styles following Google
+- Use scoped enums, `using` aliases and `static_cast` for ordinary conversions. Prefer value semantics. Use `auto` for iterators, lambdas and complex types. Spell out simple types.
+- Use a struct for data and a class when encapsulation protects meaningful invariants. Either can have private members.
+- Assert internal invariants. For expected failures prefer a sentinel when it is unambiguous and a typed error when a caller needs the reason. [Error handling at the FFI](history/architecture-decision-record.md#error-handling-at-the-ffi)
+- Match a module's declaration and filename. Put necessary textual includes in its global module fragment, followed by the named module declaration, `import std.compat;`, and project imports. Use one export block in the interface. Put out-of-class member definitions after it. Place file-local helpers in an anonymous namespace.
+- A member defined in-class in a named module loses the usual implicit inline behavior. Searches measured 1.2–2.5× slower before the project required explicit inline. Move definitions intended for out-of-line calls into the implementation unit. [CI inline check](../scripts/lint-module-inline.sh)
+- Use `//` for a non-obvious reason, invariant or workaround. [Comment policy](decisions.md#format-conventions)
 
-- **Classes/structs/template parameters**: `PascalCase` — `NavState`, `CursorPos`, `template<typename T>`
-- **Macros**: `UPPER_SNAKE_CASE`
-- **Private members**: trailing underscore — `cost_`, `seq_`, `linesHash_`
-- **Public struct fields**: plain `camelCase` — `line`, `col`, `targetCol`
-
-### Constants
-
-`UPPER_SNAKE_CASE` for all `constexpr` and compile-time constants:
-
-```cpp
-constexpr CursorPos POSITION_OUTSIDE_BOUNDARY{-1, -1, -1};
-constexpr int TARGETCOL_EOL = INT_MAX;
-inline constexpr bool DEBUG_ENABLED = true;
-```
-
-### Formatting
-
-- **2-space indentation**, K&R / attached braces
-- **`#pragma once`** instead of include guards
-- **West `const`**: `const int x`, not `int const x`
-- **Pointer/ref bind left**: `const Lines& lines`, not `const Lines &lines`
-- **Early returns** encouraged
-- **`using namespace`** allowed in `.cpp` files
-
-### Types & Casting
-
-- **`enum class`** (scoped enums) over unscoped `enum`
-- **`using`** over `typedef`
-- **`static_cast<>`** only — no C-style casts, no `reinterpret_cast` in normal code
-- **Value semantics** preferred; smart pointers sparingly
-
-### Language Features
-
-- **C++23** (`CMAKE_CXX_STANDARD 23`)
-- **No exceptions** — `assert()` for invariants, sentinel values for expected failures over `std::optional`
-- **`auto`**: Use for complex types, iterators, lambdas. Spell out simple types (`int`, `bool`, `std::string`).
-
-### Struct vs Class
-
-- **`struct`**: Data-oriented types, even if they have methods. Public by default.
-  `Range`, `CursorPos`, `KeyInfo`, `EditSearchContext`, `CountPenaltyParams`
-- **`class`**: Types with meaningful encapsulation or invariants, where access control matters.
-  `BracketFlags`, `TransformState`, `ParsedEdit`
-- Both may have `private:` sections; the distinction is about intent, not strict rules.
-
-### Modules & Linkage
-
-- One named module per former header: `Name.cppm` is `export module vf.<Dir>.<Name>;`, `Name.cpp` is `module vf.<Dir>.<Name>;`
-- Unit order: `module;` + the `#include`s that must stay textual (`<cassert>`, X-macro `.inc` files) → module declaration → `import std.compat;` → `export import` / `import` lines
-- Export with one `export { ... }` block; member definitions written outside the class body go after it (Clang rejects them inside `export {}`)
-- Member functions defined in a class body are **not** implicitly inline in a named module (`static` ones too; `constexpr` and class-template members are exempt). Write `inline` on every in-class member function definition, or importers call it out of line (measured 1.2–2.5× slower searches before the rule was applied). `scripts/lint-module-inline.sh` enforces this over `src/` and runs in CI; a definition that should not be inline belongs in the `.cpp`
-- Anonymous `namespace {}` in `.cpp` for file-local helpers (not `static`)
-
-### Comments
-
-- `//` line comments only (no `/* */` blocks, no Doxygen)
-- Section headers use `// ===...===` banners
-- Comments explain *why*, not *what*
-
-### Tests
-
-- Framework: Google Test + Google Benchmark
-- Test fixtures: `PascalCase` inheriting `::testing::Test`
-- Test cases: `TEST_F(FixtureName, PascalCase_Description)`
-- Tests live in `tests/` mirroring `src/` directory structure
+Put tests under `tests/` near their source counterpart. Use PascalCase fixture and test names. The fixture-name check detects a test fixture sharing a production type's name. [Fixture check](../scripts/check-test-fixture-names.sh)

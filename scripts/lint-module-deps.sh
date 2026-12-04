@@ -29,6 +29,7 @@ is_allowed_edge() {
     "Interpreter->Types"|"Interpreter->VimCore"|"Interpreter->Keyboard"|"Interpreter->Utils") return 0 ;;
     "Session->Types"|"Session->Utils"|"Session->Interpreter") return 0 ;;
     "VimCore->Types"|"VimCore->Utils"|"VimCore->Boundary") return 0 ;;
+    "Types->VimCore") [[ "$2" == src/Types/Lines.cppm:* && "$3" == vf.VimCore.Upstream.VimChar ]]; return ;;
     "Keyboard->Types"|"Keyboard->Utils") return 0 ;;
     "Boundary->Types"|"Boundary->Utils") return 0 ;;
     "Utils->Types") return 0 ;;
@@ -40,20 +41,8 @@ declare -A seen_counts=()
 declare -A bad_counts=()
 declare -A bad_details=()
 
-while IFS=$'\t' read -r src_mod dst_mod location include_path; do
-  if [[ "$src_mod" == "$dst_mod" ]]; then
-    continue
-  fi
-
-  edge="${src_mod}->${dst_mod}"
-  seen_counts["$edge"]=$(( ${seen_counts["$edge"]:-0} + 1 ))
-
-  if ! is_allowed_edge "$edge" "$location" "$include_path"; then
-    bad_counts["$edge"]=$(( ${bad_counts["$edge"]:-0} + 1 ))
-    bad_details["$edge"]+=$'\n'"  - ${location} -> ${include_path}"
-  fi
-done < <(
-  rg -n -e '^\s*#include "([^"]+)"' -e '^\s*(export\s+)?import\s+vf\.' src | gawk '
+edges=$(
+  rg -n -e '^\s*#\s*include\s*("[^"]+"|<proto/[^>]+>)' -e '^\s*(export\s+)?import\s+vf\.' src | gawk '
     function report(path, line, target, parts) {
       split(path, fparts, "/");
       src = fparts[2];
@@ -69,8 +58,9 @@ done < <(
       }
       printf "%s\t%s\t%s:%s\t%s\n", src, dst, path, line, target;
     }
-    match($0, /^([^:]+):([0-9]+):\s*#include "([^"]+)"/, m) {
-      if (split(m[3], parts, "/") > 1 && parts[1] != "proto")
+    match($0, /^([^:]+):([0-9]+):\s*#\s*include\s*["<]([^">]+)[">]/, m) {
+      if (split(m[3], parts, "/") > 1 &&
+          (parts[1] != "proto" || (m[1] ~ /\.cppm$/ && m[3] ~ /\.pb\.h$/)))
         report(m[1], m[2], m[3], parts);
       next;
     }
@@ -80,6 +70,20 @@ done < <(
     }
   '
 )
+
+while IFS=$'\t' read -r src_mod dst_mod location include_path; do
+  if [[ "$src_mod" == "$dst_mod" ]]; then
+    continue
+  fi
+
+  edge="${src_mod}->${dst_mod}"
+  seen_counts["$edge"]=$(( ${seen_counts["$edge"]:-0} + 1 ))
+
+  if ! is_allowed_edge "$edge" "$location" "$include_path"; then
+    bad_counts["$edge"]=$(( ${bad_counts["$edge"]:-0} + 1 ))
+    bad_details["$edge"]+=$'\n'"  - ${location} -> ${include_path}"
+  fi
+done <<< "$edges"
 
 echo "Observed cross-module edges:"
 if [[ ${#seen_counts[@]} -eq 0 ]]; then

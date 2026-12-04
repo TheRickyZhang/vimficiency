@@ -40,6 +40,47 @@ protected:
 
 unique_ptr<NeovimOracle> CompositionOptimizerGoalPosTest::oracle;
 
+TEST_F(CompositionOptimizerGoalPosTest, DeleteAccentedLetterAtWordStart) {
+  const Lines initial{"éab"}, goal{"ab"};
+  const CursorPos cursor{0, 0};
+  const auto observed = oracle->simulate(initial, 0, 0, "x");
+  ASSERT_EQ(observed.lines, goal);
+  ASSERT_EQ(observed.row, 0);
+  ASSERT_EQ(observed.col, 0);
+
+  const auto result = opt.optimize(initial, cursor, goal, cursor,
+                                   CompositionOptimizerParams{}.withMaxResults(5), "x");
+  ASSERT_FALSE(result.getResults().empty());
+  for (const auto& suggestion : result.getResults()) {
+    verifyGoalReached(suggestion, initial, cursor, goal, cursor, "éab → ab");
+  }
+}
+
+TEST_F(CompositionOptimizerGoalPosTest, DeleteWholeGraphemeWithAlternatives) {
+  for (const std::string& prefix : {std::string("é"), std::string("é"), std::string("👩‍💻")}) {
+    const Lines initial{prefix + "ab"}, goal{"ab"};
+    const CursorPos cursor{0, 0};
+    const auto result = opt.optimize(initial, cursor, goal, cursor,
+                                     CompositionOptimizerParams{}.withMaxResults(5));
+    ASSERT_FALSE(result.getResults().empty()) << prefix;
+    for (const auto& suggestion : result.getResults())
+      verifyGoalReached(suggestion, initial, cursor, goal, cursor, prefix);
+  }
+}
+
+TEST_F(CompositionOptimizerGoalPosTest, ReplacementBoundariesAndEscapeUseWholeCharacters) {
+  for (const auto& [from, to, col] : std::vector<std::tuple<std::string, std::string, int>>{
+           {"éab", "êab", 0}, {"ée", "éê", 2}, {"áb", "ab", 0}}) {
+    const Lines initial{from}, goal{to};
+    const CursorPos cursor{0, col};
+    const auto result = opt.optimize(initial, cursor, goal, cursor,
+                                     CompositionOptimizerParams{}.withMaxResults(5));
+    ASSERT_FALSE(result.getResults().empty()) << from;
+    for (const auto& suggestion : result.getResults())
+      verifyGoalReached(suggestion, initial, cursor, goal, cursor, from);
+  }
+}
+
 // =============================================================================
 // Plan API: navTarget(int) and totalNavigations()
 // =============================================================================
@@ -133,6 +174,7 @@ TEST_F(CompositionOptimizerGoalPosTest, FinalNavCost_CursorActuallyLandsAtGoalPo
                                        CompositionOptimizerParams{}, "", boundary);
   const auto& results = res.getResults();
   ASSERT_FALSE(results.empty()) << "Multi-edit + final-nav should produce results";
+  EXPECT_EQ(res.getStats().resultsFound(), results.size());
 
   // Every result must end with the cursor at goalPos, not at some convenient
   // post-edit landing. This is the property the old implicit-goalPos optimizer

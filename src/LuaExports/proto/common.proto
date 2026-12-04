@@ -24,6 +24,15 @@ message IndentOptions {
   int32 shiftwidth = 5;
 }
 
+message ScreenLayout {
+  bool wrap = 1;
+  int32 first_width = 2;
+  int32 continuation_width = 3;
+  int32 tabstop = 4;
+  // Nonzero when capture checked only this many rows around its cursor in each direction.
+  int32 checked_radius = 5;
+}
+
 message QueryShape {
   bool nav_only = 1;
   int32 query_size = 2;

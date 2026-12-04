@@ -125,10 +125,12 @@ local function build_analyze_input(active, end_state)
   -- runs, and `commands` must describe the atoms user_seq was built from.
   -- CmdAtom already resolves mappings and operator-pending duplication, so the
   -- replayable sequence is just each atom's keys concatenated — no reduction.
+  local screen = vim.deep_equal(start_state.screen, end_state.screen) and start_state.screen or nil
   local commands = {}
   local raw_parts, typed_parts, typed_insert_parts = {}, {}, {}
   local atoms = end_state.atoms or session_store.captured_atoms(active)
   for i, atom in ipairs(atoms) do
+    if screen and atom.mark and not vim.deep_equal(screen, atom.mark.view.screen) then screen = nil end
     commands[i] = { keys = atom.keys, kind = atom.kind }
     raw_parts[i] = atom.keys
     typed_parts[i] = atom.typed
@@ -148,6 +150,8 @@ local function build_analyze_input(active, end_state)
     window_height = start_state.window_height,
     scroll_amount = start_state.scroll_amount,
     indent = start_state.indent,
+    screen = screen,
+    start_curswant = screen and start_state.curswant,
     user_seq = table.concat(raw_parts),
     user_typed = table.concat(typed_parts),
   }, config.SLICE_PADDING, config.MAX_SEARCH_LINES)
@@ -221,6 +225,8 @@ local function build_result(input, analyze, analyze_ms)
     window_height = request.window_height,
     scroll_amount = request.scroll_amount,
     indent = request.indent,
+    screen = request.screen,
+    start_curswant = request.start_curswant,
     filetype = active.start_state.filetype,
     user_seq = request.user_seq,
     user_typed = request.user_typed,
@@ -228,6 +234,7 @@ local function build_result(input, analyze, analyze_ms)
     optimizer_overrides = request.optimizer_overrides,
     results_calculated = input.results_calculated,
     user_cost = analyze.user_cost,
+    best_result = results[1],
     optimal_results = optimal_results,
     unbeaten = analyze.unbeaten,
     commands = input.commands,

@@ -1,52 +1,11 @@
-# Replay precompute (`simulate/precompute.lua`, `simulate/tokenize.lua`)
+# Replay precompute
 
-View indexes precomputed `{ lines, cursor, mode }` states when scrubbing.
-The user pane expands the recorded line replacements from the search slice's
-initial text. Cursor-only steps share the preceding text. A delivery tick
-contributes one step, labeled with its captured presses when available and otherwise its resolved keys. A change
-observed at finish after the last command contributes a final unlabeled step.
-Journal runs expose the same steps when their window is opened. Insert folds are byte ranges in the step's pressed keys. Capture verifies them at Insert-mode `SafeState` boundaries by comparing the cursor and the changed lines while observing edits outside that region. View can expand each fold without replaying those keys.
+For a user-pane discrepancy, compare the captured delivery step with the displayed text and cursor. For a suggestion, press `D` to compare the rendered cursor with the probe snapshot at that step. A wrong stored state points upstream of rendering. [Observed replay cases](../../tests/lua/stats/sampling.lua) · [Suggestion replay cases](../../tests/lua/simulate/_integration_cases_replay.lua)
 
 ## Probe window
 
-Each optimizer suggestion is driven through `nvim_feedkeys` in a hidden 1×1 float that is
-made the real current window. `nvim_buf_call` is not enough: feedkeys queues
-input that drains later into whichever window is current, so keys could leak
-into the user's buffer. `noautocmd`, `nofile`, and `bufhidden=wipe` keep the
-probe invisible. Sequences run one at a time; `precompute_gen` invalidates stale
-callbacks when a new replay starts first.
-
-## Tokenization
-
-An Insert or Replace edit takes one playback step from its entry command through
-the closing `<Esc>`. A parse failure shows the rejected key in the suggestion pane.
-
-## Draining typeahead
-
-`nvim_feedkeys(k, "n")` returns before the key is processed. Waiting two
-`defer_fn(0)` ticks is probabilistic: an input-drain pass is not guaranteed to
-run between two timer callbacks, which surfaced as an occasional first-token
-dropout under live load.
-
-Ordinary Normal-mode commands use `"nx"` to drain synchronously. Visual entry
-uses the two-yield path so the probe can observe the selection.
+A clean headless Neovim replays a batch of suggestions. A suggestion that reads repeat history or uses Insert control keys gets its own process. Each probe disables the clipboard provider. It restores known text widths, tab stops and the initial desired column before feeding screen-line motions. For page scrolling it uses the captured window height and scroll distance, with the window that opened View as the fallback. Ordinary Normal commands drain synchronously with `nx`. Visual entry yields to the input loop so the snapshot captures the selection. [Probe implementation](../../lua/vimficiency/simulate/probe.lua)
 
 ## Edit transactions
 
-The probe observes `InsertEnter` during the entry command before feeding the
-full edit from the pre-edit snapshot. Restoring a snapshot leaves Visual mode, so
-an edit on a Visual selection starts from the snapshot before the selection and
-feeds its keys again. If the
-selection fails, replay ends at Neovim's resulting cursor in Normal mode and
-the suggestion pane marks the failed step. After the closing `<Esc>`, precompute lets InsertLeave settle and
-reapplies the recorded snapshot, since the probe can inherit a delayed cursor
-adjustment. A final `<Esc>` is always fed so the probe is torn down from Normal
-mode.
-
-## Debugging
-
-The UI is a pure index into the precomputed states, so a precompute bug shows up
-as a wrong stored snapshot, not a wrong render. The `D` key dumps rendered cursor
-beside `snapshot[k]`. If the first-token regression test
-(`tests/lua/simulate/integration.lua`) goes intermittent, the `nx` guard is no
-longer sufficient; if modal snapshots drift, the yield path is.
+Restoring a buffer snapshot leaves Visual mode. To replay an edit on a selection, restore the state before selection and feed its keys again. After InsertLeave, the probe can still receive a delayed cursor adjustment. Compare the cursor against the recorded snapshot when investigating modal drift. [Live Neovim harness](../../tests/lua/simulate/integration.lua)

@@ -59,8 +59,9 @@ omit work the plugin performed. See [13. Limitations](13-limitations.md).
 
 ## Suggestions look wrong or worse than what I did
 
-- Some motions we can't model (screen-line motions `gj`/`gk`, and
-  mappings to Lua callbacks that edit the buffer).
+- Screen-line suggestions need captured window geometry and a supported
+  wrapping layout. Lua callbacks can also change the buffer in ways the
+  optimizer cannot reproduce.
 - Check `:Vimfy config` — a mismatched `shiftwidth` or keyboard-effort
   setting can skew the cost.
 - See [13. Limitations](13-limitations.md) for the full list.

@@ -105,3 +105,25 @@ test("build_search_request: refuses a region taller than max_search_lines", func
   assert_eq(request, nil)
   assert_eq(reason, "padded row distance 8 exceeds MAX_SEARCH_LINES (4)")
 end)
+
+test("build_search_request retains a checked screen and the original signed desired column", function()
+  local screen = { wrap = true, first_width = 6, continuation_width = 10, tabstop = 4, checked_radius = 2 }
+  local function build(fields)
+    return assert(ffi_optimizer.build_search_request(span(vim.tbl_extend("force", {
+      initial_lines = NINE, goal_lines = NINE, start_row = 2, end_row = 3,
+      screen = screen, start_curswant = -3,
+    }, fields)), 0, 500))
+  end
+  local built = build({})
+  assert_eq(built.screen.first_width, 6)
+  assert_eq(built.screen.continuation_width, 10)
+  assert_eq(built.start_curswant, -3)
+  for _, fields in ipairs({
+    { end_row = 7 }, { initial_lines = { "a\tb" }, goal_lines = { "x" }, start_row = 0, end_row = 0 },
+    { initial_lines = { "界" }, goal_lines = { "界" }, start_row = 0, end_row = 0 },
+  }) do
+    local unknown = build(fields)
+    assert_eq(unknown.screen, nil)
+    assert_eq(unknown.start_curswant, nil)
+  end
+end)

@@ -22,6 +22,31 @@ struct Case {
 
 class InsertTypedSequenceTest : public ExploreViewTest {};
 
+TEST_F(InsertTypedSequenceTest, EscapeFinishesAnInsertEntryThatAlreadyReachedTheFencepost) {
+  NeovimOracle oracle;
+  auto check = [&](const Lines& initial, const Lines& goal, CursorPos goalPos,
+                   const string& entryKeys) {
+    SCOPED_TRACE(entryKeys);
+    auto view = makeView(initial, {0, 0}, goal, goalPos);
+    ASSERT_TRUE(runInNeovim(view, entryKeys).has_value());
+    ASSERT_TRUE(holds_alternative<Explore::Insert>(view.phase()));
+    ASSERT_EQ(view.state().lines, goal);
+
+    const auto continuations = view.recommendations(1);
+    EXPECT_TRUE(continuations.empty());
+    string keys = entryKeys;
+    if (!continuations.empty()) keys += string_view(continuations.front().token);
+    keys += "<Esc>";
+    const auto replay = oracle.simulate(initial, 0, 0, keys);
+    EXPECT_EQ(replay.lines, goal);
+    EXPECT_EQ(CursorPos(replay.row, replay.col), goalPos);
+    ASSERT_TRUE(view.acceptSnapshot(replay.lines, {replay.row, replay.col}, keys, false).has_value());
+    EXPECT_TRUE(view.isCompleted());
+  };
+  check({"a"}, {"a", ""}, {1, 0}, "o");
+  check({"abc"}, {"aXbc"}, {0, 1}, "aX");
+}
+
 TEST_F(InsertTypedSequenceTest, OpenBelowUsesTheCapturedIndentForEntryAndContinuation) {
   const Lines initial{"        source"};
   const Lines goal{"        source", "        X"};
@@ -31,7 +56,7 @@ TEST_F(InsertTypedSequenceTest, OpenBelowUsesTheCapturedIndentForEntryAndContinu
     params.transform.indent = {.autoindent = true, .expandtab = expandtab, .tabstop = 4, .shiftwidth = 0};
     auto view = makeView(initial, {0, 8}, goal, {1, 8}, params);
     auto request = view.planRequest({});
-    view.applyPlan(request.params, request.compute(SearchControl::NEVER_STOP));
+    view.applyPlan(request, request.compute(SearchControl::NEVER_STOP));
     const auto recs = view.recommendations(100);
     const auto open = ranges::find(recs, "o", &Suggestion::token);
     ASSERT_NE(open, recs.end());

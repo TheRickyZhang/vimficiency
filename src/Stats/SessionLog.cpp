@@ -123,7 +123,7 @@ LoggedSession sessionRun(const vf::stats::Session& session, int index) {
           .index = index,
           .navOnly = session.query().nav_only(),
           .userCost = user,
-          .bestCost = session.best_cost(),
+          .bestCost = hasNoResult(session) ? user : session.best_cost(),
           .analyzeMs = session.analyze_ms(),
           .querySize = session.query().query_size(),
           .userKeys = session.user_seq(),
@@ -135,7 +135,6 @@ LoggedSession sessionRun(const vf::stats::Session& session, int index) {
       break;
     case vf::stats::Session::unbeaten:
       run.outcome = Sample::unbeaten;
-      run.bestCost = user;
       break;
     default:
       run.outcome = Sample::scored;

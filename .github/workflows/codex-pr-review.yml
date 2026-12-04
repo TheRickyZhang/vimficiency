@@ -54,11 +54,7 @@ jobs:
             cat .github/codex/prompts/review.md
             printf '\n'
             printf 'Review the changes between %s and %s.\n' "${BASE}" "${HEAD}"
-            printf 'Use local git commands to inspect the diff and verify context:\n'
-            printf '  - git diff --stat=120 --summary %s...%s\n' "${BASE}" "${HEAD}"
-            printf '  - git diff --name-only %s...%s\n' "${BASE}" "${HEAD}"
-            printf '  - git diff --unified=80 %s...%s -- <path>\n' "${BASE}" "${HEAD}"
-            printf '  - git show %s:<path>\n' "${HEAD}"
+            printf 'Inspect hunks with git diff --unified=80 %s...%s and verify against the files at HEAD.\n' "${BASE}" "${HEAD}"
             printf '\n'
             printf 'PR metadata:\n'
             printf '  - title: %s\n' "${PR_TITLE}"

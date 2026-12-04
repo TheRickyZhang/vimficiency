@@ -221,7 +221,7 @@ Sections:
 - **Sessions** — your percent efficiency: the best effort found over the effort
   you spent, `min(best / yours, 1)`, averaged over sessions. It never passes
   100%. Ties, sessions where your keys cost less, and searches that found
-  no sequence within the effort cap all score 100% with positive user effort. By default, sessions are
+  no sequence all score 100% with positive user effort. By default, sessions are
   weighted by the effort you spent. Set `stats.weight = "uniform"` to
   count each once (see
   [configuration](09-configuration.md)). The Look back selector sets both
@@ -232,9 +232,9 @@ Sections:
   Journal. Each segment shows its share of scored sessions. Select it and
   press `<CR>` to list those sessions.
   The float also counts finished sessions in the visible period by type (mark / watch / recall /
-  suggest) and the commands recorded in them. Its **Not scored** and
-  **No results** headings have selectable categories underneath, just as in
-  the Journal float.
+  suggest) and the commands recorded in them. The history graph opens on the
+  newest bucket with data. Its **No results** heading and command categories
+  open the matching sessions, just as in the Journal float.
   **User better** counts sessions where your keys cost strictly less than
   the best sequence found. Select the heading to list them all, or a category
   underneath to inspect sessions that used a particular command.
@@ -262,10 +262,9 @@ Sections:
   commands of the same count size: none or 1, `×2–3`, `×4–6` or `×7+`.
   The whole count is used, so `2d3w` is `dw|db ×4–6`. A count that is a
   position (`5G`, `3|`, `50%`) gives one row, such as `gg|G (line number)`.
-  `ce` counts as `cw`, and `cE` as `cW`. A `gj` or `gk`
-  that crossed to another line counts as `j` or `k`; one that
-  moved along a wrapped line is listed apart, as `gj|gk (same line)`.
-  A row's run list names your split.
+  `ce` counts as `cw`, and `cE` as `cW`. Screen-line motions form the
+  `gj|gk` family. A row's run list shows your split, including
+  `gj (same line)` or `gk (same line)` for moves observed within one wrapped buffer line.
   Under the lists, *Extra typed text* is how much more you typed in insert
   mode than the best sequences did; `<CR>` lists the runs where you typed
   more.
@@ -314,11 +313,12 @@ where it started counts as all waste. Below the chart:
   bottom up to the cursors, so inserting or deleting a line leaves an unchanged
   tail out of the count. Each byte in a line counts as one position, and an
   empty line counts as one. Runs without a recorded size are drawn shaded (`░`).
-- **Not scored** — runs left out of the score, in `VimficiencyStatsNotScored`.
-  The rows under it say why: the changed region was too large, the search
-  found nothing, or the search failed.
-- **No results** — searches that exhausted their queue and found no sequence within the effort cap,
-  scored as 100%, in `VimficiencyStatsUnbeaten`. The rows under it count the
+- **Not scored** — the search never started because the region was too large
+  or contained unsupported text. These rows use `VimficiencyStatsNotScored`.
+  Evaluator crashes appear on a separate row.
+- **No results** — the search ran and returned no sequence. This includes searches
+  that hit the time or node limit. With positive user effort, these runs score
+  100%. The rows under this heading use `VimficiencyStatsUnbeaten` and count the
   runs with a bare paste (`p`, `P`, `gp`, `gP`) or undo or redo (`u`, `U`,
   `<C-r>`). A run with both counts under each. *Other* counts runs with
   neither. Rolled-up runs contribute only to the heading total because
