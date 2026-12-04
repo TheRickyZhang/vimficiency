@@ -162,7 +162,8 @@ local function accept_live_snapshot(view, insert_mode)
   local restore_from_insert = insert_mode or mode_is_insert()
 
   local applied = ffi_explore.explore_accept_snapshot(
-    view.view_id, lines, new_row, new_col, raw_keys, insert_mode)
+    view.view_id, lines, new_row, new_col, raw_keys, insert_mode,
+    v.nvim_win_call(view.scratch.win, function() return vim.fn.winsaveview().curswant end))
   if applied.rejected then
     view.pending = nil
     view.warning = nil
@@ -251,7 +252,7 @@ function M.install(view, layout)
     on_buffer_changed      = M.on_buffer_changed,
     on_insert_enter        = M.on_insert_enter,
     on_insert_text_changed = M.on_insert_text_changed,
-    on_scroll              = function() header_render.reattach(view) end,
+    on_scroll              = function() header_render.reattach(view); state.check_screen(view) end,
     on_leave               = function() finish_scratch_input(view) end,
   })
 end

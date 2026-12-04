@@ -262,10 +262,9 @@ Sections:
   commands of the same count size: none or 1, `×2–3`, `×4–6` or `×7+`.
   The whole count is used, so `2d3w` is `dw|db ×4–6`. A count that is a
   position (`5G`, `3|`, `50%`) gives one row, such as `gg|G (line number)`.
-  `ce` counts as `cw`, and `cE` as `cW`. A `gj` or `gk`
-  that crossed to another line counts as `j` or `k`; one that
-  moved along a wrapped line is listed apart, as `gj|gk (same line)`.
-  A row's run list names your split.
+  `ce` counts as `cw`, and `cE` as `cW`. Screen-line motions form the
+  `gj|gk` family. A row's run list shows your split, including
+  `gj (same line)` or `gk (same line)` for moves observed within one wrapped buffer line.
   Under the lists, *Extra typed text* is how much more you typed in insert
   mode than the best sequences did; `<CR>` lists the runs where you typed
   more.

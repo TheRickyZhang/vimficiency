@@ -14,6 +14,7 @@ import vf.Optimizer.SearchStats;
 import vf.Types.CursorPos;
 import vf.Types.Lines;
 import vf.Types.NavContext;
+import vf.VimCore.Upstream.ScreenMotion;
 
 using namespace std;
 
@@ -64,6 +65,17 @@ int SearchRegion::querySize(const Lines& initial, const Lines& goal) const {
   return min<int64_t>(numeric_limits<int>::max(), max(positions(initial, initialEnd), positions(goal, goalEnd)));
 }
 
+ScreenLayout screenForSearch(const Lines& initial, const Lines& goal, ScreenLayout screen, int checkedRadius) {
+  if (!screen.known()) return {};
+  const bool edit = initial != goal;
+  const auto supported = [&](const Line& line) {
+    return VimCore::screenLineSupported(line) && (!edit || !line.contains('\t'));
+  };
+  if ((checkedRadius > 0 && max(ssize(initial), ssize(goal)) - 1 > checkedRadius) ||
+      !ranges::all_of(initial, supported) || (edit && !ranges::all_of(goal, supported))) return {};
+  return screen;
+}
+
 SearchSlice sliceSearch(
     const Lines& initialLines, const Lines& goalLines, const SessionEnds& ends,
     string_view userSeq, string_view userTyped, const SearchRegion& region) {
@@ -73,6 +85,9 @@ SearchSlice sliceSearch(
   slice.initialLines = initialLines.getLineRange(paddedBegin, paddedInitialEnd);
   slice.goalLines = goalLines.getLineRange(paddedBegin, region.goalEnd + region.paddingBelow);
   slice.ends = ends;
+  slice.ends.screen = screenForSearch(slice.initialLines, slice.goalLines, ends.screen, ends.screenCheckedRadius);
+  slice.ends.screenCheckedRadius = 0;
+  if (!slice.ends.screen.known()) slice.ends.startCurswant.reset();
   slice.ends.startRow -= paddedBegin;
   slice.ends.endRow -= paddedBegin;
   slice.hasLinesAbove = paddedBegin > 0;
@@ -83,6 +98,7 @@ SearchSlice sliceSearch(
 }
 
 SearchInputs searchInputs(SearchSlice slice, OptimizerParamOverrides overrides) {
+  slice.ends.screen = screenForSearch(slice.initialLines, slice.goalLines, slice.ends.screen, slice.ends.screenCheckedRadius);
   SearchInputs in;
   in.initialLines = std::move(slice.initialLines);
   in.goalLines = std::move(slice.goalLines);
@@ -98,6 +114,13 @@ SearchInputs searchInputs(SearchSlice slice, OptimizerParamOverrides overrides) 
   in.boundary = sliceBoundary(in.initialLines, slice.hasLinesAbove, slice.hasLinesBelow);
   in.indent = slice.ends.indent;
   in.navContext = NavContext(slice.ends.windowHeight, slice.ends.scrollAmount);
+  in.navContext.screen = slice.ends.screen;
+  if (in.navContext.screen.known()) {
+    auto desired = slice.ends.startCurswant;
+    if (!desired) desired = VimCore::cursorDisplayCol(
+        in.initialLines[in.initialPos.line], in.initialPos.col, in.navContext.screen.tabstop);
+    if (desired) in.initialPos.targetCol = *desired;
+  }
   return in;
 }
 

@@ -80,6 +80,7 @@ optional<DiffState> calculateContiguousResidualDiff(
   const int maxPrefix = static_cast<int>(min(fromText.size(), toText.size()));
   while (prefixLen < maxPrefix && fromText[prefixLen] == toText[prefixLen])
     prefixLen++;
+  prefixLen = min(VimChar::head(fromText, prefixLen), VimChar::head(toText, prefixLen));
 
   int suffixLen = 0;
   const int maxSuffix =
@@ -88,6 +89,13 @@ optional<DiffState> calculateContiguousResidualDiff(
          fromText[static_cast<int>(fromText.size()) - 1 - suffixLen] ==
              toText[static_cast<int>(toText.size()) - 1 - suffixLen]) {
     suffixLen++;
+  }
+  while (suffixLen > 0) {
+    const int beginFrom = static_cast<int>(fromText.size()) - suffixLen;
+    const int beginTo = static_cast<int>(toText.size()) - suffixLen;
+    if (VimChar::head(fromText, beginFrom) == beginFrom &&
+        VimChar::head(toText, beginTo) == beginTo) break;
+    --suffixLen;
   }
 
   const int deletedLen =

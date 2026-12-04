@@ -63,7 +63,7 @@ end
 ---@param saved_filename string|nil
 ---@return VF.Stats.Session
 local function session_of(kind, result, saved_filename)
-  local best = best_opt(result.optimal_results)
+  local best = result.best_result or best_opt(result.optimal_results)
   return {
     finished_wall_epoch = result.finished_wall_epoch,
     saved_filename = saved_filename,

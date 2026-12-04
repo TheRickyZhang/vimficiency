@@ -15,6 +15,8 @@ import vf.Optimizer.Analyze;
 import vf.Optimizer.OptimizerParamOverrides;
 import vf.Types.CursorPos;
 import vf.Types.Lines;
+import vf.Types.NavContext;
+import vf.VimCore.Upstream.ScreenMotion;
 
 using namespace std;
 using namespace VF::LuaExports;
@@ -58,6 +60,7 @@ Proto stateMessage(const View& v) {
   msg.mutable_phase()->set_edit_index(Explore::phaseIndex(st.phase));
   msg.set_is_completed(v.isCompleted());
   setPosition(msg.mutable_cursor(), st.cursor.line, st.cursor.col);
+  if (v.screen().known()) msg.set_curswant(st.cursor.targetCol);
   msg.set_total_edits(v.totalEdits());
   msg.set_cost(st.cost);
   msg.set_seq(st.seq);
@@ -228,8 +231,14 @@ VFByteSlice vf_explore_reconfigure_start_async(const char* request, size_t reque
         if (req.deadline_ms() < 0) return unexpectedError("deadline_ms must be non-negative");
         auto overrides = logic::parseOverrides(req.optimizer_overrides());
         if (!overrides) return unexpected(overrides.error());
-        return g_registry.with(req.view_id(), [&](View& v) {
-          auto request = v.planRequest(overrides->resolved(CompositionOptimizerParams{}));
+        return g_registry.with(req.view_id(), [&](View& v) -> ProtoResult {
+          optional<ScreenLayout> screen;
+          if (req.has_screen() || req.has_unknown_screen()) {
+            auto decoded = logic::decodeScreen(req);
+            if (!decoded) return unexpected(decoded.error());
+            screen = *decoded;
+          }
+          auto request = v.planRequest(overrides->resolved(CompositionOptimizerParams{}), screen);
           int& pending = g_reconfigureJobs[req.view_id()];
           int jobId = startPlan(std::move(request), req.deadline_ms());
           if (pending) exploreJobs().cancel(pending);
@@ -251,7 +260,7 @@ VFByteSlice vf_explore_reconfigure_poll(int job_id) {
   return guardedPoll(storage, exploreJobs(), job_id, [viewId](ExploreState& s) {
     return g_registry.with(viewId, [&](View& v) {
       vf::explore::ReconfigurePlanResult msg;
-      msg.set_reset(v.applyPlan(std::move(s.request.params), std::move(s.trace)));
+      msg.set_reset(v.applyPlan(std::move(s.request), std::move(s.trace)));
       return proto(msg);
     });
   });
@@ -275,9 +284,12 @@ VFByteSlice vf_explore_accept_snapshot(const char* request, size_t request_len) 
         auto liveLines = payload::linesFrom(req.lines());
         if (!liveLines) return unexpected(liveLines.error());
         return g_registry.with(req.view_id(), [&](View& v) {
-          return outcomeMessage(v.acceptSnapshot(
-              *liveLines,
-              CursorPos(req.cursor().row(), req.cursor().col()),
+          CursorPos pos(req.cursor().row(), req.cursor().col());
+          if (v.screen().known() && pos.line >= 0 && pos.line < ssize(*liveLines)) {
+            pos.targetCol = req.has_curswant() ? req.curswant() : VimCore::cursorDisplayCol(
+                (*liveLines)[pos.line], pos.col, v.screen().tabstop).value_or(pos.col);
+          }
+          return outcomeMessage(v.acceptSnapshot(*liveLines, pos,
               req.raw_keys(),
               req.insert_mode()));
         });

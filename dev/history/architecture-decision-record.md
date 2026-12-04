@@ -40,4 +40,4 @@ Active and finished sessions have different storage shapes. A summary model give
 
 Scrubbing needs snapshots of both text and mode. A hidden Neovim probe can observe transitions that `:normal` flattens. Two zero-delay timer yields occasionally sampled a Normal-mode token before it took effect under live autocmd and redraw load. Timers do not guarantee an intervening typeahead drain.
 
-A synchronous drain fixed ordinary motions, but applying it indiscriminately stalled or lost modal samples. Polling for a changed cursor or mode would pay the full timeout on legal no-ops such as `0` at column zero. Current replay handles modal changes separately. [Replay precompute](../lua/replay-precompute.md) · [Implementation](../../lua/vimficiency/simulate/precompute.lua)
+A synchronous drain fixed ordinary motions, but applying it indiscriminately stalled or lost modal samples. Polling for a changed cursor or mode would pay the full timeout on legal no-ops such as `0` at column zero. Current replay handles modal changes separately. [Replay precompute](../lua/replay-precompute.md) · [Implementation](../../lua/vimficiency/simulate/probe.lua)

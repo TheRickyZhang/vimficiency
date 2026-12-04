@@ -4,15 +4,20 @@ import std.compat;
 
 export {
 
-struct NavContext {
-  // Currently unused. Knowing what the user can see would only be useful for modeling cognitive ease,
-  // ie executing commands that they can't see the result of, but that is very expensive.
-  // Come back after a while, maybe have an optional setting that incorporates very simply somehow
-  // int topRow;
-  // int bottomRow;
+struct ScreenLayout {
+  bool wrap = false;
+  int firstWidth = 0;
+  int continuationWidth = 0;
+  int tabstop = 0;
 
+  constexpr bool known() const { return firstWidth > 0 && continuationWidth > 0 && tabstop > 0; }
+  constexpr bool operator==(const ScreenLayout&) const = default;
+};
+
+struct NavContext {
   int windowHeight;
   int scrollAmount;
+  ScreenLayout screen;
 
   inline NavContext(int window_height, int scroll_amount) :
     windowHeight(window_height), scrollAmount(scroll_amount) {}

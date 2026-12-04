@@ -4,7 +4,7 @@ For a user-pane discrepancy, compare the captured delivery step with the display
 
 ## Probe window
 
-A queued `nvim_feedkeys` can drain after `nvim_buf_call` restores the user's window. Keep the probe current until its input has drained. Two zero-delay timer callbacks once appeared sufficient, but the first token intermittently disappeared under load because neither callback forced an input pass. Ordinary Normal commands can drain synchronously with `nx`. Visual entry needs to yield long enough to observe the selection. [Probe implementation](../../lua/vimficiency/simulate/precompute.lua)
+A clean headless Neovim replays a batch of suggestions. A suggestion that reads repeat history or uses Insert control keys gets its own process. Each probe disables the clipboard provider. It restores known text widths, tab stops and the initial desired column before feeding screen-line motions. For page scrolling it uses the captured window height and scroll distance, with the window that opened View as the fallback. Ordinary Normal commands drain synchronously with `nx`. Visual entry yields to the input loop so the snapshot captures the selection. [Probe implementation](../../lua/vimficiency/simulate/probe.lua)
 
 ## Edit transactions
 

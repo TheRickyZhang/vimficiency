@@ -339,3 +339,70 @@ test("ffi.analyze: polling a finished job again raises", function()
 
   assert_error(function() ffi_lib.analyze_poll(job_id) end, "job_id")
 end)
+
+test("ffi.analyze: suggested screen-line keys replay to the captured byte in a real split", function()
+  local capture = require("vimficiency.capture.state")
+  local api = vim.api
+  vim.cmd("10vnew")
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  local ok, err = xpcall(function()
+    vim.cmd("setlocal wrap nolinebreak nobreakindent showbreak= nonumber norelativenumber foldcolumn=0 signcolumn=no nofoldenable conceallevel=0 nolist virtualedit=")
+    local function check(lines, start, keys, expected, goal_lines)
+      goal_lines = goal_lines or lines
+      api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+      api.nvim_win_set_cursor(win, start)
+      vim.cmd("redraw!")
+      local origin = vim.fn.winsaveview()
+      local view = capture.capture_view(buf, win)
+      assert_true(view.screen ~= nil, "expected a representable hard-wrapped window")
+      vim.cmd.normal({ args = { keys }, bang = true })
+      assert_eq(api.nvim_win_get_cursor(win), expected, keys)
+      assert_eq(api.nvim_buf_get_lines(buf, 0, -1, false), goal_lines, keys)
+      local req = request(lines, goal_lines, {
+        start_row = start[1] - 1, start_col = start[2],
+        end_row = expected[1] - 1, end_col = expected[2], screen = view.screen,
+        start_curswant = view.curswant, user_seq = keys,
+        optimizer_overrides = "nav:minPrefixCount=2",
+      })
+      local results = ffi_lib.analyze(req, 10)
+      assert_true(find_result(results, keys) ~= nil, keys .. " missing from " .. vim.inspect(results))
+      for _, result in ipairs(results) do
+        api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+        vim.fn.winrestview(origin)
+        local sequence = api.nvim_replace_termcodes(result.seq, true, false, true)
+        vim.cmd.normal({ args = { sequence }, bang = true })
+        assert_eq(api.nvim_win_get_cursor(win), expected, result.seq)
+        assert_eq(api.nvim_buf_get_lines(buf, 0, -1, false), goal_lines, result.seq)
+      end
+    end
+    local line = "abcdefghijklmnopqrstuvwxyz0123456789"
+    check({ line }, { 1, 2 }, "gj", { 1, 12 })
+    check({ string.rep("a", 48) }, { 1, 32 }, "2gk", { 1, 12 })
+    check({ "abcdefghijklm", "01234567890123456789" }, { 1, 12 }, "gj", { 2, 2 })
+    check({ "a\tABCDEFGHIJK" }, { 1, 0 }, "gj", { 1, 4 })
+    local before = { string.rep("a", 12) .. "X" .. string.rep("a", 20) }
+    local after = { string.rep("a", 32) }
+    check(before, { 1, 2 }, "gjx", { 1, 12 }, after)
+    check(before, { 1, 12 }, "xgj", { 1, 22 }, after)
+    vim.cmd("setlocal number numberwidth=4")
+    check({ line }, { 1, 2 }, "gj", { 1, 8 })
+  end, debug.traceback)
+  api.nvim_win_close(win, true)
+  api.nvim_buf_delete(buf, { force = true })
+  assert_true(ok, err)
+end)
+
+test("ffi.analyze: the same byte on a short line can have two different j landings", function()
+  local lines = { "abcd", "x", "abcd" }
+  for _, wanted in ipairs({ 0, 3 }) do
+    for _, goal in ipairs({ 0, 3 }) do
+      local req = request(lines, lines, {
+        start_row = 1, end_row = 2, end_col = goal, start_curswant = wanted,
+        screen = { first_width = 10, continuation_width = 10, tabstop = 8, wrap = true },
+        user_seq = "j0",
+      })
+      local results = ffi_lib.analyze(req, 8)
+      assert_eq(find_result(results, "j") ~= nil, wanted == goal)
+    end
+  end
+end)

@@ -844,11 +844,9 @@ CharRange sentenceTextObjectRange(CursorPos cursor, const Lines& lines, bool isI
   // else inclusive=false. The incl call modifies cursor regardless of return.
   bool vimInclusive = incl(lines, cursor) == -1;
 
-  // Vim's nv_object → adjust_cursor_col: if cursor is at NUL of a non-empty
-  // line and not in Visual mode, col--. This shifts the cursor back onto a
-  // real char, which then lets op_delete compute the right deletion count.
+  // nv_object backs off the NUL slot before resolving the operator.
   if (cursor.col > 0 && gchar(lines, cursor) == 0) {
-    cursor.col--;
+    cursor.col = VimChar::previous(lines[cursor.line], cursor.col);
   }
 
   // Vim's do_pending_operator normalizes (oap->start, curwin->w_cursor):
@@ -864,9 +862,7 @@ CharRange sentenceTextObjectRange(CursorPos cursor, const Lines& lines, bool isI
   CursorPos resultStart = rangeStart;
   CursorPos resultEnd;
   if (vimInclusive) {
-    int lineSize = static_cast<int>(lines[rangeEnd.line].size());
-    int onePastC = rangeEnd.col < lineSize ? rangeEnd.col + 1 : lineSize;
-    resultEnd = CursorPos(rangeEnd.line, onePastC);
+    resultEnd = onePastOnSameLine(lines, rangeEnd);
   } else {
     resultEnd = rangeEnd;
   }

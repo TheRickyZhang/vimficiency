@@ -441,7 +441,7 @@ TEST_F(StatsRunsTest, NoResultTagsCountTheRunsHoldingTheirCommands) {
   EXPECT_EQ(runs(sessionTags[0].drill()).total(), 1);
 }
 
-TEST_F(StatsRunsTest, UserBetterTagsLeaveScreenLineMotionsAcrossBufferLinesOut) {
+TEST_F(StatsRunsTest, UserBetterTagsIncludeScreenLineMotionsAcrossBufferLines) {
   auto wrapped = sample(4, 3, 6);
   addCommand(wrapped, "2gk");
   wrapped.add_within_line(0);
@@ -467,17 +467,17 @@ TEST_F(StatsRunsTest, UserBetterTagsLeaveScreenLineMotionsAcrossBufferLinesOut) 
   const auto& tags = summary.journal().beats_tags();
   ASSERT_EQ(tags.size(), 3);
   EXPECT_EQ(tags[0].name(), "screen-line movement (gj/gk)");
-  EXPECT_EQ(tags[0].runs(), 1);
+  EXPECT_EQ(tags[0].runs(), 2);
   EXPECT_EQ(tags[1].name(), "paste");
   EXPECT_EQ(tags[1].runs(), 1);
   EXPECT_EQ(tags[2].name(), "other");
-  EXPECT_EQ(tags[2].runs(), 2);
+  EXPECT_EQ(tags[2].runs(), 1);
   for (const auto& tag : tags) {
     const auto list = runs(tag.drill());
     ASSERT_EQ(list.runs_size(), tag.runs());
     for (const auto& row : list.runs()) {
       if (tag.name() == "other") {
-        EXPECT_NE(row.id().journal().last_atom(), 0);
+        EXPECT_EQ(row.id().journal().last_atom(), 12);
       } else {
         EXPECT_TRUE(row.tag().contains(tag.name()));
       }
@@ -486,9 +486,9 @@ TEST_F(StatsRunsTest, UserBetterTagsLeaveScreenLineMotionsAcrossBufferLinesOut) 
   for (bool ascending : {false, true}) {
     const auto list = runs({}, RunsRequest::tag, 0, 5, false, ascending);
     ASSERT_EQ(list.runs_size(), 5);
-    EXPECT_EQ(list.runs(ascending ? 0 : 1).tag(), "screen-line movement (gj/gk), paste");
-    EXPECT_EQ(list.runs(ascending ? 1 : 0).tag(), "undo or redo");
-    EXPECT_TRUE(list.runs(2).tag().empty());
+    EXPECT_EQ(list.runs(ascending ? 0 : 2).tag(), "screen-line movement (gj/gk)");
+    EXPECT_EQ(list.runs(1).tag(), "screen-line movement (gj/gk), paste");
+    EXPECT_EQ(list.runs(ascending ? 2 : 0).tag(), "undo or redo");
     EXPECT_TRUE(list.runs(3).tag().empty());
     EXPECT_TRUE(list.runs(4).tag().empty());
   }
@@ -518,13 +518,19 @@ TEST_F(StatsRunsTest, ASessionsRecordingMarksAScreenLineMotionAloneInItsTickThat
   // The 2gj and the last gj crossed lines; the gj that stayed shares its tick.
   append(stamp, s, stepped({4, 4, 5}));
 
+  vf::stats::SessionLog logged;
+  ASSERT_TRUE(logged.ParseFromString(readFile(log())));
+  ASSERT_EQ(logged.records_size(), 4);
+  ASSERT_EQ(logged.records(2).session().within_line_size(), 1);
+  EXPECT_EQ(logged.records(2).session().within_line(0), 0);
+  EXPECT_EQ(logged.records(3).session().within_line_size(), 0);
+
   const auto summary = summarize();
   const auto& tags = summary.sessions().beats_tags();
-  ASSERT_EQ(tags.size(), 2);
+  ASSERT_EQ(tags.size(), 1);
   EXPECT_EQ(tags[0].name(), "screen-line movement (gj/gk)");
-  EXPECT_EQ(tags[0].runs(), 1);
-  EXPECT_EQ(tags[1].name(), "other");
-  EXPECT_EQ(tags[1].runs(), 1);
+  EXPECT_EQ(tags[0].runs(), 2);
+  EXPECT_EQ(runs(tags[0].drill()).total(), 2);
 
   vf::stats::AppendSessionRequest request;
   request.set_path(log());
@@ -532,6 +538,31 @@ TEST_F(StatsRunsTest, ASessionsRecordingMarksAScreenLineMotionAloneInItsTickThat
   *request.mutable_recording() = stepped({3, 3, 3});
   request.mutable_recording()->mutable_steps(2)->set_command_end(5);
   EXPECT_FALSE(Stats::appendSession(request.SerializeAsString()));
+}
+
+TEST_F(StatsRunsTest, ScreenLineTagDrillsIntoTheScreenMotionWhenBothReachTheNextBufferRow) {
+  vf::stats::Recording recording;
+  recording.set_row(0);
+  recording.set_col(12);
+  auto* step = recording.add_steps();
+  step->set_row(1);
+  step->set_command_end(1);
+  for (const auto& [keys, col] : {pair{"gj", 2}, pair{"j", 12}}) {
+    auto run = session(2, 4);
+    addCommand(run, keys);
+    step->set_col(col);
+    append(stamp, run, recording);
+  }
+  const auto summary = summarize();
+  const auto& tags = summary.sessions().beats_tags();
+  ASSERT_EQ(tags.size(), 2);
+  EXPECT_EQ(tags[0].name(), "screen-line movement (gj/gk)");
+  const auto screen = runs(tags[0].drill());
+  ASSERT_EQ(screen.total(), 1);
+  EXPECT_EQ(screen.runs(0).user_keys(), "gj");
+  const auto other = runs(tags[1].drill());
+  ASSERT_EQ(other.total(), 1);
+  EXPECT_EQ(other.runs(0).user_keys(), "j");
 }
 
 TEST_F(StatsRunsTest, AMergedRowDrillsIntoEitherVariant) {

@@ -72,18 +72,18 @@ CursorPos motionWordCore(CursorPos pos,
   // ---------------------------------------------------------------------------
   if (skipCurrent) {
     CursorPos prevPos = pos;
-    CharMask prevClass(lines.get(pos));
+    const int prevClass = wordCharClassAt(lines, pos, big);
 
     pos = step<Forward>(lines, pos);
     if (pos == prevPos) {
       return POSITION_OUTSIDE_BOUNDARY;
     }
 
-    CharMask currClass(lines.get(pos));
+    const int currClass = wordCharClassAt(lines, pos, big);
 
     // b/B (backward WordEdge): Empty line is a word, stop here
     if constexpr (!Forward && Edge == EdgeType::WordEdge) {
-      if (currClass.newLine()) {
+      if (lines[pos.line].empty()) {
         return pos;
       }
     }
@@ -91,21 +91,21 @@ CursorPos motionWordCore(CursorPos pos,
     // ge/gE (backward NextEdge): Line/word boundaries are stopping points
     if constexpr (!Forward && Edge == EdgeType::NextEdge) {
       bool crossedLine = (pos.line != prevPos.line);
-      if (currClass.newLine()) {
+      if (lines[pos.line].empty()) {
         return pos;
       }
-      if ((crossedLine || !sameSpan(prevClass, currClass, big)) &&
-          !currClass.blank()) {
+      if ((crossedLine || prevClass != currClass) &&
+          currClass != 0) {
         return pos;
       }
     }
     // e/E (forward WordEdge): No early termination
   }
 
-  CharMask c(lines.get(pos));
+  int wordClass = wordCharClassAt(lines, pos, big);
 
   // Phase 1: If starting on blank, skip to first non-blank
-  if (c.blank()) {
+  if (wordClass == 0) {
     do {
       CursorPos prev = pos;
       pos = step<Forward>(lines, pos);
@@ -115,19 +115,19 @@ CursorPos motionWordCore(CursorPos pos,
         return handleLineBounded<Forward>(prev, lines);
       }
 
-      c = CharMask(lines.get(pos));
+      wordClass = wordCharClassAt(lines, pos, big);
       // An empty line is its own word in Vim — `w` stops at the first empty
       // line crossed, regardless of where the scan started.
       if constexpr (Forward && Edge == EdgeType::NextEdge) {
-        if (c.newLine()) return pos;
+        if (lines[pos.line].empty()) return pos;
       }
       if constexpr (!Forward && Edge == EdgeType::WordEdge) {
-        if (c.newLine()) return pos;
+        if (lines[pos.line].empty()) return pos;
       }
       if constexpr (!Forward && Edge == EdgeType::NextEdge) {
-        if (c.newLine()) return pos;
+        if (lines[pos.line].empty()) return pos;
       }
-    } while (c.blank());
+    } while (wordClass == 0);
 
     if constexpr (Edge == EdgeType::NextEdge) return pos;
     if constexpr (Edge == EdgeType::GapEdge) return stepBack<Forward>(lines, pos);
@@ -137,36 +137,36 @@ CursorPos motionWordCore(CursorPos pos,
   bool crossedLine = false;
   while (true) {
     CursorPos prev = pos;
-    CharMask prevClass = c;
+    const int prevClass = wordClass;
     pos = step<Forward>(lines, pos);
     if (pos == prev) {
       if constexpr (Edge == EdgeType::WordEdge) return prev;
       return POSITION_OUTSIDE_BOUNDARY;
     }
-    c = CharMask(lines.get(pos));
+    wordClass = wordCharClassAt(lines, pos, big);
     if (pos.line != prev.line) {
       crossedLine = true;
       break;
     }
-    if (!continuesSpan(prevClass, c, big)) break;
+    if (wordClass != prevClass) break;
   }
 
   if constexpr (Edge == EdgeType::WordEdge) return stepBack<Forward>(lines, pos);
 
   // Empty line is a word
-  if (crossedLine && c.newLine()) {
+  if (crossedLine && lines[pos.line].empty()) {
     if constexpr (Edge == EdgeType::NextEdge) return pos;
     if constexpr (Edge == EdgeType::GapEdge) return stepBack<Forward>(lines, pos);
   }
 
   // Phase 3: If at non-blank different type (word only, not bigWord)
-  if (!c.blank()) {
+  if (wordClass != 0) {
     if constexpr (Edge == EdgeType::NextEdge) return pos;
     if constexpr (Edge == EdgeType::GapEdge) return stepBack<Forward>(lines, pos);
   }
 
   // Phase 4: Skip whitespace to reach next word (but stop at empty lines)
-  while (c.whitespace()) {
+  while (wordClass == 0 && !lines[pos.line].empty()) {
     CursorPos prev = pos;
     pos = step<Forward>(lines, pos);
     if (pos == prev) return POSITION_OUTSIDE_BOUNDARY;
@@ -175,8 +175,8 @@ CursorPos motionWordCore(CursorPos pos,
       return handleLineBounded<Forward>(prev, lines);
     }
 
-    c = CharMask(lines.get(pos));
-    if (c.newLine()) {
+    wordClass = wordCharClassAt(lines, pos, big);
+    if (lines[pos.line].empty()) {
       if constexpr (Edge == EdgeType::NextEdge) return pos;
       if constexpr (Edge == EdgeType::GapEdge) return stepBack<Forward>(lines, pos);
     }

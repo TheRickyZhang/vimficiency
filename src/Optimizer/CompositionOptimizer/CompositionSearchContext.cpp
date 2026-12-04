@@ -13,6 +13,28 @@ import vf.Utils.PrettyText;
 
 using namespace std;
 
+namespace {
+
+bool splitsCharacter(const vector<DiffState>& diffs, const Lines& from, const Lines& to) {
+  CursorPos previousEnd, previousGoalEnd;
+  auto inside = [](const Lines& lines, CursorPos pos) {
+    return VimChar::head(lines[pos.line], pos.col) != pos.col;
+  };
+  for (const auto& diff : diffs) {
+    const int rows = diff.beginPos.line - previousEnd.line;
+    const CursorPos goalBegin{previousGoalEnd.line + rows, rows == 0
+        ? previousGoalEnd.col + diff.beginPos.col - previousEnd.col : diff.beginPos.col};
+    const auto goalEnd = DiffText::advancePositionByText(goalBegin, diff.insertedText);
+    if (inside(from, diff.beginPos) || inside(from, diff.endPos) ||
+        inside(to, goalBegin) || inside(to, goalEnd)) return true;
+    previousEnd = diff.endPos;
+    previousGoalEnd = goalEnd;
+  }
+  return false;
+}
+
+}  // namespace
+
 CompositionSearchContext::CompositionSearchContext(
     const Lines& initialLines,
     const CursorPos& initialPos,
@@ -67,6 +89,10 @@ CompositionSearchContext::CompositionSearchContext(
         break;
       default:
         CHECK(false, "unknown composition diff algorithm");
+    }
+    // Byte-level planning can match only the lead byte of two different letters.
+    if (splitsCharacter(rawDiffs, initialLines, goalLines)) {
+      rawDiffs = {*DiffText::calculateContiguousResidualDiff(initialLines, goalLines)};
     }
   }
   phaseMark("diff generation");

@@ -3,10 +3,35 @@
 import std.compat;
 import vf.tests.Unit.NavOptimizer.ManualTestHelpers;
 import vf.Interpreter.MovementInterpreter;
+import vf.tests.Utils.NeovimOracle;
 
 using namespace std;
 
 namespace {
+
+TEST_F(NavOptimizer_ManualTest, CheaperCompletionCanUseAMoreExpensiveFirstMotion) {
+  Config config = Config::uniform();
+  for (auto& key : config.keyInfo) key.base_cost = 20;
+  config.keyInfo[static_cast<size_t>(Key::Key_L)].base_cost = 1;
+  config.keyInfo[static_cast<size_t>(Key::Key_W)].base_cost = 2;
+  config.weights.same_key_weight = 3;
+
+  const Lines lines{"a..b"};
+  const CursorPos goal{0, 2};
+  NeovimOracle oracle;
+  for (const string keys : {"ll", "wl"}) {
+    const auto replay = oracle.simulate(lines, 0, 0, keys);
+    EXPECT_EQ(replay.lines, lines);
+    EXPECT_EQ(Pos(replay.row, replay.col), goal.pos());
+  }
+  auto params = NavOptimizerParams::dijkstra(2).withDirectionalPruning(false).withMaxResultsPerEndPos(2);
+  const auto results = NavOptimizer(config).optimize(lines, {0, 0}, goal, params, "wl").getResults();
+  ASSERT_EQ(results.size(), 2u);
+  EXPECT_EQ(results[0].getSequence().str(), "wl");
+  EXPECT_DOUBLE_EQ(results[0].getCost(), 3);
+  EXPECT_EQ(results[1].getSequence().str(), "ll");
+  EXPECT_DOUBLE_EQ(results[1].getCost(), 5);
+}
 
 TEST_F(NavOptimizer_ManualTest, ForwardStart_CanUseBackwardCountedVerticalAfterOvershoot) {
   Lines lines = {"a", "b", "c", "d", "e", "f", "g"};

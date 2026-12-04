@@ -172,7 +172,7 @@ struct CountedTransition {
 
 struct FMotionTransition {
   KeyedSequence motion;
-  int newCol = 0;
+  CursorPos endpoint;
 };
 
 enum class DispatchScenario {
@@ -321,8 +321,8 @@ static void BM_MotionExploreDispatch(benchmark::State& state,
         emitted++;
         Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isInGoalRange);
       };
-      auto onFMotion = [&](const KeyedSequence& motion, int newCol) {
-        NavState next = states.afterFMotion(c.state, motion, newCol);
+      auto onFMotion = [&](const KeyedSequence& motion, CursorPos endpoint) {
+        NavState next = states.afterFMotion(c.state, motion, endpoint);
         emitted++;
         Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isInGoalRange);
       };
@@ -357,12 +357,12 @@ static void BM_MotionExploreDispatch(benchmark::State& state,
         }
         countedTransitions[countedCount++] = {motionId, &ks, count, endpoint, extraPenalty};
       };
-      auto collectFMotion = [&](const KeyedSequence& motion, int newCol) {
+      auto collectFMotion = [&](const KeyedSequence& motion, CursorPos endpoint) {
         if (fMotionCount >= fMotionTransitions.size()) {
           overflow = true;
           return;
         }
-        fMotionTransitions[fMotionCount++] = {motion, newCol};
+        fMotionTransitions[fMotionCount++] = {motion, endpoint};
       };
 
       if (c.params.useDirectionalPruning) {
@@ -399,7 +399,7 @@ static void BM_MotionExploreDispatch(benchmark::State& state,
       for (size_t i = 0; i < fMotionCount; ++i) {
         const auto& transition = fMotionTransitions[i];
         NavState next = states.afterFMotion(
-            c.state, transition.motion, transition.newCol);
+            c.state, transition.motion, transition.endpoint);
         emitted++;
         Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isInGoalRange);
       }

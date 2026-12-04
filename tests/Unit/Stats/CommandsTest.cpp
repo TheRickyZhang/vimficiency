@@ -138,22 +138,32 @@ TEST(StatsCommands, ChangeToWordEndSharesARowWithChangeWord) {
   EXPECT_EQ(compared.less[0].split, "");
 }
 
-TEST(StatsCommands, AScreenLineMotionSharesARowWithItsLineMotionUnlessItStayedOnItsLine) {
-  Stats::CommandCounts user = repeated("gj", 9);
-  for (int i = 0; i < 3; i++) Stats::countKeys(user, "j", true);
+TEST(StatsCommands, ScreenLineMotionsHaveTheirOwnFamilyEvenWhenCrossingToTheNextBufferLine) {
+  // With ten usable columns, crossing from byte 12 of "abcdefghijklm" to
+  // "01234567890123456789" lands at byte 2 with gj and byte 12 with j.
+  EXPECT_FALSE(Stats::movedWithinLine("gj", {0, 12}, {1, 2}));
+  Stats::CommandCounts user = repeated("gj", 10);
   for (int i = 0; i < 10; i++) Stats::countWithinLine(user, "gj");
-  for (int i = 0; i < 2; i++) Stats::countKeys(user, "w", true);
-  Stats::CommandCounts optimizer = repeated("j", 8);
-  for (int i = 0; i < 8; i++) Stats::countKeys(optimizer, "w", true);
-  const auto compared = Stats::compareCommands(user, optimizer);
+  const auto compared = Stats::compareCommands(user, repeated("j", 10));
 
-  // 12 of the user's 24 commands against 8 of the optimizer's 16.
-  EXPECT_TRUE(compared.more.empty());
   ASSERT_EQ(compared.never.size(), 1u);
-  EXPECT_EQ(compared.never[0].text, "gj|gk (same line)");
-  EXPECT_EQ(compared.never[0].user, 10);
+  EXPECT_EQ(compared.never[0].text, "gj|gk");
+  EXPECT_EQ(compared.never[0].user, 20);
+  EXPECT_EQ(compared.never[0].variants, (vector<string>{"gj", "gj (same line)"}));
+  EXPECT_EQ(compared.never[0].split, "gj 10 · gj (same line) 10");
   ASSERT_EQ(compared.less.size(), 1u);
-  EXPECT_EQ(compared.less[0].text, "w|b");
+  EXPECT_EQ(compared.less[0].text, "j|k");
+}
+
+TEST(StatsCommands, SameLineAnnotationDoesNotChangeTheScreenMotionComparison) {
+  for (const auto& [observed, best] : {pair{"gj", "gj"}, pair{"3gk", "2gj"}}) {
+    Stats::CommandCounts user;
+    for (int i = 0; i < 10; ++i) Stats::countWithinLine(user, observed);
+    const auto compared = Stats::compareCommands(user, repeated(best, 10));
+    EXPECT_TRUE(compared.never.empty());
+    EXPECT_TRUE(compared.less.empty());
+    EXPECT_TRUE(compared.more.empty());
+  }
 }
 
 TEST(StatsCommands, CommandsOnlyTheUserUsesOrderByUse) {

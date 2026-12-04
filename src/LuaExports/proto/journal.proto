@@ -20,6 +20,8 @@ message ViewState {
   vf.IndentOptions indent = 7;
   optional int32 top_row = 8;
   optional int32 bottom_row = 9;
+  vf.ScreenLayout screen = 10;
+  optional int32 curswant = 11;
 }
 
 message Header {
@@ -176,7 +178,7 @@ message Sample {
   // The window's `Atom.typed_insert`s; unset when any of its atoms has none.
   optional bytes typed_insert = 16;
   // Indices of the `commands` that are a gj/gk which moved the cursor along
-  // its buffer line. Every other gj/gk counts as j/k.
+  // its buffer line.
   repeated int32 within_line = 17;
   int32 query_size = 18;
 }
