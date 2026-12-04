@@ -14,7 +14,7 @@ cd "$repo_root"
 failed=0
 
 # `assert(type(` is only legal at ingress constructors; everything inside
-# trusts its inputs (lua/vimficiency/AGENTS.md "Trust boundaries").
+# trusts its inputs.
 ASSERT_TYPE_ALLOW='^lua/vimficiency/(ffi/|config/|config\.lua|subcommands\.lua|session/disk\.lua|session/alias\.lua)'
 assert_hits="$(grep -rl 'assert(type(' lua/vimficiency --include='*.lua' | grep -Ev "$ASSERT_TYPE_ALLOW" || true)"
 if [[ -n "$assert_hits" ]]; then
@@ -75,6 +75,16 @@ if [[ -z "$luals" ]]; then
     exit 1
   fi
 fi
+
+if [[ -z "${VIMRUNTIME:-}" ]]; then
+  VIMRUNTIME="$("${VF_NVIM:-nvim}" --headless -u NONE -i NONE -n \
+    +'lua io.stdout:write(vim.env.VIMRUNTIME)' +q)"
+fi
+if [[ ! -s "$VIMRUNTIME/lua/vim/_meta/api.gen.lua" ]]; then
+  echo "error: Neovim API types missing from $VIMRUNTIME/lua/vim/_meta" >&2
+  exit 1
+fi
+export VIMRUNTIME
 
 # LuaLS requires --logpath even though --check_format=pretty (the default)
 # writes diagnostics to stdout. The logpath just collects internal logs.

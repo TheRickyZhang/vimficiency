@@ -97,7 +97,8 @@ function M.open(source, name, summary, summary_of, list_runs)
     end,
   })
 
-  local function redraw()
+  ---@param opening? boolean
+  local function redraw(opening)
     page = render.chart_page(summary, source, name, v.nvim_win_get_width(win), v.nvim_win_get_height(win), shown,
       index and SCALES[index])
     vim.bo[buf].modifiable = true
@@ -108,7 +109,12 @@ function M.open(source, name, summary, summary_of, list_runs)
       v.nvim_buf_set_extmark(buf, ns, mark.row, mark.col, { end_col = mark.end_col, hl_group = mark.hl })
     end
     if #page.items == 0 then v.nvim_win_set_config(win, { title = title() }) end
-    nav.sync()
+    local first = page.items[1]
+    if opening and first and first.kind == "day" then
+      nav.focus(first.id)
+    else
+      nav.sync()
+    end
   end
 
   ---@param offset? integer
@@ -163,7 +169,7 @@ function M.open(source, name, summary, summary_of, list_runs)
   ui_windows.set_buffer_keymaps(buf, ui_windows.with_standard_ui_keymaps(
     vim.list_extend(vim.deepcopy(nav.keymaps), keys), { title = "Vimfy Stats Chart Keys",
       settings = { handler = "<Cmd>Vimfy appearance<CR>", desc = "Open Appearance" } }))
-  redraw()
+  redraw(true)
   return view
 end
 

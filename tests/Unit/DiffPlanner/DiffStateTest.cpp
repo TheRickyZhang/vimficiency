@@ -132,6 +132,11 @@ TEST(DiffStateTest, Position_HalfOpenSemantics) {
   EXPECT_EQ(ins[0].beginPos, ins[0].endPos); // Empty range for pure insertion
 }
 
+TEST(DiffStateTest, WeakCrossLineMatchStaysInOneEdit) {
+  auto diffs = MyersDiff::calculate({"a", "   xA"}, {"b", "   xB"});
+  expectDiffs(diffs, {{"a\n   xA", "b\n   xB"}});
+}
+
 TEST(DiffStateTest, PureNewline_PreservedAsBoundary) {
   // Single newline preserved: "a\nc" -> "ab\n\nc"
   auto diffs1 = MyersDiff::calculate({"a", "c"}, {"ab", "", "c"});
@@ -139,9 +144,8 @@ TEST(DiffStateTest, PureNewline_PreservedAsBoundary) {
   EXPECT_TRUE(diffs1[0].isPureInsertion());
   EXPECT_EQ(diffs1[0].insertedText, "b\n");
 
-  // Newline+indent absorbed (not pure newlines)
   auto diffs2 = MyersDiff::calculate({"a", "  c"}, {"ab", "  c"});
-  ASSERT_EQ(diffs2.size(), 1);
+  ASSERT_EQ(diffs2.size(), 1u);
   EXPECT_EQ(diffs2[0].insertedText, "b");
 
   // Each line change independent when separated by newlines
@@ -260,6 +264,20 @@ TEST(DiffStateTest, OriginalDiffMapper_DoesNotShiftEarlierDiffAfterLaterInsertio
   EXPECT_EQ(mapped.endPos, CursorPos(0, 3));
   EXPECT_EQ(MyersDiff::applyDiffState(mapped, current),
             (Lines{Line("ABC"), Line("def"), Line("ghi"), Line("tail")}));
+}
+
+TEST(DiffStateTest, OriginalDiffMapper_MapsAcrossEqualLengthNewlineReplacement) {
+  Lines initial{"a", "bX"};
+  auto join = makeDiff(initial, {0, 1}, {1, 0}, "\n", " ");
+  auto replace = makeDiff(initial, {1, 1}, {1, 2}, "X", "Y");
+  auto current = MyersDiff::applyDiffState(join, initial);
+  OriginalDiffMapper mapper;
+  mapper.recordApplied(join, initial);
+
+  auto mapped = mapper.mapDiffToCurrent(replace, initial, current);
+  EXPECT_EQ(mapped.beginPos, CursorPos(0, 3));
+  EXPECT_EQ(mapped.endPos, CursorPos(0, 4));
+  EXPECT_EQ(MyersDiff::applyDiffState(mapped, current), Lines{"a bY"});
 }
 
 TEST(DiffStateTest, OriginalDiffMapper_PermutationsOfIndependentDiffs) {

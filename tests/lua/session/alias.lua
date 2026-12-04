@@ -25,6 +25,25 @@ test("parse: recall aliases carry numeric values", function()
   end
 end)
 
+test("parse: recall windows must fit the safe integer range", function()
+  for suffix, expected_kind in pairs({ [""] = "recall_key", s = "recall_time" }) do
+    for _, digits in ipairs({ "9007199254740991", "0009007199254740991" }) do
+      local kind, value = alias.parse(digits .. suffix)
+      assert_eq(kind, expected_kind, digits .. suffix)
+      assert_eq(value, 2 ^ 53 - 1, digits .. suffix)
+    end
+
+    for _, digits in ipairs({ "9007199254740992", "9007199254740993", string.rep("9", 400) }) do
+      local input = digits .. suffix
+      local kind, value = alias.parse(input)
+      assert_eq(kind, nil, input)
+      assert_eq(value, nil, input)
+      assert_error(function() alias.expect(input, alias.RECALL_KINDS) end, "Invalid alias")
+      assert_true(alias.is_valid_filename(input), input)
+    end
+  end
+end)
+
 test("parse: @ and $ are aliases too", function()
   assert_eq(alias.parse("@"), "last_finished")
   assert_eq(alias.parse("$"), "last_suggest")

@@ -12,7 +12,7 @@ inline constexpr int JOURNAL_FORMAT = 3;
 // Bump when what a `.samples` file holds changes, so older files are rescored.
 inline constexpr int SAMPLES_FORMAT = 9;
 // Bump when rollup totals change meaning.
-inline constexpr int ROLLUP_FORMAT = 1;
+inline constexpr int ROLLUP_FORMAT = 2;
 // Bump when a session log record changes meaning; a newer log is an error.
 inline constexpr int SESSION_LOG_FORMAT = 2;
 // Bump the revision when scoring changes. Bit 30 separates legacy-profile history.

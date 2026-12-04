@@ -136,8 +136,8 @@ change either setting.
 
 - A score is `Σ w·min(best/user, 1) / Σ w` over scored spans, with `w` the
   user's effort by default (`stats.weight = "effort"`, so it equals
-  `Σ min(best, user) / Σ user`) or 1 (`"uniform"`). `unbeaten` spans score
-  `best = user`; `no_result` spans are counted, never scored.
+  `Σ min(best, user) / Σ user`) or 1 (`"uniform"`). Searches that return
+  no sequence (`unbeaten` or `no_result`) score `best = user`.
 - Day buckets break at local midnight. Minute and hour buckets use epoch
   timestamps. The chart period scopes the summary and its drill filters.
   Both sources group retained runs with a positive finite duration and a
@@ -151,7 +151,7 @@ change either setting.
   sessions, `JournalSummary.commands` the scored journal runs of the charted
   size. The two are never added together (`dev/decisions.md`).
 - The tables cover the overview chart's Look back buckets and use the
-  `scored` outcome. `score` also includes `unbeaten` spans with positive
+  `scored` outcome. `score` also includes empty searches with positive
   user effort. Journal day and week buckets include archived daily command
   tallies. Minute and hour buckets use individual timestamped runs.
 - `gj`/`gk` share a row with `j`/`k`, except the `within_line` commands of a

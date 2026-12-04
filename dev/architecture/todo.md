@@ -1,308 +1,55 @@
 # Architectural TODO
 
-Deferred improvements that are justified in principle but not worth the churn today. Each item lists a concrete **threshold** — the change in the codebase that tips the cost/benefit toward doing it. When you touch an area near one of these items, re-read the threshold and decide whether the condition has become true.
-
-Items are ordered by priority, highest first. Items that depend on each other are merged into one.
-
-Re-evaluate this file:
-- Whenever you add a new build-time flag or touch `CMakeLists.txt` / `src/BuildConfig.h.in`
-- Whenever you modify `.github/workflows/bench.yml`
-- When onboarding someone new to the repo
-- At minimum once per major refactor
-
-Completed items should be deleted, not crossed out.
-
----
-
-## 1. Stop blocking the Neovim main thread (top priority)
+Items are ordered by priority. Revisit a decision when its threshold is reached, when touching the relevant build or benchmark configuration, during onboarding or after a major refactor. Remove completed items.
 
-**What.** Nothing vimficiency does should hold the main thread for more than
-0.2 s. Auto-suggest and Explore planning run on C++ workers. The following
-paths still do optimizer work on the main thread:
-
-| path | main-thread work | bound |
-|---|---|---|
-| `:Vimfy finish`, `:Vimfy recall`, Watch's idle auto-finish (`session/init.lua` `finish_active` → `vf_analyze`) | full analyze search under `SearchControl::NEVER_STOP` | none |
-| every accepted key, undo, redo and restore in Explore (`explore/state.lua` `fetch` → `vf_explore_recommendations`) | enumerate and rank the current phase's frontier | depends on buffer and candidate count |
-
-The cancel flag is polled per pop in the Composition and Nav loops, and between
-composition setup phases. `VimDiff::calculate` and one diff's Transform
-precompute can outlive a cancellation or deadline on the worker.
-
-Fixes, in order:
-
-1. Route `finish_active` through `compute_result_for_active_async`. Finish,
-   recall and Watch then share auto-suggest's worker path.
-2. Measure the recommendations path with `vim.g.vimficiency_explore_slow_ms`
-   lowered. If it trips, give those searches a deadline or make them async with
-   a stale list shown meanwhile.
-
-The audit should also cover per-atom capture (`capture/atom_stream.lua`,
-`capture/buffer_history.lua` `mark`) on large buffers. The remaining paths
-need timing on representative sessions.
-
-**Threshold.** None; do this next. Done when no FFI call reachable from a
-keymap, autocmd or timer runs a search or a join.
-
----
-
-## 2. Replace the optimizer-params X-macros with C++26 reflection (key priority)
-
-**What.** `src/Optimizer/OptimizerParamFields.h` is the single source of truth
-for every optimizer param field, expanded five ways: struct members, `with*`
-setters, the per-struct `Field` enum, the override patch ops in
-`OptimizerParamOverrides.cpp`, and the defaults wire format in
-`vf_get_optimizer_defaults`. With P2996 static reflection all five collapse
-onto the plain struct definitions: iterate
-`nonstatic_data_members_of(^^Params)`, match `identifier_of(m)` against the
-override key, assign through `p.[:m:]`, and pick the parser/type tag from the
-member type. The `Field` enum and presence bitset become a bitset sized by the
-member count, and the `with*` setters can go too if designated init reaches
-base-class fields by then. This is the highest-value reflection site in the
-repo: it is pure boilerplate keyed on member names, and every new param today
-means touching a macro row plus trusting the lint to catch missed consumers.
-
-**Why deferred (2026-11-13).** Local GCC 16.2 compiles P2996 with
-`-std=c++26 -freflection`, but the project is C++23 and the flag has to apply
-to the whole module graph. The documented from-source floor (`dev/decisions.md`:
-GCC 16+ / Clang 19+libc++) and the Clang-only fuzzing tree
-(`dev/tests/fuzzing.md`) have no `<meta>`; Clang 23 locally ships none. A
-`#if __cpp_reflection` fallback would mean keeping both implementations.
-
-**Threshold.** Clang ships `<meta>` in a release and the macOS/Emscripten
-toolchains the CI matrix uses pick it up, so the project can move to
-`-std=c++26` everywhere. Then do this item first; it is the proof case for
-retiring X-macros elsewhere.
-
----
-
-## 3. Generate the Lua types from the FFI schema (high priority)
-
-**What.** Every FFI request and result is a protobuf message
-(`src/LuaExports/proto/`, see `dev/lua/ffi-payloads.md`), but the LuaLS classes
-in `lua/vimficiency/types.lua` that describe the same shapes are still
-hand-written. A field renamed in the schema shows up as a nil at the Lua use
-site, caught only by a Lua test through the real library.
-
-1. Generate the LuaLS classes from the descriptor with a C++ build tool, into
-   a committed file that CI regenerates and diffs. The Lua lint then flags
-   reads of fields that no longer exist.
-2. Hash that generated file into the library next to the `Api.def` hash and
-   check it in `ffi/core.lua`, so Lua code written against another schema
-   fails at load.
-
-The lite runtime has no descriptor reflection, so the tool needs either the
-full runtime or to run as a `protoc` plugin.
-
-Step 2 is a fork. The `Api.def` hash no longer changes when a message does, so
-a Lua/library pair with different schemas loads today: a request field the
-library lacks raises in `core.encode`, a result field it lacks reads as nil.
-
-- **Lock (now):** the hash in step 2 rejects any mismatch.
-- **Evolve (later):** allow mismatches under protobuf's compatibility rules,
-  once users run prebuilt libraries that lag a plugin-manager Lua update. Needs
-  add-only fields with `reserved` numbers, Lua that tolerates a missing newer
-  field, a policy for `core.encode` on a field the library does not know, and a
-  CI run of current Lua against an older released library.
-
-**Why not done yet (2026-11-15).** The migration to protobuf landed first; the
-generator is separable and needs the build decision above.
-
-**Threshold.** Before the next release that changes a message, or the first
-bug traced to `types.lua` disagreeing with the schema.
-
----
-
-## 4. Composition consumes only `plans.front()` — evaluate the tied set
-
-**What.** `CompositionSearchContext.cpp:77` takes the planner's single best
-plan. Since the shared concave count model and the to-boundary oracle chunks
-(2026-08-26), `VimDiff`'s top-K plans tie *exactly* in most `PlanRegret`
-inversions (inversions where plan 1 and plan 2 have equal planner cost: 3 → 64
-of 96 cases), and K-best returns ties in generation order, so plan 1 among
-equals is arbitrary. The harness's tie-adjusted metric (tied plans treated as
-interchangeable) is 10/96 inversions, mean regret 0.35 keystrokes; the raw
-metric is ~73/96, mean ~4. The entire gap is tie-breaking, not the cost model.
-
-Two non-heuristic fixes, in preference order:
-
-1. Hand composition the whole tied set (usually 2–4 plans) instead of
-   `front()` and keep the real best. Exact by definition; costs a small multiple
-   of composition time only when the planner is genuinely indifferent.
-2. Give the planner the effects that actually separate the ties — a
-   newline-inclusive region costs `<CR>` plus Transform's autoindent fixups
-   (`<Space>`/`<Del>`), `cc` vs `D`+retype — so it stops tying. More work, and
-   it chases Transform behavior.
-
-**Status (2026-11-02).** K-best was removed from `VimDiff` when the planner
-was simplified, so fix 1 now needs a tied-set surface reintroduced in a simpler
-shape (e.g. enumerate equal-cost backpointers at the root only) rather than the
-old per-cell candidate lists. The tie-adjusted numbers above are from the
-removed harness mode; the current `PlanRegret` compares against Myers.
-
-**Threshold.** The next change to `VimDiff` or to how composition consumes
-plans. Success is the raw `PlanRegret` numbers converging to the tie-adjusted
-ones. Note `PlanRegret` is nondeterministic run to run (multi-threaded
-composition; ±5 inversions), so compare tie-adjusted regret, not inversion
-counts.
-
----
-
-## 5. Rebalance diff generation against composition search
-
-**What.** A three-step investigation, in order:
-
-1. **Simplify diff generation.** Done 2026-11-02 (see `dev/decisions.md`
-   *VimDiff simplified*): one plan, per-key typing, three step families. The
-   remaining exactness is with respect to the surrogate, not to real Vim cost;
-   whether even that is buying anything is what step 2 measures.
-2. **Measure.** (a) Time split between diff generation and composition search on
-   realistic slices — `VIMFY_TIME_PHASES` already prints per-phase and per-diff
-   timing; a healthy split is something like 10/90. (b) How well the K plan
-   rankings correspond to the best sequence actually findable from each
-   (`tests/Debug/PlanRegret.cpp` via the `forcedDiffs` seam). (c) Whether the two
-   stages can be combined into one globally optimal search rather than
-   partition-then-optimize.
-3. **Complexity.** Derive the time complexity of both stages and check that
-   measured scaling matches. A mismatch means either the model is wrong or a cap
-   is binding.
-
-**Why it matters.** Production uses the single partition returned by `calculate`.
-The first `PlanRegret` run (2026-11-02)
-recorded a composition cost around five times the estimate for a seven-region
-plan. That ratio compares two cost models for one partition. Regret compares
-the best sequences composition finds for two partitions. Reproduce both
-comparisons on the same case before deciding whether a change is warranted.
-
-**Complexity as currently understood** (`N` = initial buffer chars, `n_k`/`m_k` =
-block cells per axis, `Σ n_k ≤ N`, `mxcnt` = count cap, `E` = planned edits,
-`P` = pops, `B` = branching per pop):
-
-| stage | cost | note |
-|---|---|---|
-| VimDiff | `O(Σ n_k·m_k·mxcnt)` | per-column deletion sweeps + move rows cut at matched runs + O(1) type steps; seals stop sweeps, so the DP is diff-bound, around a Myers pass and `CROSS` sweeps linear in `N` |
-| Composition construction | `O(E · P_t · B_t)` | `E` Transform A* runs; dominates the `O(E·N)` buffer rebuild and `O(E·L²)` text-object scan |
-| Composition search | `O(P_c · P_n · B_n)` | **nested**: each pop can fire up to ~9 NavOptimizer A* runs (8 ranked start positions + the diff-range search) |
-
-The headline is that composition is not one A* but two levels — a nav search
-sits inside the expansion step. All three searches are hard-capped
-(`maxNodesPopped` 50000), so wall time is governed by *where the caps bind*, not
-by the asymptotics; that is exactly why step 2 has to be empirical.
-
-**Concrete candidate found while deriving the above.** The `starts` loop in
-`CompositionOptimizer.cpp:578` issues up to 8 single-point NavOptimizer searches
-from the same cursor, each rebuilding its own `Lines` slice and `BufferIndex`.
-`startPositions()` is clipped to the diff range by `restrictValidStartRegion`
-(`PlannedEditArtifacts.cpp:243`), so it is a holey subset of that range — the
-gaps come from start starvation under the shared Transform queue, which is why it
-cannot be one `CharInterval`. But the *bounding* range is just the diff range,
-which the fallback search twenty lines below already targets. Replacing the loop
-with that single range search plus a filter of landings against
-`startPositions()` gives one slice, one `BufferIndex`, one A*, and the same
-reachable set.
-
-Caveat: not a pure win. Today the 8-cap plus the `costToGoal` sort bounds
-successors per pop at 8 ranked landings; the range search returns whatever nav's
-`maxResults` / `maxResultsPerEndPos` allow, so composition branching — and hence
-pop counts and results — can change. Measure before and after, same as the rest
-of this item.
-
----
-
-**Decision rule.** If diff generation is a small share of end-to-end time, stop —
-the current design is fine and the effort belongs in composition. If it is a
-large share, run `PlanRegret` with a cheap approximate oracle against the exact
-one; equal regret means exactness can be dropped and the `N` factor disappears.
-
----
-
-## 6. Share Transform search states across start positions
-
-**What.** `TransformStateKey` includes `startIndex`, so every start searches its
-own copy of the state space. Ten starts with no solution explore the same dead
-end ten times. Keying states without the start, with per-start paths joined onto
-shared completions, would remove that duplication.
-
-**Why deferred (2026-11-13).** `startWorkFactor` bounds the waste: a start goes
-inactive after 8x the nodes the hardest solved start needed (see
-`dev/optimizer/transform-optimizer.md`). Sharing is a redesign of the search,
-not a stop rule.
-
-**Threshold.** A real region loses a start's result to `startWorkFactor`, or
-Transform time dominates a profiled session.
-
----
-
-## 7. Make the optimizer mapping-aware
-
-**What.** The user is costed by the keys they pressed (`VF.Atom.typed`, since
-2026-11-20; `dev/decisions.md`), but every suggestion is still in resolved
-keys. For a user who has `Z`→`dd`, the optimizer offers `3dd`, never `3Z`, so
-it cannot suggest a mapping the user already has.
-
-The forward path is to thread the user's active mappings (the `lhs`→`keys`
-relation, available from `nvim_get_keymap`) into the optimizer as context, so
-it can recognize when a candidate sequence is reachable by a cheaper bound
-mapping and surface that.
-
-**Why deferred.** The optimizer's effort model and search operate on the
-canonical key vocabulary; mappings are an open-ended per-user alphabet. Feeding
-them in means a surface for the search to emit mapping tokens, which does not
-exist today.
-
-**Threshold to revisit.** A concrete request to have suggestions respect or
-propose user mappings, or activity-log evidence that resolved-keys suggestions
-are routinely worse for users who lean on custom mappings. Pointer:
-`lua/vimficiency/capture/atom_stream.lua` (`VF.Atom.typed`) and
-`SearchInputs.userTyped` in `src/Optimizer/Analyze.cppm`.
-
----
-
-## 8. Re-introduce visual-delete shortcuts to TransformFrontier
-
-**What.** `tryVisualDelete` is still invoked by the batch TransformOptimizer
-(`TransformOptimizer.cpp` in the `PureDeletion` finalization block) but the
-TransformFrontier comment at the `emitReplaceCharAction` call site
-explicitly skips it because visual-delete sequences are multi-token
-structural macros (`v{motion}d`) that don't fit the single-action invariant
-the rest of the frontier now enforces.
-
-**Why deferred.** The frontier contract is "one immediately executable Vim
-action per recommendation, and Explore re-derives phase from observed
-state". `v)hd` is three structural tokens; supporting it in the frontier
-requires a continuation/macro abstraction Explore doesn't have today.
-Composition's text-object lane already covers the most common cases that
-visual-delete used to surface.
-
-**Threshold to revisit.** Either (a) Explore gains a `Macro` phase that can
-track a multi-step structural token across `acceptSnapshot` calls, or
-(b) a benchmark / activity-log case demonstrates that a real session is
-losing ground because the visual-delete shortcut isn't surfaced
-interactively. Pointer to the current skip site:
-`src/Optimizer/CompositionOptimizer/TransformFrontier.cpp` ("Visual deletion
-is a multi-token structural macro" comment).
-
----
-
-## 10. Route `VIMF_DEBUG` through `BuildConfig.h`
-
-CMake defines `VIMF_DEBUG`, while `src/Utils/Debug.cppm` checks
-`VIMFICIENCY_DEBUG`, leaving `DEBUG_ENABLED` false. When a developer needs
-this output, audit the existing `debug(...)` calls, generate the flag alongside
-`VIMF_TRACK_STATES` and `VIMF_LEGACY_VIM`, and read it using `#if VIMF_DEBUG`.
-The option defaults on, so wiring it up affects every local debug build.
-
----
-
-## 11. Move the CI bench workflow onto `CMakePresets.json`
-
-**What.** Replace the ad-hoc `-D` flags in `bench.yml` (e.g. `-DCMAKE_BUILD_TYPE=Release -DVIMF_DEBUG=OFF -DVIMF_TRACK_STATES=ON ...`) with named presets (`release-track`, `release-bench`, etc.) defined in `CMakePresets.json`. Preset names are validated against the file, so a typo fails loudly at `cmake --preset` time rather than being silently accepted as an unused cache variable.
-
-**Why deferred.** Today the workflow has two real configurations (release-no-tracking, release-tracking) and three CMake options (`VIMF_DEBUG`, `VIMF_TRACK_STATES`, `VIMF_LEGACY_VIM`). `BuildConfig.h` + the `static_assert` in `vimfy_explore` + the `jq`-based validation step + the differentiated dashboard message already give layered protection, and are cheaper and more localized than presets. Presets would add a second config file, a learning curve for contributors, and wouldn't meaningfully harden the current setup further.
-
-**Threshold to revisit.**
-- The CMake option list grows past ~5 build-time flags, **or**
-- A third distinct build configuration appears (e.g. a separate ASan build, a profiling build, or a per-architecture matrix), **or**
-- The workflow grows a third `cmake -B ...` invocation pattern.
-
-Any of those makes the "one preset per config" structure pay for itself.
+## 1. Stop blocking the Neovim main thread
+
+Keep work on the main thread below 0.2 s. Finish, Recall and Watch's idle finish still use synchronous analysis. Route them through the asynchronous compute path used by auto-suggest. Lower `vim.g.vimficiency_explore_slow_ms` and measure Explore recommendations after accept, undo, redo and restore. If they block, evaluate a deadline or show the previous recommendations while a worker runs. Profile capture and history marks on large buffers too. [Session finish](../../lua/vimficiency/session/init.lua) · [Explore state](../../lua/vimficiency/explore/state.lua)
+
+Do this next. Completion means no FFI call reachable from a keymap, autocmd or timer runs a search or joins a worker on the main thread. Diff calculation and individual Transform precomputes can still overrun a worker deadline between cancellation checks. [Search control tests](../../tests/Unit/CompositionOptimizer/SearchControlTest.cpp)
+
+## 2. Replace optimizer parameter X-macros with C++26 reflection
+
+A single parameter declaration could supply members, override parsing, defaults, presence bits and field IDs. Reflection removes the most boilerplate where the implementation is already keyed on member names. Setters could also go if designated initialization can reach base-class members. [Current field catalog](../../src/Optimizer/OptimizerParamFields.h)
+
+On 2026-11-13, local GCC 16.2 compiled P2996 with `-std=c++26 -freflection`, but local Clang 23 lacked `<meta>` and the project supported C++23 toolchains. Maintaining a conditional implementation would preserve the very duplication this change should remove. Revisit when released Clang and the macOS and Emscripten CI toolchains can use reflection across the entire module graph. Use optimizer parameters as the proof case before migrating other X-macros.
+
+## 3. Generate Lua types from the FFI schema
+
+Handwritten LuaLS classes can drift from protobuf. Generate the classes from descriptors, commit the output and have CI regenerate and compare it. The lite runtime offers no descriptor reflection, so choose a full-runtime build tool or a `protoc` plugin. Revisit before the next release that changes a message or on the first annotation-drift bug. [Schemas](../../src/LuaExports/proto) · [Lua types](../../lua/vimficiency/types.lua)
+
+Choose whether Lua should require an exact schema hash or tolerate an older released library. The ABI hash alone cannot detect a message change. An exact hash fails at load. Evolution would require add-only fields, reserved retired numbers, missing-result handling, a policy for unsupported request fields, and CI using current Lua with an older library. The 2026-11-15 protobuf migration deliberately left this choice separate. [FFI encoding](../../lua/vimficiency/ffi/core.lua)
+
+## 4. Reconsider tied partitions when changing the planner or its consumer
+
+In the 2026-08-26 K-best harness, equal planner costs accounted for 64 of 96 inversions, up from three. Generation order chose the first tie. Treating tied plans as interchangeable gave 10/96 inversions and 0.35 keystrokes mean regret, versus roughly 73/96 and four keys raw. Counts varied by roughly five inversions across multithreaded runs.
+
+K-best was removed on 2026-11-02. The current harness compares the one VimDiff partition with Myers. If ranking among ties again matters, prefer trying the tied set in Composition, historically around two to four plans. One option is equal-cost root backpointers. Another is pricing the distinctions that broke ties downstream, such as newline/indent cleanup or `cc` versus retyping. That would put more Transform behavior in the planner. Measure the real best sequences and tie-adjusted regret on the same cases. [PlanRegret](../../tests/Debug/PlanRegret.cpp)
+
+## 5. Measure diff generation against composition
+
+Measure the phase split on realistic slices with `VIMFY_TIME_PHASES`. A 10/90 split was the proposed baseline for discussion. Compare the real cost of alternative partitions through `forcedDiffs`. The first PlanRegret run on 2026-11-02 found one seven-region solution cost about five times its planner estimate. That ratio measures disagreement between two cost models for one partition. Regret requires running Composition on two partitions. Reproduce both on the same input before changing the planner. [PlanRegret](../../tests/Debug/PlanRegret.cpp)
+
+Check scaling against the search caps. The historical model gave VimDiff O(Σ nₖmₖ·countCap) over changed blocks, setup O(E·Pₜ·Bₜ) for E Transform searches plus O(E·N) buffer rebuilding and O(E·L²) object scans, and nested Composition/Nav work O(P꜀·Pₙ·Bₙ). P counts pops and B counts branches. The original estimate assumed 50,000-pop caps and up to nine Nav searches per Composition pop. Its proposal to replace eight ranked point searches and a fallback with a range search no longer describes the implementation. Composition now splits solved starts around the cursor. Check landing quality and branching as well as runtime when changing Nav result limits. [Current motion expansion](../../src/Optimizer/CompositionOptimizer/CompositionOptimizer.cpp)
+
+If diff generation is a small share of end-to-end time, concentrate on Composition. If it is large, measure regret with a cheaper approximate planner. Equal quality could justify dropping surrogate exactness. A unified search is also worth evaluating if partition selection limits the best sequence found.
+
+## 6. Share Transform states across starts
+
+Including the start in the visited key can make ten unsolved starts explore one dead end ten times. Sharing completions while preserving per-start paths would redesign the search. The 2026-11-13 decision kept the relative work bound, then 8× the hardest solved start. Revisit if a real region loses a viable start to that bound or a profile shows Transform dominating. [Transform search](../optimizer/transform-optimizer.md)
+
+## 7. Make suggestions mapping-aware
+
+A `Z`→`dd` user's presses are priced as typed, but the search can offer `3dd` without considering `3Z`. Evaluating cheaper user bindings would require a mapping vocabulary and context in the search. Revisit on a concrete request or activity-log evidence that canonical suggestions routinely cost mapping-heavy users more. [Pressed-key decision](../decisions.md#the-user-is-costed-by-the-keys-pressed-the-search-runs-on-the-keys-that-ran-2026-11-20)
+
+## 8. Reintroduce visual-delete shortcuts to TransformFrontier
+
+Batch Transform can try a visual deletion. Explore recommends a single executable action and derives the next phase from the observed state. A structural sequence such as `v)hd` therefore needs a continuation across snapshots. Composition already covers common text objects. Revisit if Explore gains multi-step continuation support or a real session demonstrates the loss from omitting the shortcut. [Frontier](../../src/Optimizer/CompositionOptimizer/TransformFrontier.cpp)
+
+## 10. Route VIMF_DEBUG through BuildConfig
+
+CMake defines `VIMF_DEBUG`, while Debug checks `VIMFICIENCY_DEBUG`. Audit the dormant call sites when their output is needed, then route the flag through generated configuration. The option defaults on, so wiring it up changes local build behavior. [Debug module](../../src/Utils/Debug.cppm) · [Generated flags](../../src/BuildConfig.h.in)
+
+## 11. Re-evaluate CMake presets for benchmark CI
+
+The original decision favored local guards over another config file for two configurations and three options. Its reconsideration thresholds were more than about five build flags, a third distinct configuration or a third configure pattern. The project now declares six options, including fuzzing and Wasm, so the first threshold has been reached. Compare the actual benchmark workflow shapes and dependencies before adopting presets. A misspelled preset fails on selection, while an unused `-D` cache variable can pass configuration. [Project options](../../CMakeLists.txt) · [Benchmark workflow](../../.github/workflows/bench.yml)

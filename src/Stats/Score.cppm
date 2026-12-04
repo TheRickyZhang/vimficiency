@@ -13,7 +13,7 @@ struct ScoreTotals {
   double weighted = 0;
   double weights = 0;
 
-  // `userCost` must be positive. An unbeaten span passes `bestCost == userCost`.
+  // `userCost` must be positive. An empty search passes `bestCost == userCost`.
   inline void add(double userCost, double bestCost, Weight weight) {
     const double w = weight == Weight::Effort ? userCost : 1;
     spans++;

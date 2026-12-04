@@ -121,14 +121,12 @@ local lib = core.lib
 ---@field score VF.Stats.Score
 ---@field days VF.Stats.DayScore[]
 ---@field no_result integer
----@field unbeaten integer
 ---@field beats integer
 ---@field timing? VF.Stats.Timing
 ---@field no_result_drill VF.Stats.Filter
----@field unbeaten_drill VF.Stats.Filter
 ---@field beats_drill VF.Stats.Filter
 ---@field commands VF.Stats.CommandSummary
----@field unbeaten_tags VF.Stats.RunTag[]
+---@field no_result_tags VF.Stats.RunTag[]
 ---@field beats_tags VF.Stats.RunTag[]
 
 ---@class VF.Stats.JournalCoverage
@@ -144,14 +142,16 @@ local lib = core.lib
 ---@field days VF.Stats.DayScore[]
 ---@field unscored_drill VF.Stats.Filter
 ---@field unscored { outcome: VF.Stats.Outcome, runs: integer, drill: VF.Stats.Filter }[]
----@field unbeaten integer
+---@field no_result integer
+---@field crashed integer
+---@field crashed_drill VF.Stats.Filter
 ---@field deadline_hit integer
 ---@field rollup_runs_without_commands integer
----@field unbeaten_drill VF.Stats.Filter
+---@field no_result_drill VF.Stats.Filter
 ---@field beats integer
 ---@field beats_drill VF.Stats.Filter
 ---@field commands VF.Stats.CommandSummary
----@field unbeaten_tags VF.Stats.RunTag[]
+---@field no_result_tags VF.Stats.RunTag[]
 ---@field beats_tags VF.Stats.RunTag[]
 
 ---@class VF.Stats.CommandRow
@@ -193,7 +193,7 @@ local lib = core.lib
 ---@field user_keys string
 ---@field best_seq string
 ---@field user_cost number
----@field best_cost number   # an unbeaten run's is its user_cost
+---@field best_cost number   # a search without a result uses user_cost
 ---@field outcome VF.Stats.Outcome
 ---@field nav_only boolean
 ---@field window_size integer   # 0 for a session

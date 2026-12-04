@@ -133,6 +133,7 @@ TEST_F(CompositionOptimizerGoalPosTest, FinalNavCost_CursorActuallyLandsAtGoalPo
                                        CompositionOptimizerParams{}, "", boundary);
   const auto& results = res.getResults();
   ASSERT_FALSE(results.empty()) << "Multi-edit + final-nav should produce results";
+  EXPECT_EQ(res.getStats().resultsFound(), results.size());
 
   // Every result must end with the cursor at goalPos, not at some convenient
   // post-edit landing. This is the property the old implicit-goalPos optimizer

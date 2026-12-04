@@ -6,6 +6,7 @@
 -- last_finished (`@`), last_suggest (`$`).
 
 local M = {}
+local MAX_RECALL_WINDOW = 2 ^ 53 - 1
 
 ---@alias VF.Session.AliasKind "named"|"recall_key"|"recall_time"|"last_finished"|"last_suggest"
 
@@ -28,17 +29,12 @@ function M.parse(s)
   if s == "@" then return "last_finished", nil end
   if s == "$" then return "last_suggest", nil end
 
-  local secs = s:match("^(%d+)s$")
-  if secs then
-    local n = tonumber(secs)
-    if n and n > 0 then return "recall_time", n end
-    return nil, nil
-  end
-
-  local keys = s:match("^(%d+)$")
-  if keys then
-    local n = tonumber(keys)
-    if n and n > 0 then return "recall_key", n end
+  local digits, suffix = s:match("^(%d+)(s?)$")
+  if digits then
+    local n = tonumber(digits)
+    if n and n > 0 and n <= MAX_RECALL_WINDOW then
+      return suffix == "s" and "recall_time" or "recall_key", n
+    end
     return nil, nil
   end
 

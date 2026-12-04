@@ -14,7 +14,7 @@ protected:
     vf::stats::Summary s = summarize(false, weight, journalDir);
     s.mutable_journal()->clear_scored_bytes();
     s.mutable_journal()->clear_journal_bytes();
-    s.mutable_journal()->clear_unbeaten_tags();
+    s.mutable_journal()->clear_no_result_tags();
     s.mutable_journal()->clear_beats_tags();
     return s.journal().SerializeAsString();
   }
@@ -52,20 +52,21 @@ TEST_F(StatsSummaryTest, EveryStampsSessionsCountUnlessCurrentOnly) {
   EXPECT_EQ(current.scoring_label(), all.scoring_label());
 }
 
-TEST_F(StatsSummaryTest, OutcomesAreCountedAndOnlySolvedSessionsScore) {
+TEST_F(StatsSummaryTest, SearchesWithoutSequencesScoreAtUserEffort) {
   append(stamp, session(10, 0, vf::stats::Session::no_result));
   append(stamp, session(30, 0, vf::stats::Session::unbeaten));
   append(stamp, session(10, 20));
   append(stamp, session(10, 5));
 
   const auto s = summarize().sessions();
-  EXPECT_EQ(s.no_result(), 1);
-  EXPECT_EQ(s.unbeaten(), 1);
+  EXPECT_EQ(s.no_result(), 2);
+  const auto empty = runs(s.no_result_drill());
+  ASSERT_EQ(empty.runs_size(), 2);
+  for (const auto& row : empty.runs()) EXPECT_EQ(row.best_cost(), row.user_cost());
   EXPECT_EQ(s.beats(), 1);
   EXPECT_EQ(runs(s.beats_drill()).total(), 1);
-  EXPECT_EQ(s.score().spans(), 3);
-  // (30 + 10 + 5) / (30 + 10 + 10).
-  EXPECT_DOUBLE_EQ(s.score().score(), 90);
+  EXPECT_EQ(s.score().spans(), 4);
+  EXPECT_NEAR(s.score().score(), 100.0 * 55 / 60, 1e-9);
 }
 
 TEST_F(StatsSummaryTest, UniformWeightingCountsEachSessionOnce) {
@@ -160,7 +161,7 @@ TEST_F(StatsSummaryTest, JournalChartsTheMiddleSizeAndListsEvery) {
   EXPECT_DOUBLE_EQ(j.breakdown().edit().score().score(), 75);
   ASSERT_EQ(j.unscored_size(), 1);
   EXPECT_EQ(j.unscored(0).outcome(), "too_large");
-  EXPECT_EQ(j.unbeaten(), 1);
+  EXPECT_EQ(j.no_result(), 1);
   EXPECT_EQ(j.beats(), 1);
   EXPECT_EQ(runs(j.beats_drill()).total(), 1);
   EXPECT_EQ(j.deadline_hit(), 1);
@@ -213,7 +214,7 @@ TEST_F(StatsSummaryTest, JournalTimingBucketsDrillIntoExactlyTheirTimedQueries) 
   slower.set_analyze_ms(7);
   auto untimed = motion;
   untimed.set_analyze_ms(0);
-  auto edit = sample(4, 10, 5, vf::journal::Sample::no_result);
+  auto edit = sample(4, 10, 0, vf::journal::Sample::no_result);
   edit.set_query_size(513);
   edit.set_analyze_ms(12);
   edit.set_deadline_hit(true);
@@ -221,7 +222,8 @@ TEST_F(StatsSummaryTest, JournalTimingBucketsDrillIntoExactlyTheirTimedQueries) 
   tail.set_query_size(2049);
   auto otherSize = motion;
   otherSize.set_window_size(8);
-  journal("a", 100, params, {motion, slower, untimed, edit, tail, otherSize});
+  const auto zeroEffort = sample(4, 0, 0, vf::journal::Sample::no_result);
+  journal("a", 100, params, {motion, slower, untimed, edit, tail, zeroEffort, otherSize});
 
   const auto j = summarize().journal();
   ASSERT_EQ(j.breakdown().nav().sizes_size(), 7);
@@ -248,8 +250,11 @@ TEST_F(StatsSummaryTest, JournalTimingBucketsDrillIntoExactlyTheirTimedQueries) 
   EXPECT_EQ(editBucket.deadline_hit(), 1);
   EXPECT_EQ(editBucket.timing().n(), 1);
   EXPECT_EQ(runs(editBucket.timing().drill()).total(), 1);
-  // Timed, but it found no result.
-  EXPECT_EQ(editBucket.score().spans(), 0);
+  EXPECT_EQ(editBucket.score().spans(), 1);
+  EXPECT_DOUBLE_EQ(editBucket.score().score(), 100);
+  EXPECT_EQ(j.no_result(), 3);
+  EXPECT_EQ(j.deadline_hit(), 2);
+  EXPECT_EQ(j.commands().spans(), 3);
   const auto& open = j.breakdown().edit().sizes(6);
   EXPECT_EQ(open.first(), 2049);
   EXPECT_EQ(open.last(), 0);
@@ -257,7 +262,11 @@ TEST_F(StatsSummaryTest, JournalTimingBucketsDrillIntoExactlyTheirTimedQueries) 
 
   age("a");
   ASSERT_EQ(rollUp(params), 1);
-  EXPECT_EQ(summarize().journal().breakdown().nav().sizes(0).timing().n(), 0);
+  const auto archived = summarize().journal();
+  EXPECT_EQ(runs(archived.no_result_drill()).rolled_up(), 3);
+  EXPECT_EQ(runs(archived.breakdown().edit().drill()).rolled_up(), 2);
+  EXPECT_DOUBLE_EQ(archived.score().score(), j.score().score());
+  EXPECT_EQ(archived.breakdown().nav().sizes(0).timing().n(), 0);
   EXPECT_EQ(runs(first.timing().drill()).total(), 0);
 }
 
@@ -419,9 +428,9 @@ TEST_F(StatsSummaryTest, RollupsCountExactlyAsTheSamplesTheyReplace) {
   const string uniform = journalPart(vf::stats::SummaryRequest::uniform);
   const auto before = summarize();
   EXPECT_GT(before.journal().days_size(), 1);
-  EXPECT_GT(before.journal().unbeaten(), 0);
-  ASSERT_EQ(before.journal().unbeaten_tags_size(), 1);
-  EXPECT_EQ(before.journal().unbeaten_tags(0).runs(), 3);
+  EXPECT_GT(before.journal().no_result(), 0);
+  ASSERT_EQ(before.journal().no_result_tags_size(), 1);
+  EXPECT_EQ(before.journal().no_result_tags(0).runs(), 3);
   EXPECT_GT(before.journal().deadline_hit(), 0);
   EXPECT_GT(before.journal().unscored_size(), 0);
   EXPECT_GT(before.journal().commands().user_typed_chars(), 0);
@@ -437,8 +446,8 @@ TEST_F(StatsSummaryTest, RollupsCountExactlyAsTheSamplesTheyReplace) {
   EXPECT_TRUE(fs::exists(journalPath("recent")));
   const auto after = summarize();
   EXPECT_EQ(after.journal().journal_bytes(), 50);
-  ASSERT_EQ(after.journal().unbeaten_tags_size(), 1);
-  const auto& other = after.journal().unbeaten_tags(0);
+  ASSERT_EQ(after.journal().no_result_tags_size(), 1);
+  const auto& other = after.journal().no_result_tags(0);
   EXPECT_EQ(other.name(), "other");
   EXPECT_EQ(other.runs(), 1);
   const auto otherRuns = runs(other.drill());
@@ -610,6 +619,25 @@ TEST_F(StatsFormatTest, ARollupWrittenBeforeFormatsStillReads) {
   rolledUpJournal();
   setRollupFormat(0);
   EXPECT_EQ(summarize().journal().score().spans(), 1);
+}
+
+TEST_F(StatsFormatTest, ArchivedNoResultsWithoutEffortStillCountInTheirOutcome) {
+  rolledUpJournal();
+  auto file = rollups();
+  auto& record = *file.mutable_records(0);
+  record.set_format(1);
+  auto& empty = *record.add_entries();
+  empty.set_day(record.entries(0).day());
+  empty.set_window_size(4);
+  empty.set_outcome(vf::journal::Sample::no_result);
+  empty.set_runs(2);
+  rewrite(rollupPath(), file.SerializeAsString());
+
+  const auto j = summarize().journal();
+  EXPECT_EQ(j.no_result(), 2);
+  EXPECT_EQ(runs(j.no_result_drill()).rolled_up(), 2);
+  EXPECT_EQ(j.score().spans(), 1);
+  EXPECT_EQ(runs(j.days(0).drill()).rolled_up(), 1);
 }
 
 TEST_F(StatsFormatTest, ANewerRollupIsSkippedAndItsJournalIsRolledUpOnlyOnce) {
