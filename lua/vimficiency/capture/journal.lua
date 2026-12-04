@@ -38,7 +38,7 @@ local LOCK_SH, LOCK_NB = 1, 4
 ---@field tick integer
 ---@field tick_open boolean
 ---@field atoms_seen integer
----@field last_resync string|nil
+---@field last_resync table|nil
 ---@field group integer|nil
 ---@field listening boolean
 
@@ -141,6 +141,8 @@ local function view_state(buf, win)
     window_height = view.window_height,
     scroll_amount = view.scroll_amount,
     indent = view.indent,
+    screen = view.screen,
+    curswant = view.curswant,
   }
 end
 
@@ -160,8 +162,8 @@ local function resync(run)
   end
 
   local view = view_state(buf, win)
-  local key = string.format("%d:%d:%d:%d", buf, win, view.row, view.col)
-  if key == run.last_resync then return end
+  local key = { buf, win, view }
+  if vim.deep_equal(key, run.last_resync) then return end
   write(run, "resync", { buf = buf, win = win, view = view })
   run.last_resync = key
 end

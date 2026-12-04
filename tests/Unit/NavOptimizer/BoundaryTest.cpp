@@ -3,6 +3,7 @@
 import std.compat;
 import vf.VimCore.VimOptions;
 import vf.tests.Unit.NavOptimizer.ManualTestHelpers;
+import vf.tests.Utils.NeovimOracle;
 
 using namespace std;
 
@@ -253,6 +254,21 @@ TEST_F(NavBoundaryTest, RightColOffset_FiltersSuffixPositions) {
   CursorPos end2(0, 6);  // Valid position before suffix (col 7 is where suffix starts)
   auto results2 = runWithBoundary(lines, start, end2, "lll", boundary);
   EXPECT_FALSE(results2.empty()) << "Should find path to valid positions";
+}
+
+TEST_F(NavBoundaryTest, HorizontalMotionsRespectByteOffsetsAtUnicodeSliceEdges) {
+  const Lines lines{"péaéz"};
+  const NavBoundary boundary(lines, {0, 1}, {0, 6});
+  const auto candidates = collectStaticCandidates(lines, {0, 3}, {0, 4}, boundary);
+  NeovimOracle oracle;
+  for (const string motion : {"h", "l"}) {
+    const auto candidate = ranges::find(candidates, motion, &StaticCandidate::sequence);
+    ASSERT_NE(candidate, candidates.end());
+    const auto replay = oracle.simulate(lines, 0, 3, motion);
+    EXPECT_EQ(candidate->endpoint.pos(), Pos(replay.row, replay.col));
+  }
+  EXPECT_FALSE(hasStaticCandidate(candidates, "0"));
+  EXPECT_FALSE(hasStaticCandidate(candidates, "$"));
 }
 
 TEST_F(NavBoundaryTest, IsPositionInBounds_WithColConstraints) {

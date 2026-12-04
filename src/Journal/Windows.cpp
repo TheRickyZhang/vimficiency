@@ -24,6 +24,9 @@ WindowState stateAfter(const Event& event) {
       .windowHeight = event.windowHeight,
       .scrollAmount = event.scrollAmount,
       .indent = event.indent,
+      .screen = event.screen,
+      .screenCheckedRadius = event.screenCheckedRadius,
+      .curswant = event.curswant,
       .ms = event.ms,
   };
 }
@@ -119,7 +122,14 @@ void WindowCutter::closeGroup(vector<Window>& out) {
       }
     }
     for (Window& window : open) {
-      if (window.atomCount > 0) window.untouched.include(untouched.above, untouched.below);
+      if (window.atomCount > 0) {
+        window.untouched.include(untouched.above, untouched.below);
+        if (window.start.screen != last.screen) window.start.screen = {};
+        if (last.screenCheckedRadius > 0 && (window.start.screenCheckedRadius == 0 ||
+            last.screenCheckedRadius < window.start.screenCheckedRadius)) {
+          window.start.screenCheckedRadius = last.screenCheckedRadius;
+        }
+      }
       if (keepSteps && recorded) {
         window.steps.push_back({window.commands.size(), window.typed.size(), stateAfter(last)});
       }

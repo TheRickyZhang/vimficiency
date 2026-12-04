@@ -4,7 +4,6 @@ module;
 module vf.Optimizer.NavOptimizer.BufferIndex;
 
 import std.compat;
-import vf.VimCore.CharMask;
 import vf.VimCore.VimCore;
 import vf.VimCore.VimMotionUtils;
 
@@ -33,44 +32,20 @@ BufferIndex::BufferIndex(const Lines& buffer) {
       get(LandingType::BigWordBegin).emplace_back(line, 0);
     }
 
-    for (int col = 0; col < static_cast<int>(ln.size()); ++col) {
-      char curr = ln[col];
-      const bool atLineStart = col == 0;
-      const bool atLineEnd = col + 1 == static_cast<int>(ln.size());
-
-      CharMask currClass(curr);
-
-      // Word/bigWord BEGIN: non-blank where previous was blank or different type
-      if (atLineStart) {
-        if (currClass.bigWord()) {
-          get(LandingType::WordBegin).emplace_back(line, col);
-          get(LandingType::BigWordBegin).emplace_back(line, col);
-        }
-      } else {
-        CharMask prevClass(ln[col - 1]);
-        if (beginsWordBroad(prevClass, currClass)) {
-          get(LandingType::WordBegin).emplace_back(line, col);
-        }
-        if (beginsBigWordBroad(prevClass, currClass)) {
-          get(LandingType::BigWordBegin).emplace_back(line, col);
-        }
+    int previousClass = 0;
+    int currentClass = VimChar::wordClass(ln, 0);
+    for (int col = 0; col < static_cast<int>(ln.size());) {
+      const int next = VimChar::next(ln, col);
+      const int nextClass = VimChar::wordClass(ln, next);
+      if (currentClass != 0) {
+        if (previousClass != currentClass) get(LandingType::WordBegin).emplace_back(line, col);
+        if (previousClass == 0) get(LandingType::BigWordBegin).emplace_back(line, col);
+        if (nextClass != currentClass) get(LandingType::WordEnd).emplace_back(line, col);
+        if (nextClass == 0) get(LandingType::BigWordEnd).emplace_back(line, col);
       }
-
-      // Word/bigWord END: non-blank where next is blank or different type
-      if (atLineEnd) {
-        if (currClass.bigWord()) {
-          get(LandingType::WordEnd).emplace_back(line, col);
-          get(LandingType::BigWordEnd).emplace_back(line, col);
-        }
-      } else {
-        CharMask nextClass(ln[col + 1]);
-        if (endsWordBroad(currClass, nextClass)) {
-          get(LandingType::WordEnd).emplace_back(line, col);
-        }
-        if (endsBigWordBroad(currClass, nextClass)) {
-          get(LandingType::BigWordEnd).emplace_back(line, col);
-        }
-      }
+      col = next;
+      previousClass = currentClass;
+      currentClass = nextClass;
     }
   }
 

@@ -8,6 +8,27 @@ using namespace std;
 
 namespace {
 
+TEST_F(ExploreViewTest, ScreenLineFrontierUsesTheWindowWidthAndStopsAtTheGoal) {
+  const Lines lines{"abcdefghijklmnopqrstuvwxyz0123456789"};
+  const auto findScreenLine = [](const vector<Suggestion>& suggestions) {
+    for (const auto& item : suggestions) {
+      if (string_view(item.token) == "gj") return optional(item.landingPos.pos());
+    }
+    return optional<Pos>{};
+  };
+  for (int width : {6, 10, 16}) {
+    navContext.screen = {true, width, width, 8};
+    const CursorPos goal(0, 2 + width);
+    auto view = makeView(lines, {0, 2}, lines, goal);
+    EXPECT_EQ(findScreenLine(view.recommendations(50)), goal.pos());
+    ASSERT_TRUE(view.acceptSnapshot(lines, goal, "gj", false));
+    EXPECT_TRUE(view.recommendations(50).empty());
+  }
+  navContext.screen = {};
+  auto historical = makeView(lines, {0, 2}, lines, {0, 12});
+  EXPECT_FALSE(findScreenLine(historical.recommendations(50)));
+}
+
 TEST_F(ExploreViewTest, RecommendationsHonorPerCellDedupOverride) {
   // End-to-end check that overrides reach the frontier: with default
   // dedup (cap 1), each landing cell carries one motion. Setting

@@ -136,6 +136,10 @@ end
 ---@field end_row integer              # 0-indexed, relative to lines
 ---@field end_col integer              # 0-indexed
 ---@field indent? VF.IndentOptions
+---@field window_height? integer
+---@field screen? VF.ScreenLayout
+---@field start_curswant? integer
+---@field scroll_amount? integer
 ---@field filetype? string             # As the session started. Absent on files saved before it existed
 ---@field user_seq string              # What ran: the user's keys after mappings (keytrans string). Bounds the search
 ---@field user_typed? string           # Pressed keys behind user_cost, when captured
@@ -145,6 +149,7 @@ end
 --- VF.Session.Result: data for a completed session, ready for simulate().
 ---@class VF.Session.Result : VF.Session.Viewable
 ---@field query? VF.QueryShape          # Stats log only
+---@field best_result? VF.Optimizer.Result  # Lowest-cost calculated candidate for the stats log, before presentation limits
 ---@field has_lines_above boolean      # Whether the optimization slice omitted lines above
 ---@field has_lines_below boolean      # Whether the optimization slice omitted lines below
 ---@field prefix string                # Reserved boundary prefix; empty at the whole-buffer level (see compute.lua)

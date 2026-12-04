@@ -14,6 +14,7 @@ export {
 struct NavStateKey {
   Pos pos;
   int targetCol;
+  Key lastKey;
   auto operator<=>(const NavStateKey&) const = default;
 };
 
@@ -21,6 +22,7 @@ struct NavStateKeyHash {
   inline size_t operator()(const NavStateKey& key) const {
     size_t hash = std::hash<Pos>{}(key.pos);
     hashCombine(hash, key.targetCol);
+    hashCombine(hash, key.lastKey);
     return hash;
   }
 };
@@ -40,12 +42,13 @@ class NavState {
   // Necessary for ranking states
   double effort;
   double cost;
+  bool priceBigrams;
 
   // Internal mechanism
   RunningEffort runningEffort;
 
-  inline NavState(CursorPos pos, RunningEffort runningEffort, double effort, double cost)
-    : pos(pos), effort(effort), cost(cost),
+  inline NavState(CursorPos pos, RunningEffort runningEffort, double effort, double cost, bool priceBigrams)
+    : pos(pos), effort(effort), cost(cost), priceBigrams(priceBigrams),
       runningEffort(std::move(runningEffort)) {
   }
 
@@ -58,7 +61,7 @@ public:
   }
 
   inline NavStateKey getKey() const {
-    return {pos.pos(), pos.targetCol};
+    return {pos.pos(), pos.targetCol, priceBigrams ? runningEffort.getLastKey() : Key::None};
   }
   inline CursorPos getPos()                       const { return pos; }
   inline const Sequence& getSequence()            const { return movementSequence; }
@@ -73,7 +76,7 @@ private:
   void applyCountedMotionImpl(const KeyedSequence& baseMotion, int cnt,
                               CursorPos endpoint, const Config& config,
                               double extraPenalty);
-  void applyFMotionImpl(const KeyedSequence& fMotion, int newCol, const Config& config);
+  void applyFMotionImpl(const KeyedSequence& fMotion, CursorPos endpoint, const Config& config);
 };
 
 template<class CostFn>
@@ -95,7 +98,10 @@ public:
 
   [[nodiscard]] inline NavState initial(CursorPos pos, RunningEffort runningEffort) const {
     double effort = runningEffort.getEffort();
-    return NavState(pos, std::move(runningEffort), effort, computeCost(pos, effort));
+    const auto& w = config.weights;
+    const bool priceBigrams = w.same_key_weight != 0 || w.same_finger_weight != 0 ||
+        w.alt_hand_weight != 0 || w.good_roll_weight != 0 || w.bad_roll_weight != 0;
+    return NavState(pos, std::move(runningEffort), effort, computeCost(pos, effort), priceBigrams);
   }
 
   [[nodiscard]] inline NavState afterMotion(
@@ -117,9 +123,9 @@ public:
   }
 
   [[nodiscard]] inline NavState afterFMotion(
-      const NavState& state, const KeyedSequence& fMotion, int newCol) const {
+      const NavState& state, const KeyedSequence& fMotion, CursorPos endpoint) const {
     NavState newState = state;
-    newState.applyFMotionImpl(fMotion, newCol, config);
+    newState.applyFMotionImpl(fMotion, endpoint, config);
     newState.cost = costFor(newState);
     return newState;
   }

@@ -25,6 +25,9 @@ struct SessionEnds {
   int windowHeight = 0;
   int scrollAmount = 0;
   IndentOptions indent;
+  ScreenLayout screen;
+  int screenCheckedRadius = 0;
+  std::optional<int> startCurswant;
 };
 
 // A session cut down to the rows a search needs. Rows are relative to the slice.
@@ -105,6 +108,8 @@ SearchRegion computeSearchRegion(
 SearchSlice sliceSearch(
     const Lines& initialLines, const Lines& goalLines, const SessionEnds& ends,
     std::string_view userSeq, std::string_view userTyped, const SearchRegion& region);
+
+ScreenLayout screenForSearch(const Lines& initial, const Lines& goal, ScreenLayout screen, int checkedRadius = 0);
 
 SearchInputs searchInputs(SearchSlice slice, OptimizerParamOverrides overrides);
 

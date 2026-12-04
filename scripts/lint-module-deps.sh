@@ -29,6 +29,7 @@ is_allowed_edge() {
     "Interpreter->Types"|"Interpreter->VimCore"|"Interpreter->Keyboard"|"Interpreter->Utils") return 0 ;;
     "Session->Types"|"Session->Utils"|"Session->Interpreter") return 0 ;;
     "VimCore->Types"|"VimCore->Utils"|"VimCore->Boundary") return 0 ;;
+    "Types->VimCore") [[ "$2" == src/Types/Lines.cppm:* && "$3" == vf.VimCore.Upstream.VimChar ]]; return ;;
     "Keyboard->Types"|"Keyboard->Utils") return 0 ;;
     "Boundary->Types"|"Boundary->Utils") return 0 ;;
     "Utils->Types") return 0 ;;

@@ -78,6 +78,11 @@ Event stateEvent(unordered_map<int, BufferText>& buffers, EventKind kind,
   auto indent = VF::LuaExports::logic::decodeIndentOptions(view);
   if (!indent) return event;
   event.indent = *indent;
+  if (auto screen = VF::LuaExports::logic::decodeScreen(view); screen) {
+    event.screen = *screen;
+    event.screenCheckedRadius = view.screen().checked_radius();
+    if (view.has_curswant()) event.curswant = view.curswant();
+  }
 
   const auto it = buffers.find(buf);
   if (it != buffers.end()) {

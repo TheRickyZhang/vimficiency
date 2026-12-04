@@ -19,6 +19,7 @@
 ---@field phase VF.Explore.Phase
 ---@field is_completed boolean
 ---@field cursor VF.Position
+---@field curswant? integer
 ---@field total_edits integer
 ---@field cost number
 ---@field seq string
@@ -127,9 +128,10 @@ function M.explore_recommendations(view_id, max_count, optimizer_overrides, sort
 end
 
 ---@return integer job_id
-function M.explore_reconfigure_start_async(view_id, optimizer_overrides, deadline_ms)
+function M.explore_reconfigure_start_async(view_id, optimizer_overrides, deadline_ms, screen, update_screen)
   return call(lib.vf_explore_reconfigure_start_async, "ReconfigurePlanRequest", {
     view_id = view_id, optimizer_overrides = optimizer_overrides, deadline_ms = deadline_ms,
+    screen = screen, unknown_screen = update_screen and not screen and {} or nil,
   }, "vf.JobHandle").job_id
 end
 
@@ -144,13 +146,14 @@ function M.explore_current_lines(view_id)
 end
 
 ---@return VF.Explore.ApplyResult
-function M.explore_accept_snapshot(view_id, lines, new_row, new_col, raw_keys, insert_mode)
+function M.explore_accept_snapshot(view_id, lines, new_row, new_col, raw_keys, insert_mode, curswant)
   return call(lib.vf_explore_accept_snapshot, "SnapshotRequest", {
     view_id = view_id,
     lines = lines,
     cursor = { row = new_row, col = new_col },
     raw_keys = raw_keys,
     insert_mode = insert_mode,
+    curswant = curswant,
   }, "ApplyResult")
 end
 

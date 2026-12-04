@@ -7,8 +7,13 @@ title: "Known limitations"
 - **Needs Neovim nightly (0.13-dev).** Capture runs off the `CmdAtom`
   event; `setup()` raises on older Neovim.
 
-- **Screen-line motions.** Capture preserves `gj` and `gk`. The optimizer
-  searches for ways to reach the observed position using the motions it models.
+- **Screen-line motions.** The optimizer can suggest Normal-mode `gj`,
+  `gk`, and counts in plain hard-wrapped windows. It uses the captured text
+  widths, including the space taken by the number gutter. Navigation supports
+  printable ASCII and fixed-width tab stops. Sessions that edit text with tabs,
+  older recordings without window geometry, and layouts with word wrapping,
+  closed folds, conceal, or inline virtual text use the other navigation motions.
+  Screen-line operators and Visual selections are outside this support.
 
 - **Multi-buffer edits** aren't supported within a single session. If you
   finish a session while a different buffer is focused, it is rejected.

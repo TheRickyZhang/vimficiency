@@ -1,224 +1,91 @@
-local capture_state = require("vimficiency.capture.state")
-
-local v = vim.api
-local cmd = vim.cmd
-local max = math.max
-local min = math.min
-
+local util = require("vimficiency.util")
 local M = {}
 
-local VISUAL_MODES = { v = true, V = true, ["\22"] = true }
+---@class VF.Replay.Request
+---@field root string?
+---@field sequences table<integer, VF.Sequence.Token[]>
+---@field lines string[]
+---@field row integer
+---@field col integer
+---@field indent? VF.IndentOptions
+---@field screen? VF.ScreenLayout
+---@field start_curswant? integer
+---@field window_height integer
+---@field scroll_amount integer
 
----@param token VF.Sequence.Token
----@return boolean
-local function enters_modal_state(token)
-  return token.kind == "change" or token.kind == "visual"
+---@class VF.Replay.Result
+---@field states VF.Replay.Snapshot[]
+---@field failed_change integer?
+
+local jobs = {}
+local insert_text_keys = {
+  ["<lt>"] = true, ["<Space>"] = true, ["<BS>"] = true, ["<Tab>"] = true, ["<CR>"] = true,
+}
+
+function M.cancel()
+  for job in pairs(jobs) do
+    if not job:is_closing() then job:kill("sigterm") end
+  end
+  jobs = {}
 end
 
---- Precompute replay snapshots by feeding tokens through a hidden probe window.
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  group = vim.api.nvim_create_augroup("vimfy_replay_precompute", { clear = true }),
+  callback = M.cancel,
+})
+
 ---@param tokens VF.Sequence.Token[]
----@param lines string[]
----@param row integer 0-indexed
----@param col integer 0-indexed
----@param should_cancel fun(): boolean
----@param on_done fun(states: VF.Replay.Snapshot[], failed_change: integer?)
----@param indent VF.IndentOptions?
-function M.states(tokens, lines, row, col, should_cancel, on_done, indent)
-  local saved_win = v.nvim_get_current_win()
-
-  local buf = v.nvim_create_buf(false, true)
-  v.nvim_set_option_value("buftype", "nofile", { buf = buf })
-  v.nvim_set_option_value("bufhidden", "wipe", { buf = buf })
-  if indent then require("vimficiency.indent").apply(buf, indent) end
-  v.nvim_buf_set_lines(buf, 0, -1, true, lines)
-
-  local probe_win = v.nvim_open_win(buf, true, {
-    relative  = "editor",
-    row       = math.max(0, vim.o.lines - 2),
-    col       = math.max(0, vim.o.columns - 2),
-    width     = 1,
-    height    = 1,
-    focusable = true,
-    style     = "minimal",
-    noautocmd = true,
-  })
-
-  local safe_row = max(1, min(row + 1, #lines))
-  local line_len = #lines[safe_row]
-  v.nvim_win_set_cursor(probe_win, { safe_row, max(0, min(col, max(0, line_len - 1))) })
-
-  local esc = v.nvim_replace_termcodes("<Esc>", true, false, true)
-
-  local function snap()
-    return {
-      lines  = v.nvim_buf_get_lines(buf, 0, -1, true),
-      cursor = v.nvim_win_get_cursor(probe_win),
-      mode   = v.nvim_get_mode().mode,
-    }
-  end
-
-  ---@type VF.Replay.Snapshot[]
-  local states = {}
-  local failed_change
-  -- The state before the current Visual selection and the keys that made it.
-  -- Restoring a snapshot leaves Visual mode, so a change on the selection
-  -- replays from here.
-  local selection
-  local entered_mode
-  v.nvim_create_autocmd("InsertEnter", {
-    buffer = buf,
-    callback = function()
-      entered_mode = vim.v.insertmode == "i" and "i" or "R"
-    end,
-  })
-
-  ---@param state VF.Replay.Snapshot
-  local function apply_probe_snapshot(state)
-    if not v.nvim_win_is_valid(probe_win) then return end
-    v.nvim_set_current_win(probe_win)
-    v.nvim_buf_set_lines(buf, 0, -1, true, state.lines)
-    local snap_row = max(1, min(state.cursor[1], #state.lines))
-    local line = state.lines[snap_row]
-    local safe_col = max(0, min(state.cursor[2], max(0, #line - 1)))
-    v.nvim_win_set_cursor(probe_win, { snap_row, safe_col })
-  end
-
-  -- Replay feeds must never carry feedkeys' `t` flag: without it Neovim
-  -- reports the keys to `vim.on_key` with empty `typed`, which is how
-  -- key_tracking tells them apart from the user's own keystrokes.
-  ---@param state VF.Replay.Snapshot
-  local function restore_snapshot(state)
-    if not v.nvim_win_is_valid(probe_win) then return end
-    v.nvim_set_current_win(probe_win)
-    cmd("stopinsert")
-    v.nvim_feedkeys(esc, "nx", false)
-    apply_probe_snapshot(state)
-  end
-
-  ---@param base VF.Replay.Snapshot
-  ---@param seq string
-  ---@return VF.Replay.Snapshot
-  local function replay_from(base, seq)
-    restore_snapshot(base)
-    v.nvim_feedkeys(v.nvim_replace_termcodes(seq, true, true, true), "nx", false)
-    return snap()
-  end
-
-  local function teardown()
-    if v.nvim_win_is_valid(probe_win) then
-      v.nvim_win_close(probe_win, true)
-    end
-    if v.nvim_buf_is_valid(buf) then
-      v.nvim_buf_delete(buf, { force = true })
-    end
-    if v.nvim_win_is_valid(saved_win) then
-      v.nvim_set_current_win(saved_win)
-    end
-  end
-
-  local co = coroutine.create(function()
-    ---@param keys string
-    ---@param token VF.Sequence.Token
-    local function feed_and_yield(keys, token)
-      if not v.nvim_win_is_valid(probe_win) then return end
-      v.nvim_set_current_win(probe_win)
-      local mode_flags = "n"
-      if not capture_state.is_insert_mode(v.nvim_get_mode().mode) and not enters_modal_state(token) then
-        mode_flags = "nx"
-      end
-      v.nvim_feedkeys(keys, mode_flags, false)
-      coroutine.yield()
-      coroutine.yield()
-    end
-
-    ---@param token VF.Sequence.Token
-    local function replay_edit(token)
-      local parts = assert(token.parts)
-      local entry = parts[1]
-      local base, prefix = snap(), ""
-      if selection then base, prefix = selection.base, selection.keys end
-      entered_mode = nil
-
-      local state = replay_from(base, prefix .. entry.text)
-      state.mode = entered_mode or state.mode
-      if not capture_state.is_insert_mode(state.mode) then
-        token.text, token.parts = entry.text, nil
-        return state, false
-      end
-
-      if #parts > 1 then
-        local closed = parts[#parts].kind == "escape"
-        local mode = state.mode
-        state = replay_from(base, prefix .. token.text)
-        if closed then
-          coroutine.yield()
-          coroutine.yield()
-        else
-          state.mode = mode
-        end
-        restore_snapshot(state)
-        if closed then
-          coroutine.yield()
-          coroutine.yield()
-          apply_probe_snapshot(state)
+local function needs_fresh_history(tokens)
+  for _, token in ipairs(tokens) do
+    local command = token.parts and token.parts[1].text or token.text
+    if command:match("^%d*%.$") or command:match("^%d*[dc]?[;,]$") then return true end
+    for _, part in ipairs(token.parts or {}) do
+      if part.kind == "typed" then
+        -- Insert controls can read registers, repeat the last insertion or enter Normal mode.
+        local keys = vim.api.nvim_replace_termcodes(part.text, true, true, true)
+        for key in vim.fn.keytrans(keys):gmatch("<[^>]+>") do
+          if not insert_text_keys[key] then return true end
         end
       end
-      return state, true
     end
+  end
+  return false
+end
 
-    table.insert(states, snap())
+---@param request VF.Replay.Request
+---@param on_done fun(results: VF.Replay.Result[])
+function M.batch(request, on_done)
+  request.root = util.find_plugin_root()
+  local probe = request.root .. "/lua/vimficiency/simulate/probe.lua"
+  local remaining = #request.sequences
+  local results = {}
 
-    local i = 1
-    while i <= #tokens do
-      if not v.nvim_win_is_valid(probe_win) then return end
-      local tok = tokens[i]
-      if tok.kind == "unavailable" then break end
-      if tok.kind == "change" then
-        local state, ok = replay_edit(tok)
-        selection = nil
-        table.insert(states, state)
-        if not ok then
-          failed_change = i
-          break
+  local function launch(sequences)
+    local payload = vim.tbl_extend("force", request, { sequences = sequences })
+    local job
+    job = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-n", "-S", probe },
+      { stdin = vim.mpack.encode(payload) }, vim.schedule_wrap(util.entry(function(result)
+        if not jobs[job] then return end
+        jobs[job] = nil
+        if result.code ~= 0 then error("vimfy precompute failed: " .. result.stderr, 0) end
+        for index, snapshots in pairs(vim.mpack.decode(result.stdout)) do
+          results[index] = snapshots
+          remaining = remaining - 1
         end
-      else
-        local before = states[#states]
-        feed_and_yield(v.nvim_replace_termcodes(tok.text, true, true, true), tok)
-        table.insert(states, snap())
-        if not VISUAL_MODES[states[#states].mode] then
-          selection = nil
-        elseif selection then
-          selection.keys = selection.keys .. tok.text
-        else
-          selection = { base = before, keys = tok.text }
-        end
-      end
-      i = i + 1
-    end
+        if remaining == 0 then on_done(results) end
+      end)))
+    jobs[job] = true
+  end
 
-    feed_and_yield(esc, { text = "<Esc>", kind = "escape" })
-  end)
-
-  local function step()
-    if should_cancel() then
-      teardown()
-      return
-    end
-    local ok, err = coroutine.resume(co)
-    if not ok then
-      teardown()
-      vim.notify("vimfy precompute failed: " .. tostring(err), vim.log.levels.ERROR)
-      return
-    end
-    if coroutine.status(co) == "dead" then
-      teardown()
-      on_done(states, failed_change)
+  local shared = {}
+  for i, tokens in ipairs(request.sequences) do
+    if needs_fresh_history(tokens) then
+      launch({ [i] = tokens })
     else
-      vim.defer_fn(step, 0)
+      shared[i] = tokens
     end
   end
-
-  step()
+  if next(shared) then launch(shared) end
 end
 
 return M

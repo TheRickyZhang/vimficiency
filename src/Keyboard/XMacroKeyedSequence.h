@@ -26,6 +26,8 @@
     /* Vertical motions */ \
     _KS(j,      "j",      (Key::Key_J)) \
     _KS(k,      "k",      (Key::Key_K)) \
+    _KS(gj,     "gj",     (Key::Key_G, Key::Key_J)) \
+    _KS(gk,     "gk",     (Key::Key_G, Key::Key_K)) \
     /* Word motions */ \
     _KS(w,      "w",      (Key::Key_W)) \
     _KS(b,      "b",      (Key::Key_B)) \

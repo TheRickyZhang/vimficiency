@@ -479,21 +479,19 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
     }
 
     switch (hash(e)) {
-      case hash("x"):
-        // Vim clamps count to chars remaining at or after cursor.
-        count = std::min(count, m - pos.col);
-        if (count > 0) line.erase(pos.col, count);
+      case hash("x"): {
+        const int end = VimCore::advanceColumn(line, pos.col, count);
+        line.erase(pos.col, end - pos.col);
         pos.setCol(clampedToLastChar(line, pos.col));
         return;
+      }
 
-      case hash("X"):
-        // Vim limits count to chars available before cursor (silent clamp).
-        count = std::min(count, pos.col);
-        if (count > 0) {
-          line.erase(pos.col - count, count);
-          pos.setCol(pos.col - count);
-        }
+      case hash("X"): {
+        const int begin = VimCore::advanceColumn(line, pos.col, -count);
+        line.erase(begin, pos.col - begin);
+        pos.setCol(begin);
         return;
+      }
 
       case hash("~"):
         // Vim clamps count to chars remaining at or after cursor.

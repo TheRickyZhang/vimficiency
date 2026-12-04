@@ -3,6 +3,7 @@ export module vf.Journal.Windows;
 import std.compat;
 import vf.Journal.Replay;
 import vf.Types.Lines;
+import vf.Types.NavContext;
 import vf.Optimizer.Analyze;
 
 export namespace Journal {
@@ -19,6 +20,9 @@ struct WindowState {
   int windowHeight = 0;
   int scrollAmount = 0;
   IndentOptions indent;
+  ScreenLayout screen;
+  int screenCheckedRadius = 0;
+  std::optional<int> curswant;
   int64_t ms = 0;
 };
 

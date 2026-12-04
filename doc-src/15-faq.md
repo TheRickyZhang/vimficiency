@@ -24,10 +24,9 @@ are simplified; see [13. Limitations](13-limitations.md).
 
 ## Why didn't the "better" sequence actually get suggested?
 
-A few common reasons:
 - The optimizer's search budget truncated before reaching it.
-- A motion it would have used isn't modeled (`gj`/`gk`, or a mapping to
-  a Lua callback).
+- The sequence uses a Lua callback or a screen-line motion whose layout
+  the recording could not capture.
 - Your `shiftwidth` is different from the one the optimizer is configured
   with, so indent-aware motions score differently.
 

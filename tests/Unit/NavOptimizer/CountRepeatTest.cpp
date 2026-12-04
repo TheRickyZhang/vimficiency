@@ -17,6 +17,32 @@ namespace {
 //  2   6   12    17   22   26  32    38      word ends
 const Lines WORD_LINE = {"one two three four five six seven eight"};
 
+TEST_F(NavOptimizer_ManualTest, UnicodeHorizontalResultsReplayAtTheGoalByteColumn) {
+  NeovimOracle oracle;
+  NavOptimizer opt(Config::uniform());
+  const auto check = [&](const Lines& lines, int start, int goal, const string& direct) {
+    SCOPED_TRACE(::testing::Message() << lines << " from " << start << " to " << goal);
+    for (const bool directional : {true, false}) {
+      const auto params = NavOptimizerParams{}.withMinCountRepeat(2)
+          .withDirectionalPruning(directional).withMaxResultsPerEndPos(150).withMaxResults(150);
+      const auto results = opt.optimize(lines, {0, start}, CursorPos(0, goal), params).getResults();
+      EXPECT_TRUE(hasSequence(results, direct)) << direct << " in " << ::testing::PrintToString(results);
+      for (const auto& result : results) {
+        const auto& sequence = result.getSequence().str();
+        const auto replay = oracle.simulate(lines, 0, start, sequence);
+        EXPECT_EQ(replay.lines, lines) << sequence;
+        EXPECT_EQ(Pos(replay.row, replay.col), Pos(0, goal)) << sequence;
+        EXPECT_EQ(result.getGoalPos().pos(), Pos(replay.row, replay.col)) << sequence;
+      }
+    }
+  };
+  check({"éab"}, 0, 2, "l");
+  check({"éab"}, 2, 0, "h");
+  check({"xéa\u0301ab"}, 0, 6, "3l");
+  check({"xéa\u0301ab"}, 7, 3, "2h");
+  check({"éa 中b xy"}, 0, 7, "2w");
+}
+
 TEST_F(NavOptimizer_ManualTest, CountedParagraphRecommendationsLandWhereNeovimDoes) {
   const Lines lines = {"first", "", "", "a", " ", "b", "", "", "c", "", "d", "", "last"};
   NeovimOracle oracle;

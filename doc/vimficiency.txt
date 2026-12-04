@@ -1,4 +1,4 @@
-*vimficiency.txt*  *vimficiency*     For Neovim with CmdAtom    Last change: 2026 December 02
+*vimficiency.txt*  *vimficiency*     For Neovim with CmdAtom    Last change: 2026 December 04
 
 ==============================================================================
 Table of Contents                              *vimficiency-table-of-contents*
@@ -1333,11 +1333,16 @@ Sections:
     list starts with five rows. Press `<CR>` on
     _… and N more_ to reveal the remaining rows in place or on _Show fewer_
     to collapse them again. The target of `f`/`F`/`t`/`T`/`r`/`R` is
-    collapsed to `_`, an insert counts its entry command and editing keys
-    such as `<BS>` (typed characters are only totalled), and `ce`/`cw`
-    share a row, as do `cE`/`cW`; the row’s run list names your split. A `gj` or `gk`
-    that crossed to another line shares a row with `j` or `k`; one that
-    moved along a wrapped line is listed apart, as `gj (same line)`.
+    collapsed to `_`, and an insert counts its entry command and editing keys
+    such as `<BS>` (typed characters are only totalled).
+    A command shares a row with its opposite-direction twin, as `j|k`,
+    `w|b`, `e|ge`, `{|}`, `f_|F_`, `n|N` or `dw|db` do, and with the
+    commands of the same count size: none or 1, `×2–3`, `×4–6` or `×7+`.
+    The whole count is used, so `2d3w` is `dw|db ×4–6`. A count that is a
+    position (`5G`, `3|`, `50%`) gives one row, such as `gg|G (line number)`.
+    `ce` counts as `cw`, and `cE` as `cW`. Screen-line motions form the
+    `gj|gk` family. A row’s run list shows your split, including
+    `gj (same line)` or `gk (same line)` for moves observed within one wrapped buffer line.
     Under the lists, _Extra typed text_ is how much more you typed in insert
     mode than the best sequences did; `<CR>` lists the runs where you typed
     more.
@@ -1564,8 +1569,13 @@ you want to show a colleague.
 
 - **Needs Neovim nightly (0.13-dev).** Capture runs off the `CmdAtom` event;
     `setup()` raises on older Neovim.
-- **Screen-line motions.** Capture preserves `gj` and `gk`. The optimizer
-    searches for ways to reach the observed position using the motions it models.
+- **Screen-line motions.** The optimizer can suggest Normal-mode `gj`, `gk`, and
+    counts in plain hard-wrapped windows. It uses the captured text widths,
+    including the space taken by the number gutter. Navigation supports printable
+    ASCII and fixed-width tab stops. Sessions that edit text with tabs, older
+    recordings without window geometry, and layouts with word wrapping, closed
+    folds, conceal, or inline virtual text use the other navigation motions.
+    Screen-line operators and Visual selections are outside this support.
 - **Multi-buffer edits** aren’t supported within a single session. If you
     finish a session while a different buffer is focused, it is rejected. Transient
     window changes (floating pickers, temporary splits) are fine — the session
@@ -1663,8 +1673,9 @@ performed. See 13. Limitations.
 
 SUGGESTIONS LOOK WRONG OR WORSE THAN WHAT I DID
 
-- Some motions we can’t model (screen-line motions `gj`/`gk`, and
-    mappings to Lua callbacks that edit the buffer).
+- Screen-line suggestions need captured window geometry and a supported
+    wrapping layout. Lua callbacks can also change the buffer in ways the
+    optimizer cannot reproduce.
 - Check `:Vimfy config` — a mismatched `shiftwidth` or keyboard-effort
     setting can skew the cost.
 - See 13. Limitations for the full list.
@@ -1722,10 +1733,11 @@ simplified; see 13. Limitations.
 
 WHY DIDN’T THE “BETTER” SEQUENCE ACTUALLY GET SUGGESTED?
 
-A few common reasons: - The optimizer’s search budget truncated before
-reaching it. - A motion it would have used isn’t modeled (`gj`/`gk`, or a
-mapping to a Lua callback). - Your `shiftwidth` is different from the one the
-optimizer is configured with, so indent-aware motions score differently.
+- The optimizer’s search budget truncated before reaching it.
+- The sequence uses a Lua callback or a screen-line motion whose layout the
+    recording could not capture.
+- Your `shiftwidth` is different from the one the optimizer is configured with,
+    so indent-aware motions score differently.
 
 See 14. Troubleshooting.
 

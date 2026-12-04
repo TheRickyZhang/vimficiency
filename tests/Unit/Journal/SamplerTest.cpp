@@ -387,6 +387,40 @@ TEST_F(JournalSamplerTest, AnOldJournalIsScoredThenRolledUpAndDeleted) {
   EXPECT_EQ(runs, 2);
 }
 
+TEST_F(JournalSamplerTest, RunDetailCarriesOnlyStableScreenGeometry) {
+  vf::journal::File journal;
+  ASSERT_TRUE(journal.ParseFromString(journalOf(4)));
+  vf::journal::ViewState* firstAtom = nullptr;
+  for (auto& record : *journal.mutable_records()) {
+    vf::journal::ViewState* view;
+    if (record.has_resync()) view = record.mutable_resync()->mutable_view();
+    else if (record.has_atom()) {
+      view = record.mutable_atom()->mutable_view();
+      if (!firstAtom) firstAtom = view;
+    } else continue;
+    auto& screen = *view->mutable_screen();
+    screen.set_wrap(true);
+    screen.set_first_width(6);
+    screen.set_continuation_width(10);
+    screen.set_tabstop(4);
+    view->set_curswant(record.has_resync() ? -3 : view->col());
+  }
+  const auto id = journalRun("a.vfj", 2, 1);
+  writeFile(dir / "a.vfj", journal.SerializeAsString());
+  const auto stable = detail(id);
+  ASSERT_TRUE(stable.has_value()) << stable.error();
+  EXPECT_EQ(stable->screen().first_width(), 6);
+  EXPECT_EQ(stable->screen().continuation_width(), 10);
+  EXPECT_EQ(stable->start_curswant(), -3);
+  ASSERT_NE(firstAtom, nullptr);
+  firstAtom->mutable_screen()->set_first_width(5);
+  writeFile(dir / "a.vfj", journal.SerializeAsString());
+  const auto changed = detail(id);
+  ASSERT_TRUE(changed.has_value()) << changed.error();
+  EXPECT_FALSE(changed->has_screen());
+  EXPECT_FALSE(changed->has_start_curswant());
+}
+
 TEST_F(JournalSamplerTest, EverySampledRunIsSlicedAgainAsItWasScored) {
   params.add_window_sizes(3);
   const string journal = editedJournal();

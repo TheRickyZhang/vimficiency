@@ -36,6 +36,10 @@ function M.view(run, label, count)
     {
       label = label,
       indent = run.indent,
+      screen = run.screen,
+      start_curswant = run.start_curswant,
+      window_height = run.window_height,
+      scroll_amount = run.scroll_amount,
       filetype = run.filetype,
       end_row = run.end_row,
       end_col = run.end_col,

@@ -2,6 +2,7 @@ export module vf.Journal.Replay;
 
 import std.compat;
 import vf.Types.Lines;
+import vf.Types.NavContext;
 import vf.Optimizer.Analyze;
 
 namespace Journal {
@@ -56,6 +57,9 @@ struct Event {
   int windowHeight = 0;
   int scrollAmount = 0;
   IndentOptions indent;
+  ScreenLayout screen;
+  int screenCheckedRadius = 0;
+  std::optional<int> curswant;
   // Only then is the state one a command can start from.
   bool normalMode = false;
 

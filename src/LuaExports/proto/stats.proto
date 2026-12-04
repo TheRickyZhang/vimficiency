@@ -79,7 +79,7 @@ message Session {
   string saved_filename = 12;
   vf.QueryShape query = 13;
   // Indices of the `commands` that are a gj/gk which moved the cursor along
-  // its buffer line. Every other gj/gk counts as j/k.
+  // its buffer line.
   repeated int32 within_line = 14;
 }
 

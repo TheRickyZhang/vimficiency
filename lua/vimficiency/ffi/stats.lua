@@ -229,7 +229,11 @@ local lib = core.lib
 ---@field start_col integer
 ---@field end_row integer
 ---@field end_col integer
----@field keys string     # resolved, as the search scored them (gj/gk as j/k)
+---@field screen? VF.ScreenLayout
+---@field start_curswant? integer
+---@field window_height integer
+---@field scroll_amount integer
+---@field keys string     # resolved keys as the search scored them
 ---@field typed string    # physical
 ---@field indent VF.IndentOptions?
 ---@field filetype string # as the run started

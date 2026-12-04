@@ -6,6 +6,7 @@ import vf.LuaExports.Payload;
 import vf.Optimizer.Analyze;
 import vf.Optimizer.OptimizerParamOverrides;
 import vf.Types.Lines;
+import vf.Types.NavContext;
 
 export namespace VF::LuaExports::logic {
 
@@ -30,15 +31,39 @@ void encodeIndentOptions(Message& out, const IndentOptions& options) {
 }
 
 template <typename Request>
+Expected<ScreenLayout> decodeScreen(const Request& r) {
+  if (!r.has_screen()) return ScreenLayout{};
+  const auto& s = r.screen();
+  if (s.first_width() <= 0 || s.continuation_width() < s.first_width() ||
+      s.tabstop() < 1 || s.tabstop() > 9999 || s.checked_radius() < 0) {
+    return unexpectedError("Invalid screen layout");
+  }
+  return ScreenLayout{.wrap = s.wrap(), .firstWidth = s.first_width(),
+                      .continuationWidth = s.continuation_width(), .tabstop = s.tabstop()};
+}
+
+template <typename Message>
+void encodeScreen(Message& out, const ScreenLayout& s) {
+  out.set_wrap(s.wrap);
+  out.set_first_width(s.firstWidth);
+  out.set_continuation_width(s.continuationWidth);
+  out.set_tabstop(s.tabstop);
+}
+
+template <typename Request>
 Expected<SessionEnds> decodeSessionEnds(const Request& r) {
   if (r.window_height() < 0 || r.scroll_amount() < 0)
     return unexpectedError("window_height and scroll_amount must be non-negative");
   auto indent = decodeIndentOptions(r);
   if (!indent) return std::unexpected(indent.error());
+  auto screen = decodeScreen(r);
+  if (!screen) return std::unexpected(screen.error());
   return SessionEnds{
       .startRow = r.start_row(), .startCol = r.start_col(),
       .endRow = r.end_row(), .endCol = r.end_col(),
       .windowHeight = r.window_height(), .scrollAmount = r.scroll_amount(), .indent = *indent,
+      .screen = *screen, .screenCheckedRadius = r.screen().checked_radius(),
+      .startCurswant = r.has_start_curswant() ? std::optional(r.start_curswant()) : std::nullopt,
   };
 }
 

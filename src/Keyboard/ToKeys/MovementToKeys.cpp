@@ -108,7 +108,7 @@ const CommandToKeys KEY_NAMES = {
 }  // namespace
 
 const MotionSet ALL_MOTIONS = {
-  "h", "j", "k", "l",
+  "h", "j", "k", "l", "gj", "gk",
   "0", "^", "$",
   "w", "b", "e", "ge", "W", "B", "E", "gE",
   "gg", "G",

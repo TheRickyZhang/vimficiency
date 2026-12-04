@@ -70,8 +70,8 @@ vector<Suggestion> rankNavFrontier(
                        CursorPos endpoint, double extraPenalty) {
     emit(states.afterCountedMotion(base, ks, count, endpoint, extraPenalty));
   };
-  auto onFMotion = [&](const KeyedSequence& motion, int newCol) {
-    emit(states.afterFMotion(base, motion, newCol));
+  auto onFMotion = [&](const KeyedSequence& motion, CursorPos endpoint) {
+    emit(states.afterFMotion(base, motion, endpoint));
   };
 
   if (params.useDirectionalPruning) {

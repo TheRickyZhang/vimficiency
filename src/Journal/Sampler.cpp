@@ -155,6 +155,12 @@ expected<string, string> detailOf(const Window& window, const EvaluateParams& pa
   detail.set_start_col(in.initialPos.col);
   detail.set_end_row(in.goalPos.line);
   detail.set_end_col(in.goalPos.col);
+  detail.set_window_height(in.navContext.windowHeight);
+  detail.set_scroll_amount(in.navContext.scrollAmount);
+  if (in.navContext.screen.known()) {
+    VF::LuaExports::logic::encodeScreen(*detail.mutable_screen(), in.navContext.screen);
+    if (window.start.curswant) detail.set_start_curswant(*window.start.curswant);
+  }
   for (const Command& command : window.commands) {
     auto& out = *detail.add_commands();
     out.set_keys(command.keys);

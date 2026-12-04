@@ -11,7 +11,7 @@ if(NOT CMAKE_GENERATOR MATCHES "Ninja")
   message(FATAL_ERROR "C++ modules need the Ninja generator: cmake -G Ninja -B build ...")
 endif()
 
-project(vimficiency VERSION 0.5.0 LANGUAGES CXX)
+project(vimficiency VERSION 0.5.0 LANGUAGES C CXX)
 
 # Third-party targets inherit C++23 and would otherwise be dependency-scanned
 # for modules they don't use; only project targets opt in.
@@ -107,6 +107,25 @@ configure_file(
     @ONLY
 )
 
+include(FetchContent)
+# Match the Unicode tables used by the Neovim word and cursor motions.
+FetchContent_Declare(
+    utf8proc
+    URL https://github.com/JuliaStrings/utf8proc/archive/v2.12.0.tar.gz
+    URL_HASH SHA256=f564011d38b2888d583d510b08e69ffa15aa117155db1b9b49ef1dfe1fa25111
+    EXCLUDE_FROM_ALL
+)
+set(UTF8PROC_INSTALL OFF CACHE BOOL "Install utf8proc separately")
+FetchContent_MakeAvailable(utf8proc)
+function(vimfy_embed_license source name)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+  file(READ "${source}" license)
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/${name}.inc"
+      CONTENT "R\"license(@license@)license\"" @ONLY)
+endfunction()
+vimfy_embed_license("${utf8proc_SOURCE_DIR}/LICENSE.md" Utf8procLicense)
+vimfy_embed_license("${CMAKE_CURRENT_SOURCE_DIR}/src/VimCore/Upstream/Neovim-LICENSE.txt" NeovimLicense)
+
 # Planner-only WebAssembly module for the docs site's interactive explainer
 # (dev/web/how-it-works-site.md). Needs the Emscripten toolchain:
 #   emcmake cmake -G Ninja -B build-wasm -DVIMF_WASM=ON -DCMAKE_BUILD_TYPE=Release
@@ -177,6 +196,7 @@ if(VIMF_WASM)
     src/Optimizer/DiffPlanner/VimDiff.cpp
     src/Types/CharInterval.cpp
     src/Utils/Debug.cpp
+    src/VimCore/Upstream/VimChar.cpp
   )
   target_sources(vimfy_planner_wasm PRIVATE
     FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src FILES
@@ -220,8 +240,10 @@ if(VIMF_WASM)
     src/Utils/Debug.cppm
     src/Utils/PrettyText.cppm
     src/VimCore/CharMask.cppm
+    src/VimCore/Upstream/VimChar.cppm
   )
   vimfy_enable_modules(vimfy_planner_wasm)
+  target_link_libraries(vimfy_planner_wasm PRIVATE utf8proc::utf8proc)
   target_include_directories(vimfy_planner_wasm PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_BINARY_DIR}/generated
@@ -251,7 +273,6 @@ endif()
 # Apple's libc++ ships from_chars<double> as = delete (P0067 unimplemented as
 # of Xcode 16), so std::from_chars<double> fails to compile on macOS.
 # fast_float is faster than std::from_chars even where the latter works.
-include(FetchContent)
 FetchContent_Declare(
     fast_float
     GIT_REPOSITORY https://github.com/fastfloat/fast_float.git
@@ -274,7 +295,7 @@ target_sources(vimfy_core PUBLIC
     FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src FILES ${VIMFY_CORE_MODULES}
 )
 vimfy_enable_modules(vimfy_core)
-target_link_libraries(vimfy_core PUBLIC fast_float)
+target_link_libraries(vimfy_core PUBLIC fast_float PRIVATE utf8proc::utf8proc)
 
 # We can reference everything under src/ absolutely. The generated/ directory
 # carries BuildConfig.h; source includes it as `#include "BuildConfig.h"`.
@@ -440,7 +461,6 @@ target_link_libraries(vimficiency PRIVATE vimfy_lua_common vimfy_stats_lib vimfy
 # LuaJIT headers are needed: its Lua C API calls resolve against the Neovim
 # process at load time. SOURCE_SUBDIR points nowhere so neither checkout is
 # add_subdirectory()'d.
-enable_language(C)
 FetchContent_Declare(
     lua_protobuf
     GIT_REPOSITORY https://github.com/starwing/lua-protobuf.git

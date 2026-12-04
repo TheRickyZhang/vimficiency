@@ -27,14 +27,12 @@ inline CursorPos typedCommandsExitCursor(
   const int suffixSpaces = options.autoindent ? IndentOptions::leadingIndent(suffix).size() : 0;
 
   if (goalLines.size() == 1) {
-    int typedLen = goalLines.getSize(0);
-    int col = typedLen == 0 ? insertPos.col : insertPos.col + typedLen - 1;
-    return CursorPos(insertPos.line, col);
+    return CursorPos(insertPos.line, insertPos.col + goalLines.front().lastCol());
   }
 
   int finalLine = insertPos.line + goalLines.lastLine();
-  int finalLineChars = goalLines.getSize(goalLines.lastLine()) + suffixSpaces;
-  int col = std::max(0, finalLineChars - 1);
+  int col = suffixSpaces == 0 ? goalLines.back().lastCol()
+                              : goalLines.getSize(goalLines.lastLine()) + suffixSpaces - 1;
   return CursorPos(finalLine, col);
 }
 

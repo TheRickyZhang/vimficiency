@@ -138,8 +138,9 @@ public:
       const OptimizerParamOverrides* overrides = nullptr,
       SuggestionSortMode sortMode = SuggestionSortMode::Effort) const;
   // Returns true when the new plan differs and live state was reset.
-  bool applyPlan(CompositionOptimizerParams params, CompositionTraceResult trace);
-  PlanRequest planRequest(CompositionOptimizerParams params) const;
+  bool applyPlan(PlanRequest request, CompositionTraceResult trace);
+  PlanRequest planRequest(CompositionOptimizerParams params, std::optional<ScreenLayout> screen = std::nullopt) const;
+  inline const ScreenLayout& screen() const { return inputs_->navContext.screen; }
 
   // Explored/optimal rows are plan-aligned; user input has no such boundary.
   struct HeaderRows {

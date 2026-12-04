@@ -370,8 +370,7 @@ message RunDetail {
   int32 start_col = 3;
   int32 end_row = 4;
   int32 end_col = 5;
-  // Resolved keys as the search scored them (`sliceSearch` approximates gj/gk),
-  // like a session's `user_seq`.
+  // Resolved keys that executed, like a session's `user_seq`.
   bytes keys = 6;
   // Physical keys.
   bytes typed = 7;
@@ -382,4 +381,8 @@ message RunDetail {
   repeated Command commands = 10;
   Recording recording = 11;
   vf.IndentOptions indent = 12;
+  vf.ScreenLayout screen = 13;
+  optional int32 start_curswant = 14;
+  int32 window_height = 15;
+  int32 scroll_amount = 16;
 }

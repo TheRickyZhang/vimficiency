@@ -208,6 +208,42 @@ test("stats.log: the lowest-cost result is the best, and beating it still scores
   assert_eq(s.best_seq, "lo")
 end)
 
+test("stats.log: the score is independent of how many suggestions are saved", function()
+  local compute = require("vimficiency.session.compute")
+  local store = require("vimficiency.session.store")
+  h.use_temp_data_home()
+  h.with_buf({ "abcdef" }, function(buf)
+    local win = vim.api.nvim_get_current_win()
+    vim.api.nvim_win_set_cursor(win, { 1, 0 })
+    local active = h.seed_named("retention", "retention")
+    for _ = 1, 5 do
+      vim.cmd.normal({ bang = true, args = { "l" } })
+      store.append_atom(active, {
+        win = win, buf = buf, keys = "l", typed = "l", typed_insert = "", kind = "motion", lossy = false,
+      })
+    end
+    local best
+    for _, saved in ipairs({ 5, 0 }) do
+      h.with_patch({ { config, "RESULTS_SAVED", saved } }, function()
+        local result = assert(compute.compute_result_for_active(active, compute.capture_end_state(active)))
+        if saved == 0 then
+          assert_eq(#result.optimal_results, 0)
+        else
+          best = assert(result.optimal_results[1])
+        end
+        stats_log.append("mark", result)
+        local entries = records()
+        local row = entries[#entries].session
+        assert_eq(row.outcome, "scored")
+        assert_eq(row.best_cost, best.cost)
+        assert_eq(row.best_seq, best.seq)
+        assert_true(row.best_cost < row.user_cost)
+      end)
+    end
+    store.remove(active.id)
+  end)
+end)
+
 test("stats.log: no result and unbeaten are outcomes, not costs", function()
   local failed = stats_log._for_test.session_of("mark",
     h.fake_result({ optimal_results = {} }))

@@ -76,6 +76,8 @@ end
 ---@field end_col integer
 ---@field window_height integer
 ---@field indent? VF.IndentOptions
+---@field screen? VF.ScreenLayout
+---@field start_curswant? integer
 ---@field scroll_amount integer
 ---@field user_seq string
 ---@field user_typed string

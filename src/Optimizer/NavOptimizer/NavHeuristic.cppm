@@ -37,7 +37,8 @@ inline double distanceToRange(const CharInterval& range, const CursorPos& pos) {
 
   Pos closest = (pos < range.first) ? range.first : range.last;
   int dline = std::abs(closest.line - pos.line);
-  int dcol = std::abs(closest.col - heuristicColToClosest(pos, closest));
+  const int dcol = static_cast<int>(std::min<std::int64_t>(std::numeric_limits<int>::max(),
+      std::abs(static_cast<std::int64_t>(closest.col) - heuristicColToClosest(pos, closest))));
   return fastSqrt(dline) + fastSqrt(dcol);
 }
 

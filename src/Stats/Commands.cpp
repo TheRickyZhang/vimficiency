@@ -25,7 +25,6 @@ constexpr array<pair<string_view, string_view>, 20> TWINS = {{
 
 constexpr array<string_view, 2> PUT_FAMILIES = {"p|P", "gp|gP"};
 constexpr array<string_view, 3> UNDO_FAMILIES = {"u", "U", "<C-r>"};
-// Only a gj/gk that stayed on its line keeps this family; the rest are j/k.
 constexpr array<string_view, 1> SCREEN_LINE_FAMILIES = {"gj|gk"};
 constexpr array<string_view, 1> BYTE_FAMILIES = {"go"};
 constexpr array<string_view, 3> SCREEN_FAMILIES = {"H", "M", "L"};
@@ -98,15 +97,12 @@ struct Family {
   int count = 0;
   // What a count addresses when it is a position; empty otherwise.
   string_view position;
-  bool sameLine = false;
 };
 
-// A command's twin family. Synonyms fold first: `ce` acts as `cw` (`:h cw`),
-// and a `gj`/`gk` that crossed lines as `j`/`k` (countWithinLine keeps the
-// rest apart).
+// Fold ce/cE into cw/cW before grouping opposite directions (:h cw).
 Family commandFamily(string_view command) {
-  Family out{.sameLine = command.ends_with(SAME_LINE)};
-  if (out.sameLine) command.remove_suffix(SAME_LINE.size());
+  Family out;
+  if (command.ends_with(SAME_LINE)) command.remove_suffix(SAME_LINE.size());
   out.count = takeCount(command);
   string_view op;
   if (command.size() > 1 && string_view("dcy").contains(command[0])) {
@@ -117,8 +113,6 @@ Family commandFamily(string_view command) {
   string_view motion = command;
   if (op == "c" && motion == "e") motion = "w";
   if (op == "c" && motion == "E") motion = "W";
-  if (!out.sameLine && motion == "gj") motion = "j";
-  if (!out.sameLine && motion == "gk") motion = "k";
 
   out.name = format("{}{}", op, motion);
   for (const auto& [first, second] : TWINS) {
@@ -143,7 +137,7 @@ string rowName(string_view command) {
   } else if (family.count >= 2) {
     row += " ×2–3";
   }
-  return family.sameLine ? row + string(SAME_LINE) : row;
+  return row;
 }
 
 int total(const CommandCounts& counts) {
@@ -251,7 +245,7 @@ bool movedWithinLine(string_view keys, Pos before, Pos after) {
 }
 
 void countWithinLine(CommandCounts& counts, string_view keys) {
-  counts.commands[string(keys) + " (same line)"]++;
+  counts.commands[string(keys).append(SAME_LINE)]++;
 }
 
 void countInsertKeys(CommandCounts& counts, string_view pressed) {

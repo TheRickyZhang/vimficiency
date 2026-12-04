@@ -94,6 +94,7 @@ M.FORMAT_VERSION = 2
 local function encode(result)
   local versioned = vim.tbl_extend("error", result, { version = result.recording and M.FORMAT_VERSION or 1 })
   versioned.query = nil
+  versioned.best_result = nil
   return encode_pretty(versioned) .. "\n"
 end
 
@@ -184,6 +185,8 @@ local REQUIRED_FIELDS = {
 local OPTIONAL_FIELDS = {
   { key = "indent", kind = "table" },
   { key = "filetype",      kind = "string" },
+  { key = "screen", kind = "table" },
+  { key = "start_curswant", kind = "number" },
   { key = "commands",      kind = "table" },
   { key = "user_typed",    kind = "string" },
   { key = "user_typed_insert", kind = "string" },
@@ -258,6 +261,14 @@ function M.validate(data)
       or not index(indent.tabstop) or indent.tabstop < 1 or indent.tabstop > 9999) then
     return "invalid 'indent' field"
   end
+  local screen = data.screen
+  if screen and (type(screen.wrap) ~= "boolean" or not index(screen.first_width) or screen.first_width < 1
+      or not index(screen.continuation_width) or screen.continuation_width < screen.first_width
+      or not index(screen.tabstop) or screen.tabstop < 1 or screen.tabstop > 9999) then
+    return "invalid 'screen' field"
+  end
+  if data.start_curswant and (data.start_curswant % 1 ~= 0 or data.start_curswant < -2147483648
+      or data.start_curswant > 2147483647) then return "invalid 'start_curswant' field" end
   if #data.lines == 0 then
     return "empty 'lines' field"
   end
