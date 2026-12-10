@@ -34,6 +34,12 @@ A local push hook missed web merges. Reconstructing results from tree hashes mis
 
 Buffer text already has Line and Lines types. Adding a notation wrapper would have touched roughly 67 test sites and every notation-producing helper. Reconsider a distinct type when another category of raw string reaches those interfaces. [Key normalization](lua/key-normalization.md)
 
+## Concolic testing (deferred)
+
+Prioritize branch audits. Revisit concolic testing when an important branch stays uncovered after a focused FuzzTest run and the inputs needed to reach it are difficult to construct directly.
+
+In the `gj` tab-landing pilot, the solver reached all six midpoint cases in six executions. FuzzTest reached all six within one second on each of three seeds. The retained Neovim regression catches an off-by-one change in either screen row comparison. [Screen-motion regression](../tests/Unit/Commands/ScreenMotionTest.cpp)
+
 ## Property/safety suites are not timed on the dashboard (coverage, not duration)
 - The test-timing dashboard charts **Unit + Approval** wall-time per commit; **Property + Safety are shown as coverage** (suite/case listing + counts), never as a duration trend.
 - Why: property/safety run FuzzTest in unit mode, whose wall-time is dominated by fixed per-test overhead, not real work, so a duration trend is pure noise. A *meaningful* signal would require the hardcoded 10000-iteration cap (fixed seed, coverage-free generation — see below) which is minutes-slow per commit, or a source patch to dial the count down. Optimizer performance is already tracked by the dedicated `EditOpt`/`MotionOpt`/`CompositionOpt` benchmarks, so a property-timing chart would at best duplicate and at worst mislead.
