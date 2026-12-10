@@ -27,14 +27,7 @@ namespace {
 constexpr int RPC_REQUEST = 0;
 constexpr int RPC_RESPONSE = 1;
 
-// Convert special key notation for nvim_input().
-//
-// nvim_input() parses <...> as special keys synchronously (no timeout).
-// This means literal '<' (like in "ci<") would hang waiting for '>'.
-//
-// Strategy:
-// - Recognized special keys (<Esc>, <CR>, <C-x>, etc.) pass through.
-// - Unrecognized '<' → <lt> (Neovim's canonical escape for literal '<').
+// Escape literal '<' before Neovim expands key notation with nvim_replace_termcodes.
 std::string convertSpecialKeys(const std::string& keys) {
   std::string result;
   result.reserve(keys.size() * 2);  // May expand due to <lt> escaping
@@ -49,26 +42,17 @@ std::string convertSpecialKeys(const std::string& keys) {
 
         // Convert to lowercase for case-insensitive matching
         std::string tagLower;
-        for (char c : tag) tagLower += std::tolower(c);
+        for (unsigned char c : tag) tagLower += static_cast<char>(std::tolower(c));
 
         // Check for known special keys and pass their key notation through.
         bool matched = true;
-        if (tagLower == "esc" || tagLower == "escape") {
-          result += keys.substr(i, closePos - i + 1);
-        } else if (tagLower == "cr" || tagLower == "enter" || tagLower == "return") {
-          result += keys.substr(i, closePos - i + 1);
-        } else if (tagLower == "tab") {
-          result += keys.substr(i, closePos - i + 1);
-        } else if (tagLower == "bs" || tagLower == "backspace") {
-          result += keys.substr(i, closePos - i + 1);
-        } else if (tagLower == "del" || tagLower == "delete") {
-          result += keys.substr(i, closePos - i + 1);
-        } else if (tagLower == "space") {
+        static constexpr std::string_view names[] = {
+            "esc", "escape", "cr", "enter", "return", "nl", "tab", "bs", "backspace",
+            "del", "delete", "space", "bar", "bslash", "gt"};
+        if (std::ranges::contains(names, tagLower)) {
           result += keys.substr(i, closePos - i + 1);
         } else if (tagLower == "lt") {
           result += "<lt>";
-        } else if (tagLower == "gt") {
-          result += keys.substr(i, closePos - i + 1);
         } else if (tagLower.size() >= 2 && tagLower[0] == 'c' && tagLower[1] == '-') {
           if (tagLower.size() == 3) {
             char base = tagLower[2];
@@ -89,7 +73,6 @@ std::string convertSpecialKeys(const std::string& keys) {
           continue;
         }
       }
-      // Unrecognized or unclosed '<' - escape as <lt> for nvim_input
       result += "<lt>";
       i++;
       continue;

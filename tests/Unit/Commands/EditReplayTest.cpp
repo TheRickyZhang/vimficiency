@@ -15,6 +15,14 @@ TEST(NeovimOracleTest, CharFindStateIsLocalToEachReplay) {
   EXPECT_EQ(oracle.simulateTokens(lines, 0, 0, {";"}).col, 0);
 }
 
+TEST(NeovimOracleTest, NamedReplacementKeysReachNeovim) {
+  NeovimOracle oracle;
+  const Lines lines{"abcde"};
+  EXPECT_EQ(oracle.simulate(lines, 0, 1, "2r<Bar>").lines, Lines{"a||de"});
+  EXPECT_EQ(oracle.simulate(lines, 0, 1, "2r<Bslash>").lines, Lines{"a\\\\de"});
+  EXPECT_EQ(oracle.simulate(lines, 0, 1, "2r<NL>").lines, (Lines{"a", "de"}));
+}
+
 TEST(EditReplayTest, WordObjectsMultiplyOperatorAndObjectCounts) {
   const auto edits = Edit::parseEdits("2dawd2aw2d2awx");
   ASSERT_TRUE(edits);
