@@ -17,7 +17,7 @@ using namespace std;
 
 namespace {
 
-constexpr string_view CHAR_OP_ALPHABET = "abcd  .,";
+constexpr string_view CHAR_OP_ALPHABET = "aAbBcCdD  .,";
 
 auto LineDomain(int minLen, int maxLen) {
   return fuzztest::StringOf(fuzztest::ElementOf(vector<char>(
@@ -31,7 +31,7 @@ struct CharOpSpec {
   int cursorCol;
   int commandKind;
   int count;       // 0 = no count, 1..5 = explicit count
-  char replacement;
+  string replacement;
 };
 
 auto CharOpSpecDomain() {
@@ -40,11 +40,12 @@ auto CharOpSpecDomain() {
       fuzztest::InRange<int>(0, 12),
       fuzztest::InRange<int>(0, 3),
       fuzztest::InRange<int>(0, 5),
-      fuzztest::ElementOf(vector<char>{'a', 'z', '.', ' '}));
+      fuzztest::ElementOf<string>({"a", "z", ".", " ", "<Space>", "<Tab>", "<Bar>", "<Bslash>",
+                                   "<Esc>", "<Escape>"}));
 }
 
-string charOpCommand(int kind, int count, char replacement) {
-  string countStr = (count < 2) ? "" : to_string(count);
+string charOpCommand(int kind, int count, const string& replacement) {
+  string countStr = count == 0 ? "" : to_string(count);
   switch (clamp(kind, 0, 3)) {
     case 0: return countStr + "x";
     case 1: return countStr + "X";
@@ -71,4 +72,6 @@ class VerifyCharOperators {
 }  // namespace
 
 FUZZ_TEST_F(VerifyCharOperators, CharOperatorsMatchOracle)
-    .WithDomains(CharOpSpecDomain());
+    .WithDomains(CharOpSpecDomain())
+    .WithSeeds({CharOpSpec{"abc", 0, 3, 2, "<Bar>"}, CharOpSpec{"abc", 0, 3, 2, "<Esc>"},
+                CharOpSpec{"abc", 0, 3, 2, "<Escape>"}});

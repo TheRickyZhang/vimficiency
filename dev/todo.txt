@@ -20,6 +20,8 @@ dev/architecture/todo.md. Delete items when done.
 
 6. Decide where the Interpreter edit replay reference belongs now that Explore
    uses Neovim snapshots for every action.
+   On the b of abcde, the reference replays 2r<CR> as two newline bytes in
+   one line. Neovim produces the lines "a" and "de" and places the cursor on the d.
 
 == 2. Search cost
 

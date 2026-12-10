@@ -506,22 +506,15 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
         pos.setCol(clampedToLastChar(line, pos.col + count));
         return;
 
-      case hash("J"): {
-        int lineCount = max(count, 2);
-        if (pos.line + lineCount > n) {
-          // Not enough lines below — Vim no-ops with a beep.
+      case hash("J"):
+      case hash("gJ"): {
+        const int lineCount = min(max(count, 2), n - pos.line);
+        if (lineCount == 1) {
+          // nv_join clamps counts above two to a one-line join at column zero.
+          if (count > 2) pos.setCol(0);
           return;
         }
-        VimCore::joinLineRange(lines, pos, lineCount, true);
-        return;
-      }
-
-      case hash("gJ"): {
-        int lineCount = max(count, 2);
-        if (pos.line + lineCount > n) {
-          return;  // no-op, matches Vim
-        }
-        VimCore::joinLineRange(lines, pos, lineCount, false);
+        VimCore::joinLineRange(lines, pos, lineCount, e == "J");
         return;
       }
 

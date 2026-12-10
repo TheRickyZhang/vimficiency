@@ -1,17 +1,4 @@
-// Primitive-level oracle property test for VimCore::joinLines and joinLineRange.
-//
-// Compares the primitive's effect on (lines, cursor) against Neovim's J/gJ/{n}J/{n}gJ.
-// Any divergence surfaces here at the primitive layer rather than as an
-// optimizer integration mismatch with a long emitted sequence.
-//
-// Known gaps these tests will surface until Neovim's `do_join` is ported in
-// full (Phase 5 of the systematic plan):
-//   - counted-J cursor placement when joining through whitespace-only lines
-//     and trailing-whitespace separators.
-//   - `gJ` cursor lands on last char of original first line, not on the
-//     concatenation point (off-by-one for non-empty first lines).
-//   - Comment-leader stripping under default `formatoptions+=j` (alphabet
-//     excludes `#`, `-`, `*`, `>` for now — re-add once leader rule is ported).
+// Compare the two-line join primitive and counted J/gJ replay against Neovim.
 
 #include <fuzztest/fuzztest.h>
 #include <gtest/gtest.h>
@@ -20,6 +7,7 @@ import std.compat;
 import vf.Types.CursorPos;
 import vf.Types.Lines;
 import vf.tests.Utils.NeovimOracle;
+import vf.tests.Utils.OracleReplay;
 import vf.VimCore.VimEditUtils;
 
 using namespace std;
@@ -32,10 +20,7 @@ namespace {
 // terminators (joinspaces double-space rule), and tabs (no-space-after-tab
 // rule).
 //
-// Intentionally excluded: `#`, `-`, `*`, `>` — characters Neovim's default
-// `formatoptions+=j` treats as comment leaders. Vim strips matching leaders
-// on join; we only implement a narrow `#-after-dash` case. Re-add them once
-// full leader-pattern detection is ported from Neovim `get_leader_len`.
+// NeovimOracle uses an empty 'comments' option to match the interpreter.
 constexpr string_view JOIN_ALPHABET = "abcde  )],;.!?\t";
 
 auto JoinLineDomain(int minLen, int maxLen) {
@@ -61,7 +46,7 @@ struct MultiJoinSpec {
   vector<string> lines;
   int cursorIndex;
   bool addSpace;
-  int extraJoinCount;
+  int joinLineCount;
 };
 
 auto SingleJoinSpecDomain() {
@@ -73,12 +58,11 @@ auto SingleJoinSpecDomain() {
 }
 
 auto MultiJoinSpecDomain() {
-  // 3+ lines (counted joins of 3+ lines); extraJoinCount maps to count in [3,5].
   return fuzztest::StructOf<MultiJoinSpec>(
       JoinLinesDomain(3, 6),
       fuzztest::InRange<int>(0, 200),
       fuzztest::Arbitrary<bool>(),
-      fuzztest::InRange<int>(0, 2));
+      fuzztest::InRange<int>(2, 5));
 }
 
 CursorPos clampCursorAboveLastLine(const Lines& lines, int flatIndex) {
@@ -91,26 +75,6 @@ CursorPos clampCursorAboveLastLine(const Lines& lines, int flatIndex) {
   return pos;
 }
 
-CursorPos clampCursorForMultiJoin(const Lines& lines, int flatIndex, int joinLineCount) {
-  // Need joinLineCount lines starting at cursor.line, i.e. cursor.line + joinLineCount - 1 <= lastLine.
-  int maxLine = lines.lastLine() - (joinLineCount - 1);
-  if (maxLine < 0) maxLine = 0;
-  CursorPos pos = lines.cursorFromFlatIndexClamped(flatIndex);
-  if (pos.line > maxLine) {
-    pos = CursorPos(maxLine,
-                    min(pos.col, max(0, static_cast<int>(lines[maxLine].size()) - 1)));
-  }
-  return pos;
-}
-
-string joinSequence(int joinLineCount, bool addSpace) {
-  // Vim's J/gJ joins 2 lines; {n}J/{n}gJ joins n lines = n-1 join operations.
-  string seq;
-  if (joinLineCount > 2) seq = to_string(joinLineCount);
-  seq += addSpace ? "J" : "gJ";
-  return seq;
-}
-
 class VerifyJoinLines {
  public:
   void SingleJoinMatchesOracle(const SingleJoinSpec& spec) {
@@ -121,7 +85,7 @@ class VerifyJoinLines {
     CursorPos primitivePos = cursor;
     VimCore::joinLineRange(primitiveLines, primitivePos, 2, spec.addSpace);
 
-    string seq = joinSequence(/*joinLineCount=*/2, spec.addSpace);
+    string seq = spec.addSpace ? "J" : "gJ";
     SimulationResult nvim =
         oracle_.simulate(lines, cursor.line, cursor.col, seq);
 
@@ -134,32 +98,10 @@ class VerifyJoinLines {
   }
 
   void MultiJoinMatchesOracle(const MultiJoinSpec& spec) {
-    int joinLineCount = 3 + spec.extraJoinCount;  // 3..5
-    Lines lines(spec.lines);
-    if (lines.lastLine() < joinLineCount - 1) {
-      joinLineCount = lines.lastLine() + 1;
-      if (joinLineCount < 2) return;
-    }
-    CursorPos cursor = clampCursorForMultiJoin(lines, spec.cursorIndex, joinLineCount);
-
-    Lines primitiveLines = lines;
-    CursorPos primitivePos = cursor;
-    if (joinLineCount == 2) {
-      VimCore::joinLineRange(primitiveLines, primitivePos, 2, spec.addSpace);
-    } else {
-      VimCore::joinLineRange(primitiveLines, primitivePos, joinLineCount, spec.addSpace);
-    }
-
-    string seq = joinSequence(joinLineCount, spec.addSpace);
-    SimulationResult nvim =
-        oracle_.simulate(lines, cursor.line, cursor.col, seq);
-
-    SCOPED_TRACE(::testing::Message()
-                 << "join seq='" << seq << "' from " << cursor
-                 << " initial=" << lines);
-    EXPECT_EQ(primitiveLines, nvim.lines);
-    EXPECT_EQ(primitivePos.line, nvim.row);
-    EXPECT_EQ(primitivePos.col, nvim.col);
+    const Lines lines(spec.lines);
+    const CursorPos cursor = lines.cursorFromFlatIndexClamped(spec.cursorIndex % lines.totalPositions());
+    const string seq = to_string(spec.joinLineCount) + (spec.addSpace ? "J" : "gJ");
+    OracleReplay::expectModelMatchesOracle(oracle_, lines, cursor, seq);
   }
 
  private:
@@ -172,4 +114,7 @@ FUZZ_TEST_F(VerifyJoinLines, SingleJoinMatchesOracle)
     .WithDomains(SingleJoinSpecDomain());
 
 FUZZ_TEST_F(VerifyJoinLines, MultiJoinMatchesOracle)
-    .WithDomains(MultiJoinSpecDomain());
+    .WithDomains(MultiJoinSpecDomain())
+    .WithSeeds({MultiJoinSpec{{"a", "b", "cd"}, 0, true, 4}, MultiJoinSpec{{"a", "b", "cd"}, 0, false, 4},
+                MultiJoinSpec{{"a", "b", "cd"}, 3, true, 2}, MultiJoinSpec{{"a", "b", "cd"}, 3, true, 4},
+                MultiJoinSpec{{"a", "b", "cd"}, 3, false, 2}, MultiJoinSpec{{"a", "b", "cd"}, 3, false, 4}});
