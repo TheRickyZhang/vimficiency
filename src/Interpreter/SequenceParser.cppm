@@ -5,6 +5,7 @@ export module vf.Interpreter.SequenceParser;
 
 import std.compat;
 export import vf.Types.Token;
+export import vf.Interpreter.CommandParser;
 
 export {
 
@@ -22,7 +23,10 @@ struct TaggedToken {
   Token token;
   TokenKind kind;
 
-  inline TaggedToken(Token t, TokenKind k) : token(std::move(t)), kind(k) {}
+  std::optional<ParsedOperator> parsedOperator;
+
+  TaggedToken(Token t, TokenKind k, std::optional<ParsedOperator> op = {})
+      : token(std::move(t)), kind(k), parsedOperator(op) {}
 };
 
 enum class SequenceParseErrorKind {

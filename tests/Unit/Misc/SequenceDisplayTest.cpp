@@ -45,6 +45,7 @@ TEST(SequenceDisplayTest, PrettyPrintsTypedTextAndKeyNotation) {
             "f" + string(VF::PrettyText::SPACE) + " l");
   EXPECT_EQ(VF::SequenceDisplay::inlineText("f<lt>l"), "f< l");
   EXPECT_EQ(VF::SequenceDisplay::inlineText("f<Bar>l"), "f| l");
+  EXPECT_EQ(VF::SequenceDisplay::inlineText("2d3T3x"), "2d3T3 x");
   EXPECT_EQ(VF::SequenceDisplay::displayTypedText("a<Bslash>n<Bar>"), "a\\n|");
   EXPECT_EQ(VF::SequenceDisplay::inlineText("r<Tab>"),
             "r" + string(VF::PrettyText::TAB));

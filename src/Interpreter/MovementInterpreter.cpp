@@ -10,9 +10,10 @@ import vf.VimCore.VimCore;
 import vf.VimCore.VimMotionUtils;
 import vf.VimCore.VimOptions;
 import vf.VimCore.Upstream.ScreenMotion;
+import vf.VimCore.Upstream.VimChar;
 import vf.Interpreter.ParserChar;
+import vf.Interpreter.CommandParser;
 import vf.Types.KeyNotation;
-import vf.Keyboard.ToKeys.MovementToKeys;
 
 using namespace std;
 
@@ -24,22 +25,6 @@ struct CharFindState {
   bool forward = true;
   bool till = false;
 };
-
-bool isFindCommand(char c) {
-  return c == 'f' || c == 'F' || c == 't' || c == 'T';
-}
-
-char parseFindTarget(string_view motion) {
-  if (motion[1] == '<') {
-    size_t close = motion.find('>', 1);
-    if (close != string_view::npos) {
-      if (auto parsed = parseDisplayChar(motion.substr(1, close)); parsed.has_value()) {
-        return *parsed;
-      }
-    }
-  }
-  return motion[1];
-}
 
 }  // namespace
 
@@ -69,90 +54,16 @@ std::expected<std::vector<ParsedMovement>, MovementParseError> parseMovements(st
   std::vector<ParsedMovement> result;
   size_t i = 0;
   while (i < sv.size()) {
-    char c = sv[i];
-
-    int cnt = 0;
-    // 0 is a valid digit except for the first one
-    if (isAsciiDigit(c) && c != '0') {
-      constexpr int INT_MAX_VALUE = std::numeric_limits<int>::max();
-      while (i < sv.size() && isAsciiDigit(sv[i])) {
-        int digit = sv[i] - '0';
-        if (cnt > (INT_MAX_VALUE - digit) / 10) {
-          cnt = INT_MAX_VALUE;
-        } else {
-          cnt = cnt * 10 + digit;
-        }
-        i++;
-      }
-
-      if (i >= sv.size()) break;
-      c = sv[i];  // Update c to char after count
-    }
-
-    // f/F/t/T consume one target, including canonical forms like <Space>.
-    // `;` and `,` remain separate motion tokens so replay can preserve Vim's
-    // last-char-find state across intervening movement.
-    if (isFindCommand(c) && i + 1 < sv.size()) {
-      size_t start = i;
-      size_t targetEnd = i + 2;
-      if (sv[i + 1] == '<') {
-        size_t close = sv.find('>', i + 1);
-        if (close != std::string_view::npos) {
-          std::string_view special = sv.substr(i + 1, close - i);
-          if (parseDisplayChar(special).has_value()) {
-            targetEnd = close + 1;
-          }
-        }
-      }
-      i = targetEnd;
-      result.push_back(ParsedMovement{sv.substr(start, i - start), cnt});
-      continue;
-    }
-
-    // f/F/t/T with no following target char is incomplete; reject it here so
-    // the longest-match below can't accept a bare "f" the applier asserts on.
-    if (isFindCommand(c)) {
+    const int count = parseCount(sv, i);
+    if (i == sv.size()) break;
+    const auto motion = readMotion(sv.substr(i), false);
+    if (motion.empty()) {
       return std::unexpected(MovementParseError{
-          .kind = MovementParseErrorKind::UnknownMotion,
-          .offset = i,
-      });
+          sv[i] == '<' ? MovementParseErrorKind::MalformedSpecialKey : MovementParseErrorKind::UnknownMotion,
+          i});
     }
-
-    // Handle <C-_> for special bindings (e.g., <C-_>, <C-d>, <CR>)
-    if (c == '<') {
-      size_t close = sv.find('>', i);
-      if (close != std::string_view::npos) {
-        std::string_view special = sv.substr(i, close - i + 1);
-        if (ALL_MOTIONS.contains(special)) {  // No allocation - transparent comparator
-          result.push_back(ParsedMovement{special, cnt});
-          i = close + 1;
-          continue;
-        }
-        // If not a known motion, fall through to error
-      }
-      return std::unexpected(MovementParseError{
-          .kind = MovementParseErrorKind::MalformedSpecialKey,
-          .offset = i,
-      });
-    }
-
-    // Standard longest-match for other motions
-    bool matched = false;
-    for (size_t len = std::min(sv.size() - i, size_t{4}); len > 0; --len) {
-      std::string_view candidate = sv.substr(i, len);
-      if (ALL_MOTIONS.contains(candidate)) {  // No allocation - transparent comparator
-        result.push_back({candidate, cnt});
-        i += len;
-        matched = true;
-        break;
-      }
-    }
-    if (!matched) {
-      return std::unexpected(MovementParseError{
-          .kind = MovementParseErrorKind::UnknownMotion,
-          .offset = i,
-      });
-    }
+    result.emplace_back(motion, count);
+    i += motion.size();
   }
   return result;
 }
@@ -283,36 +194,26 @@ static void applyParsedMovementWithState(CursorPos& pos,
   } else if (motion == ")") {
     for(int i = 0; i < count; i++) VimCore::motionSentenceNext(pos, lines);
   }
-  // f/F/t/T motions.
-  else if (motion.size() >= 2 && isFindCommand(motion[0])) {
-    char cmd = motion[0];
-    char target = parseFindTarget(motion);
-    bool forward = (cmd == 'f' || cmd == 't');
-    bool till = (cmd == 't' || cmd == 'T');
-    const string &line = lines[pos.line];
-    
-    int newCol = VimCore::findCharInLine(target, line, pos.col, forward, till,
-                                         count, /*repeat=*/false);
-    if (newCol >= 0) {
-      pos.setCol(newCol);
+  else if ((motion.size() >= 2 && isFindCommand(motion.front())) || motion == ";" || motion == ",") {
+    const bool repeat = motion == ";" || motion == ",";
+    if (!repeat) {
+      const char cmd = motion.front();
+      const auto target = parseDisplayChar(motion.substr(1));
+      if (!target) return;
+      charFind = CharFindState{
+          .valid = true,
+          .target = *target,
+          .forward = cmd == 'f' || cmd == 't',
+          .till = cmd == 't' || cmd == 'T',
+      };
     }
-    charFind = CharFindState{
-        .valid = true,
-        .target = target,
-        .forward = forward,
-        .till = till,
-    };
-  }
-  // Repeat the previous f/F/t/T motion.
-  else if (motion == ";" || motion == ",") {
     if (!charFind.valid) return;
-    bool repeatForward = motion == ";" ? charFind.forward : !charFind.forward;
+    const bool forward = motion == "," ? !charFind.forward : charFind.forward;
     const string& line = lines[pos.line];
-    int newCol = VimCore::findCharInLine(
-        charFind.target, line, pos.col, repeatForward, charFind.till,
-        count, /*repeat=*/true);
+    const int newCol = VimCore::findCharInLine(
+        charFind.target, line, pos.col, forward, charFind.till, count, repeat);
     if (newCol >= 0) {
-      pos.setCol(newCol);
+      pos.setCol(VimChar::head(line, newCol));
     }
   }
   // Jumps (rely on navContext)

@@ -36,7 +36,7 @@ namespace VimCore {
 // change operator: collapse to one autoindented line and drop into insert.
 //
 // Callers:
-//   - cc/S: firstLine == lastLine == pos.line, sourceLine == lines[pos.line]
+//   - cc/S: the counted lines starting at pos.line, sourceLine == lines[pos.line]
 //   - cj:   firstLine == pos.line, lastLine == pos.line + count, sourceLine == lines[pos.line]
 //   - ck:   firstLine == pos.line - count, lastLine == pos.line, sourceLine == lines[firstLine]
 //

@@ -8,6 +8,7 @@ import std.compat;
 import vf.Interpreter.EditHash;
 import vf.Interpreter.ParserChar;
 import vf.Interpreter.MovementInterpreter;
+import vf.VimCore.Upstream.VimChar;
 import vf.VimCore.CharMask;
 import vf.VimCore.VimCore;
 import vf.VimCore.VimEditUtils;
@@ -24,6 +25,8 @@ namespace Edit {
 
 string formatEditParseError(const EditParseError& error) {
   switch (error.kind) {
+    case EditParseErrorKind::InvalidOperatorOperand:
+      return "invalid operator operand at offset " + to_string(error.offset);
     case EditParseErrorKind::MalformedSpecialKey:
       return "Malformed special key at byte offset " + to_string(error.offset);
   }
@@ -144,14 +147,14 @@ bool updatesDotRepeat(Mode mode, string_view e) {
 }
 
 bool isFindOperator(string_view edit) {
-  return edit.size() >= 2 && (edit[0] == 'c' || edit[0] == 'd') &&
-         string_view("fFtT").contains(edit[1]);
+  return edit.size() >= 2 && (edit[0] == 'c' || edit[0] == 'd') && isFindCommand(edit[1]);
 }
 
 bool isValidNormalEditOnEmptyLine(string_view e) {
   switch (hash(e)) {
     case hash("i"): case hash("a"): case hash("I"): case hash("A"):
     case hash("o"): case hash("O"): case hash("dd"): case hash("cc"): case hash("S"):
+    case hash("c$"): case hash("C"): case hash("d$"): case hash("D"):
     case hash("J"): case hash("gJ"):
     // Char-delete operators on empty line: Vim no-ops, doesn't beep.
     case hash("x"): case hash("X"):
@@ -199,11 +202,6 @@ bool isValidNormalEditOnEmptyLine(string_view e) {
   }
 }
 
-optional<DotRepeat> dotRepeatFor(Mode mode, const ParsedEdit& edit) {
-  if (!updatesDotRepeat(mode, edit.edit)) return nullopt;
-  return DotRepeat{string(edit.edit), edit.rawCount()};
-}
-
 // -----------------------------------------------------------------------------
 // Shared d/c operator helpers - compute range and delete with given mode
 // These ensure d and c operators have identical range computation.
@@ -231,6 +229,11 @@ void deleteToWordEnd(Lines& lines, CursorPos& pos, int count, bool big, Mode mod
               VimCore::WordOperatorTarget::DeleteToWordEnd, r, pos, lines);
     VimCore::deleteResolvedRangeAndUpdatePos(lines, resolved, pos, mode);
   }
+}
+
+// A counted dd, cc or $ needs at least one line below to extend its range.
+int countedLines(int requested, int available) {
+  return requested > 1 && available == 1 ? 0 : min(requested, available);
 }
 
 // dw/dW: delete to next word start (exclusive motion, special line-crossing rule)
@@ -319,7 +322,8 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
   // Lines invariant: buffer always has at least one line (minimum: {""})
   assert(!lines.empty());
 
-  string_view e = edit.edit;
+  string storage;
+  const string_view e = edit.base(storage);
   int count = edit.effectiveCount();
   size_t h = hash(e);
 
@@ -344,11 +348,9 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
   optional<DotRepeat> stagedDot;
   Lines preLines;
   CursorPos prePos = pos;
-  if (lastEdit) {
-    stagedDot = dotRepeatFor(mode, edit);
-    if (stagedDot) {
-      preLines = lines;
-    }
+  if (lastEdit && updatesDotRepeat(mode, e)) {
+    stagedDot = DotRepeat{string(e), edit.rawCount()};
+    preLines = lines;
   }
   struct DotCommitGuard {
     DotRepeat* slot;
@@ -396,7 +398,7 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
     const bool till = e[1] == 't' || e[1] == 'T';
     const int col = VimCore::findCharInLine(*target, line, pos.col, forward, till, count, false);
     if (col < 0) return;
-    const CharRange range = forward ? CharRange{pos, {pos.line, col + 1}}
+    const CharRange range = forward ? CharRange{pos, {pos.line, VimChar::next(line, col)}}
                                     : CharRange{{pos.line, col}, pos};
     if (e.front() == 'c') mode = Mode::Insert;
     VimCore::deleteRangeAndUpdatePos(lines, range, pos, mode);
@@ -524,12 +526,8 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
       }
 
       case hash("dd"):
-        // Vim's rule: `Ndd` with N >= 2 requires the cursor to NOT be at the
-        // last line (needs N-1 lines below). If insufficient, no-op (beep).
-        // For N == 1 (plain `dd`), always delete the cursor line.
-        if (count >= 2 && pos.line >= n - 1) return;
-        count = std::min(count, n - pos.line);
-        if (count <= 0) return;
+        count = countedLines(count, n - pos.line);
+        if (count == 0) return;
         lines.erase(lines.begin() + pos.line, lines.begin() + pos.line + count);
         // Maintain invariant: buffer always has at least one line
         if (lines.empty()) {
@@ -549,9 +547,13 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
         }
         return;
 
-      case hash("cc"): case hash("S"):
-        VimCore::linewiseChangeWithAutoindent(lines, pos, mode, pos.line, pos.line, lines[pos.line], options);
+      case hash("cc"): case hash("S"): {
+        count = countedLines(count, n - pos.line);
+        if (count == 0) return;
+        const int last = pos.line + count - 1;
+        VimCore::linewiseChangeWithAutoindent(lines, pos, mode, pos.line, last, lines[pos.line], options);
         return;
+      }
 
       case hash("o"): case hash("O"): {
         const int autoindentLen = e == "o" ? VimCore::openLineBelow(lines, pos, options)
@@ -860,36 +862,15 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
 
       case hash("C"):
       case hash("c$"):
-        if (pos.line + count > n) {
-          assert(false && "c$ requires more lines than available");
-        }
-        {
-          int endLine = pos.line + count - 1;
-          CharRange r(pos, CursorPos(endLine, lines.getSize(endLine)));
-          if (r.isEmpty()) return;
-          VimCore::deleteRangeAndUpdatePos(lines, r, pos, Mode::Insert);
-          mode = Mode::Insert;
-        }
-        return;
-
       case hash("D"):
-      case hash("d$"):
-        // {count}D / {count}d$ spans `count` lines including the cursor line
-        // (`:help D`): endLine = pos.line + count - 1. Contrast with {count}dj
-        // / {count}dk above, where count is the number of *additional* lines
-        // below/above the cursor: endLine = pos.line + count + 1 (exclusive).
-        // Same arithmetic shape, opposite count semantics — Vim disagrees with
-        // itself across these operators; the asserts above each site state the
-        // precondition each one assumes.
-        if (pos.line + count > n) {
-          assert(false && "d$ requires more lines than available");
-        }
-        {
-          int endLine = pos.line + count - 1;
-          CharRange r(pos, CursorPos(endLine, lines.getSize(endLine)));
-          VimCore::deleteRangeAndUpdatePos(lines, r, pos);
-        }
+      case hash("d$"): {
+        count = countedLines(count, n - pos.line);
+        if (count == 0) return;
+        const int last = pos.line + count - 1;
+        if (e == "C" || e == "c$") mode = Mode::Insert;
+        VimCore::deleteRangeAndUpdatePos(lines, {pos, {last, lines.getSize(last)}}, pos, mode);
         return;
+      }
 
       // --- Paragraph motions ---
       // Both } and { are exclusive motions resolved to characterwise or linewise.
@@ -1345,52 +1326,15 @@ expected<vector<ParsedEdit>, EditParseError> parseEdits(string_view sv) {
 
     // Operators that take motions: d, c
     if (c == 'd' || c == 'c') {
-      int innerCount = 0;
-      if (auto command = parseInfixCountedWordObject(sv, i, innerCount); !command.empty()) {
-        int outerCount = max(1, cnt);
-        constexpr int maxCount = numeric_limits<int>::max();
-        result.emplace_back(command, outerCount > maxCount / innerCount ? maxCount : outerCount * innerCount);
+      const size_t start = i;
+      if (auto op = parseOperator(sv, i, cnt)) {
+        result.emplace_back(sv.substr(start, i - start), *op);
         continue;
       }
-      if (isFindOperator(sv.substr(i)) && i + 2 < sv.size()) {
-        const size_t length = 2 + firstKey(sv.substr(i + 2)).size();
-        result.emplace_back(sv.substr(i, length), cnt);
-        i += length;
-        continue;
-      }
-      // Check for doubled operator (dd, cc)
-      if (i + 1 < sv.size() && sv[i + 1] == c) {
-        result.push_back(ParsedEdit{sv.substr(i, 2), cnt});
-        i += 2;
-        continue;
-      }
-
-      // Check for text objects: d/c + i/a + object
-      if (i + 2 < sv.size() && (sv[i + 1] == 'i' || sv[i + 1] == 'a')) {
-        result.push_back(ParsedEdit{sv.substr(i, 3), cnt});
-        i += 3;
-        continue;
-      }
-
-      // Check for operator + motion (dw, de, db, dge, etc.)
       if (i + 1 < sv.size()) {
-        char next = sv[i + 1];
-        // g-prefix motions: dge, dgE
-        if (next == 'g' && i + 2 < sv.size()) {
-          result.push_back(ParsedEdit{sv.substr(i, 3), cnt});
-          i += 3;
-          continue;
-        }
-        // Simple motions: dw, de, db, d0, d$, etc.
-        result.push_back(ParsedEdit{sv.substr(i, 2), cnt});
-        i += 2;
-        continue;
+        return unexpected(EditParseError{EditParseErrorKind::InvalidOperatorOperand, i + 1});
       }
-
-      // Fallback: just the operator character
-      result.push_back(ParsedEdit{sv.substr(i, 1), cnt});
-      i++;
-      continue;
+      // A bare operator token also occurs when replaying a Visual selection.
     }
 
     // g-prefix commands: ge, gE, gJ

@@ -41,6 +41,7 @@ struct CharFindRepeatSpec {
   char command;
   char target;
   vector<int> repeatCounts;  // Positive for ';', negative for ','.
+  bool composeTarget = false;
 };
 
 struct EditCommandSpec {
@@ -120,7 +121,8 @@ auto CharFindRepeatSpecDomain() {
       fuzztest::ElementOf<char>({'f', 'F', 't', 'T'}),
       FindTargetDomain(),
       fuzztest::VectorOf(fuzztest::OneOf(fuzztest::InRange(-4, -1), fuzztest::InRange(1, 4)))
-          .WithMaxSize(4));
+          .WithMaxSize(4),
+      fuzztest::Arbitrary<bool>());
 }
 
 auto EditCommandSpecDomain() {
@@ -163,14 +165,20 @@ class InterpreterMatchesOracle {
   }
 
   void CharFindRepeatState(const CharFindRepeatSpec& spec) {
-    Lines lines{spec.line};
-    CursorPos cursor(0, spec.cursorIndex % lines[0].effectiveSize());
+    const int start = spec.cursorIndex % spec.line.size();
+    string line;
+    int startCol = 0;
+    for (int i = 0; i < ssize(spec.line); ++i) {
+      if (i == start) startCol = static_cast<int>(line.size());
+      line += spec.line[i];
+      if (spec.composeTarget && spec.line[i] == spec.target) line += "\u0301";
+    }
 
     vector<string> tokens{string{spec.command, spec.target}};
     for (int count : spec.repeatCounts) {
       tokens.push_back(optionalCount(abs(count)) + (count > 0 ? ";" : ","));
     }
-    expectMovementModelMatchesOracle(lines, cursor, tokens);
+    expectMovementModelMatchesOracle(Lines{line}, {0, startCol}, tokens);
   }
 
   void EditCommands(const EditCommandSpec& spec) {
@@ -347,7 +355,9 @@ FUZZ_TEST_F(InterpreterMatchesOracle, CharFindRepeatState)
                 CharFindRepeatSpec{"ababab", 0, 't', 'b', {3}},
                 CharFindRepeatSpec{"bababa", 5, 'T', 'b', {1}},
                 CharFindRepeatSpec{"bababa", 5, 'T', 'b', {2}},
-                CharFindRepeatSpec{"bababa", 5, 'T', 'b', {3}}});
+                CharFindRepeatSpec{"bababa", 5, 'T', 'b', {3}},
+                CharFindRepeatSpec{"ba", 1, 'T', 'b', {}, true},
+                CharFindRepeatSpec{"bababa", 5, 'T', 'b', {2, -1}, true}});
 
 FUZZ_TEST_F(InterpreterMatchesOracle, EditCommands)
     .WithDomains(EditCommandSpecDomain());
