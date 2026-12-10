@@ -7,8 +7,10 @@
 #include <gtest/gtest.h>
 
 import std.compat;
+import vf.Keyboard.Config;
 import vf.Optimizer.DiffPlanner.DiffState;
 import vf.Optimizer.DiffPlanner.MyersDiff;
+import vf.Optimizer.DiffPlanner.VimDiff;
 import vf.tests.Property.PropertyDomains;
 import vf.Types.Lines;
 
@@ -101,7 +103,7 @@ void RoundTripAndStructureAcrossBufferStyles(
   }
 }
 
-Lines applySequentially(vector<DiffState> diffs, const Lines& initialLines) {
+Lines applySequentially(const vector<DiffState>& diffs, const Lines& initialLines) {
   Lines current = initialLines;
   OriginalDiffMapper mapper;
 
@@ -135,6 +137,21 @@ void SequentialApplicationMatchesBatchApplication(
       << "\ndiffs: " << diffs.size();
 }
 
+void VimDiffRemapsAcrossLineBreak(const string& first, const string& second,
+                                  const string& tail, bool join) {
+  const string kept = "the unchanged middle line separates the two edits";
+  Lines initial{first + second, kept, tail + "x"};
+  Lines goal{first, second, kept, tail + "y"};
+  if (join) swap(initial, goal);
+
+  static const Config config = Config::uniform();
+  const auto diffs = VimDiff::calculate(initial, goal, config).diffs;
+  SCOPED_TRACE(::testing::Message() << initial << " -> " << goal);
+  ASSERT_GE(diffs.size(), 2u);
+  ASSERT_EQ(MyersDiff::applyAllDiffState(diffs, initial), goal);
+  EXPECT_EQ(applySequentially(diffs, initial), goal);
+}
+
 }  // namespace
 
 FUZZ_TEST(DiffStateGeneratedPropertyTest, RoundTripAndStructureAcrossBufferStyles)
@@ -142,3 +159,8 @@ FUZZ_TEST(DiffStateGeneratedPropertyTest, RoundTripAndStructureAcrossBufferStyle
 
 FUZZ_TEST(DiffStateGeneratedPropertyTest, SequentialApplicationMatchesBatchApplication)
     .WithDomains(DiffCaseSpecDomain());
+
+FUZZ_TEST(DiffStateGeneratedPropertyTest, VimDiffRemapsAcrossLineBreak)
+    .WithDomains(PropertyDomains::LineTextDomain(0, 8), PropertyDomains::LineTextDomain(0, 8),
+                 PropertyDomains::LineTextDomain(0, 8), fuzztest::Arbitrary<bool>())
+    .WithSeeds({{"left", "right", "tail", false}, {"left", "right", "tail", true}});

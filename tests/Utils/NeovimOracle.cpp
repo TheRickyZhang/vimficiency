@@ -373,6 +373,7 @@ local lines, start_row, start_col, chunks, separate, scroll_amount, indent_optio
 local buf = vim.api.nvim_create_buf(false, true)
 vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 vim.api.nvim_set_current_buf(buf)
+vim.fn.setcharsearch({char = ''})
 if indent_options ~= '' then vim.cmd('setlocal ' .. indent_options) end
 -- scroll_amount < 0 means "leave 'scroll' at nvim's default"; only the
 -- specialized scroll-motion path passes a value. Clamp to [1, height] so

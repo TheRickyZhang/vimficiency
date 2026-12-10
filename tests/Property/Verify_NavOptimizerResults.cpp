@@ -40,7 +40,7 @@ struct EmbeddedMotionSpec {
   int subBufferStartLine;
   int subLineCount;
   int subStartIndex;
-  int subEndIndex;
+  int subEndOffset;
 };
 
 auto EmbeddedMotionSpecDomain() {
@@ -83,8 +83,11 @@ private:
 
     test.subBuffer =
         test.fullBuffer.getLineRange(test.subBufferStartLine, endLine + 1);
-    test.subStart = test.subBuffer.cursorFromFlatIndexClamped(spec.subStartIndex);
-    test.subEnd = test.subBuffer.cursorFromFlatIndexClamped(spec.subEndIndex);
+    const int positions = test.subBuffer.totalPositions();
+    const int startIndex = spec.subStartIndex % positions;
+    const int offset = positions > 1 ? 1 + spec.subEndOffset % (positions - 1) : 0;
+    test.subStart = test.subBuffer.cursorFromFlatIndexClamped(startIndex);
+    test.subEnd = test.subBuffer.cursorFromFlatIndexClamped((startIndex + offset) % positions);
     test.fullStart = CursorPos(test.subBufferStartLine + test.subStart.line,
                                test.subStart.col);
 
@@ -100,7 +103,7 @@ private:
     out << "rawSubBufferStartLine=" << spec.subBufferStartLine
         << " rawSubLineCount=" << spec.subLineCount
         << " rawSubStartIndex=" << spec.subStartIndex
-        << " rawSubEndIndex=" << spec.subEndIndex;
+        << " rawSubEndOffset=" << spec.subEndOffset;
     return out.str();
   }
 
@@ -132,8 +135,7 @@ private:
     EXPECT_EQ(ourEnd, test.subEnd)
         << "NavOptimizer result did not reach requested goal";
 
-    CursorPos expectedFullEnd(test.subBufferStartLine + ourEnd.line,
-                              ourEnd.col);
+    CursorPos expectedFullEnd(test.subBufferStartLine + test.subEnd.line, test.subEnd.col);
     OracleReplay::expectMatchesOracle(oracle_, test.fullBuffer, test.fullStart,
                                       seq.str(), test.fullBuffer,
                                       expectedFullEnd);
@@ -143,4 +145,6 @@ private:
 } // namespace
 
 FUZZ_TEST_F(NavOptimizerGeneratedPropertyTest, SubBufferMotionCorrectness)
-    .WithDomains(EmbeddedMotionSpecDomain());
+    .WithDomains(EmbeddedMotionSpecDomain())
+    .WithSeeds({EmbeddedMotionSpec{{"above", "abc", "below"}, 1, 1, 0, 1},
+                EmbeddedMotionSpec{{"above", "abc", "below"}, 1, 1, 2, 0}});
