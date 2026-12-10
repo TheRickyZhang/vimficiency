@@ -7,6 +7,13 @@ import vf.tests.Utils.OracleReplay;
 
 using namespace std;
 
+TEST(NeovimOracleTest, CharFindStateIsLocalToEachReplay) {
+  NeovimOracle oracle;
+  const Lines lines{"ababab"};
+  EXPECT_EQ(oracle.simulateTokens(lines, 0, 0, {"fb", ";"}).col, 3);
+  EXPECT_EQ(oracle.simulateTokens(lines, 0, 0, {";"}).col, 0);
+}
+
 TEST(EditReplayTest, WordObjectsMultiplyOperatorAndObjectCounts) {
   const auto edits = Edit::parseEdits("2dawd2aw2d2awx");
   ASSERT_TRUE(edits);

@@ -12,6 +12,24 @@ namespace {
 
 class TransformFrontierLandingPropertyTest {
  public:
+  void InnerBracketDeleteFromOpeningDelimiter(const string& body, const string& delimiters) {
+    const Lines before{"pre "s + delimiters.front() + body + delimiters.back() + " post"};
+    const CursorPos start(0, 4), begin(0, 5), end(0, 5 + static_cast<int>(body.size()));
+    const DiffState diff(begin, end, body, "", TransformBoundary(before, begin, end));
+    const string command = "di"s + delimiters.front();
+    const Lines expected{"pre "s + delimiters + " post"};
+    const auto replay = oracle_.simulate(before, start.line, start.col, command);
+    ASSERT_EQ(replay.lines, expected) << command;
+    ASSERT_EQ(replay.mode, Mode::Normal);
+
+    const auto suggestions = collectTransformEdits(
+        TransformFrontierQuery{FrontierQuery{.lines = before, .cursor = start}, diff},
+        config_, bank_);
+    const auto it = ranges::find(suggestions, command, &Suggestion::token);
+    ASSERT_NE(it, suggestions.end()) << command << " on " << before;
+    EXPECT_EQ(it->landingPos.pos(), Pos(replay.row, replay.col));
+  }
+
   void DeletionSuggestionsReplay(const string& prefix, const string& body, const string& suffix,
                                  const string& delimiters, bool around, int cursorCol,
                                  const string& previousLine) {
@@ -41,6 +59,11 @@ class TransformFrontierLandingPropertyTest {
 };
 
 }  // namespace
+
+FUZZ_TEST_F(TransformFrontierLandingPropertyTest, InnerBracketDeleteFromOpeningDelimiter)
+    .WithDomains(fuzztest::StringOf(fuzztest::LowerChar()).WithMinSize(1).WithMaxSize(12),
+                 fuzztest::ElementOf<string>({"()", "[]", "{}", "<>"}))
+    .WithSeeds({{"word", "()"}, {"word", "[]"}, {"word", "{}"}, {"word", "<>"}});
 
 FUZZ_TEST_F(TransformFrontierLandingPropertyTest, DeletionSuggestionsReplay)
     .WithDomains(PropertyDomains::LineTextDomain(0, 6), PropertyDomains::LineTextDomain(1, 8),

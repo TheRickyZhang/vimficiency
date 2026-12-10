@@ -52,7 +52,7 @@ public:
                             const std::string &keys, std::string_view indentOptions = {},
                             bool observeBeforeEscape = false);
 
-  // Simulate parsed Normal-mode tokens separately in one Neovim buffer.
+  // Simulate Normal-mode tokens as separate user actions in one Neovim buffer.
   SimulationResult simulateTokens(const Lines &lines,
                                   int startRow,
                                   int startCol,
