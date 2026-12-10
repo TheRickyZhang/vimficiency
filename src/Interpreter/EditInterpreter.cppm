@@ -25,11 +25,11 @@ public:
 
   inline ParsedEdit(std::string_view e, int c = 0) : count(c), edit(e) {}
 
-  ParsedEdit(std::string_view spelling, ParsedOperator op)
+  inline ParsedEdit(std::string_view spelling, ParsedOperator op)
       : count(op.count), operandOffset(op.operandOffset),
         edit(spelling.substr(spelling.size() - op.length)) {}
 
-  std::string_view base(std::string& storage) const {
+  inline std::string_view base(std::string& storage) const {
     if (operandOffset == 1) return edit;
     storage = edit.front();
     storage += edit.substr(operandOffset);

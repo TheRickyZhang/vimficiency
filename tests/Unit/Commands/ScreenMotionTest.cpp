@@ -70,6 +70,24 @@ TEST(ScreenMotion, UnequalGuttersPreserveNegativeDesiredColumn) {
   EXPECT_EQ(down->pos.col, 9);
 }
 
+TEST(ScreenMotion, TabLandingsAtAndPastTheScreenRowMidpointMatchNeovim) {
+  NeovimOracle oracle;
+  const std::string row(12, 'x');
+  const std::string options = "columns=12 wrap nonumber norelativenumber signcolumn=no foldcolumn=0 "
+                              "nolist nobreakindent showbreak= nolinebreak tabstop=12";
+  for (const Lines& lines : {Lines{row, "aa\tz"}, Lines{row + "aa\tz"}}) {
+    const VimCore::ScreenLines screen(lines, {true, 12, 12, 12});
+    for (const int col : {6, 7}) {
+      SCOPED_TRACE(::testing::Message() << "lines=" << lines << " col=" << col);
+      const Pos origin(0, col);
+      const auto result = screen.motion(origin, screen.cursorDisplayCol(origin), 1);
+      ASSERT_TRUE(result);
+      const auto observed = oracle.simulate(lines, 0, col, "gj", options);
+      EXPECT_EQ(result->pos, Pos(observed.row, observed.col));
+    }
+  }
+}
+
 TEST(ScreenMotion, CountsAtBufferEndsAndRepresentability) {
   const Lines lines{"ab", "cd"};
   for (bool wrap : {false, true}) {

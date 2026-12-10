@@ -25,7 +25,7 @@ struct TaggedToken {
 
   std::optional<ParsedOperator> parsedOperator;
 
-  TaggedToken(Token t, TokenKind k, std::optional<ParsedOperator> op = {})
+  inline TaggedToken(Token t, TokenKind k, std::optional<ParsedOperator> op = {})
       : token(std::move(t)), kind(k), parsedOperator(op) {}
 };
 
