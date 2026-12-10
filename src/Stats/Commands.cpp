@@ -1,6 +1,7 @@
 module vf.Stats.Commands;
 
 import std.compat;
+import vf.Interpreter.ParserChar;
 import vf.Interpreter.SequenceDisplay;
 import vf.Interpreter.SequenceParser;
 import vf.Types.KeyNotation;
@@ -43,26 +44,17 @@ constexpr array<pair<string_view, string_view>, 4> POSITIONS = {{
 }};
 constexpr string_view SAME_LINE = " (same line)";
 
-// A count starts at 1-9: `0` is a motion.
-size_t countDigits(string_view text) {
-  if (text.starts_with('0')) return 0;
-  size_t i = 0;
-  while (i < text.size() && text[i] >= '0' && text[i] <= '9') i++;
-  return i;
-}
-
-// The count `text` starts with, removed from it; 0 when there is none.
 int takeCount(string_view& text) {
-  const size_t digits = countDigits(text);
-  int count = 0;
-  from_chars(text.data(), text.data() + digits, count);
+  size_t digits = 0;
+  const int count = parseCount(text, digits);
   text.remove_prefix(digits);
   return count;
 }
 
 // fa, Fb, 2tc, re → f_, F_, 2t_, r_: the target character is arbitrary.
 string collapseTarget(string_view token) {
-  const size_t i = countDigits(token);
+  size_t i = 0;
+  parseCount(token, i);
   if (i < token.size() && string_view("fFtTrR").contains(token[i])) {
     const string_view target = token.substr(i + 1);
     if (target.size() == 1 || (target.size() > 2 && target.front() == '<' && target.back() == '>')) {
@@ -108,7 +100,7 @@ Family commandFamily(string_view command) {
   if (command.size() > 1 && string_view("dcy").contains(command[0])) {
     op = command.substr(0, 1);
     command.remove_prefix(1);
-    if (const int inner = takeCount(command)) out.count = max(out.count, 1) * inner;
+    out.count = operatorCount(out.count, takeCount(command));
   }
   string_view motion = command;
   if (op == "c" && motion == "e") motion = "w";

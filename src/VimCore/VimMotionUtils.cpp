@@ -368,7 +368,9 @@ int findCharInLine(char target, string_view line, int startCol,
     if (matches(i)) {
       seen++;
       if (seen == count) {
-        return till ? stepFindCol(line, i, !forward) : i;
+        if (!till) return i;
+        // Backward T stops after the matched byte, before any composing marks.
+        return forward ? VimChar::previous(line, i) : i + 1;
       }
     }
   }

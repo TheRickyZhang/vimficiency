@@ -184,6 +184,7 @@ TEST(StatsCommands, TwinsShareARowPerCountBucket) {
 
 TEST(StatsCommands, AnOperatorCountMultipliesTheCommandCount) {
   EXPECT_EQ(rowTexts({"d3w", "2d3b", "y2j"}), (vector<string>{"dw|db ×2–3", "dw|db ×4–6", "yj|yk ×2–3"}));
+  EXPECT_EQ(countsOf({"2d3wx"}).commands, (map<string, int>{{"2d3w", 1}, {"x", 1}}));
 }
 
 TEST(StatsCommands, ZeroIsAMotionNotACount) {

@@ -181,6 +181,7 @@ if(VIMF_WASM)
     src/Boundary/BoundaryContext.cpp
     src/Boundary/TransformBoundary.cpp
     src/Effort/RunningEffort.cpp
+    src/Interpreter/CommandParser.cpp
     src/Interpreter/SequenceParser.cpp
     src/Interpreter/SequenceStream.cpp
     src/Keyboard/Config.cpp
@@ -204,6 +205,7 @@ if(VIMF_WASM)
     src/Boundary/TransformBoundary.cppm
     src/Effort/RunningEffort.cppm
     src/Interpreter/ParserChar.cppm
+    src/Interpreter/CommandParser.cppm
     src/Interpreter/SequenceParser.cppm
     src/Keyboard/Config.cppm
     src/Keyboard/Finger.cppm

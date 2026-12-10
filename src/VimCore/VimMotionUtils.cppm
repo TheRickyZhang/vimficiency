@@ -84,7 +84,7 @@ CurrentWordResult currentWord(CursorPos cursor, const Lines& lines,
 // Character Find Motions (f/F/t/T)
 // =============================================================================
 
-// Returns destination column, or -1 if target not found
+// Returns the motion's byte endpoint (possibly inside a cluster for T), or -1 on failure.
 // forward: true for f/t, false for F/T
 // till: true for t/T (stop one short), false for f/F (land on target)
 int findCharInLine(char target, std::string_view line, int startCol,
