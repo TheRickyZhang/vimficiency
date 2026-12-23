@@ -23,6 +23,7 @@ A short talk on why Vimficiency exists and how it finds more efficient ways to m
 
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [First run](#first-run)
 - [Usage](#usage)
 - [Documentation](#documentation)
 - [How it works](#how-it-works)
@@ -40,6 +41,8 @@ A short talk on why Vimficiency exists and how it finds more efficient ways to m
   when installing from an untagged commit, the install step builds from
   source and needs a C++23 compiler with the standard library module (GCC 16+
   or Clang 19+ with libc++), CMake 4.3+ and Ninja.
+- Apple Clang cannot build from source. On macOS, install Homebrew GCC and
+  start Neovim with `CC=gcc-16 CXX=g++-16` set before the first install.
 
 ## Installation
 
@@ -54,6 +57,9 @@ below pins the latest release so you get the prebuilt; drop the pin to follow
 First install takes a few seconds for the download, or a few minutes when it
 builds from source.
 
+Every snippet calls a bare `setup()`, which leaves Watch, Suggest and keymaps
+off. [First run](#first-run) covers checking the install and turning them on.
+
 ### lazy.nvim
 
 ```lua
@@ -61,6 +67,7 @@ builds from source.
   "TheRickyZhang/vimficiency",
   version = "*",
   build = "./scripts/install.sh",
+  lazy = false,
   config = function()
     require("vimficiency").setup()
   end,
@@ -109,15 +116,38 @@ cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DVIMF_DEBUG=OFF
 cmake --build build -j --target vimficiency vimfy_journal
 ```
 
-Then either place the plugin on your `runtimepath` or point at the library
-explicitly:
+Then put the checkout on your `runtimepath` and call
+`require("vimficiency").setup()` from your config.
+
+The library is loaded from `build/` in the checkout. If you built it somewhere
+else, point at it; the checkout still has to be on `runtimepath`:
 
 ```bash
-export VIMFICIENCY_LIB_PATH=/path/to/vimficiency/build/libvimficiency.so   # .dylib on macOS
+export VIMFICIENCY_LIB_PATH=/path/to/build/libvimficiency.so   # .dylib on macOS
 ```
 
-For a full setup with configuration and keymaps, see
-[`examples/config.lua`](examples/config.lua).
+## First run
+
+Run `:checkhealth vimficiency`. It reports whether this Neovim has `CmdAtom`,
+whether the native library and journal scorer loaded, and whether `setup()` ran.
+
+A bare `setup()` is enough for Recall and Mark. It leaves these off:
+
+- **Watch:** `:Vimfy watch` raises an error until `setup()` gets a `watch` table.
+- **Suggest:** nothing fires until you run `:Vimfy suggest on` or give
+  `auto_suggest` a trigger.
+- **Keymaps:** none are defined.
+
+```lua
+require("vimficiency").setup({
+  watch = { idle = { ms = 3000 }, cooldown_ms = 5000 },
+  auto_suggest = { idle = { ms = 3000, window = "3s" } },
+})
+```
+
+[`examples/config.lua`](examples/config.lua) is a complete lazy.nvim spec with
+the options laid out, Watch enabled and a set of `<leader>v` keymaps. Use it in
+place of the install snippet to start from a full setup.
 
 ## Usage
 
@@ -128,13 +158,20 @@ vimficiency organizes work around **sessions** — captures of (start state, key
 | **Manual start**  | **Mark** — `:Vimfy start a` … `:Vimfy finish a` | **Watch** — `:Vimfy watch a`            |
 | **Auto start**    | **Recall** — `:Vimfy recall 6` / `recall 3s` | **Suggest** — fires while you edit      |
 
+Mark and Recall work as soon as `setup()` has run. Watch and Suggest need the
+configuration in [First run](#first-run).
+
 Recall is always on, so the lowest-friction entry point is:
 
 ```vim
 " ... edit something ...
-:Vimfy recall 6     " analyze the last 6 keystrokes (or 'recall 3s' for time)
-:Vimfy view 6       " animate the suggested sequence
+:Vimfy recall 6     " analyze the last 6 command atoms (or 'recall 3s' for time)
+:Vimfy view @       " animate the suggested sequence for that session
 ```
+
+A command atom is one complete action: `w`, `dw` and `itext<Esc>` each count as
+one. `@` is the last finished session, which stays put while recall windows
+like `6` move as you keep typing.
 
 For the full set of commands, saved sessions and pins, configuration, and the effort model, see the user guide.
 
