@@ -1,11 +1,14 @@
 // Property: for generated before/after buffers, CompositionOptimizer top results
 // must replay in Neovim from the generated initial cursor to the exact generated
-// goal buffer and goal cursor.
+// goal buffer and goal cursor, and the cheapest must cost no more than retyping
+// the changed lines.
 
 #include <fuzztest/fuzztest.h>
+#include <gtest/gtest.h>
 
 import std.compat;
 import vf.Keyboard.Config;
+import vf.Optimizer.BuildTypedCommands;
 import vf.Optimizer.CompositionOptimizer.CompositionOptimizer;
 import vf.Types.CursorPos;
 import vf.Types.Lines;
@@ -125,6 +128,19 @@ CompositionReplayCase toReplayCase(const CompositionReplayCaseSpec& spec) {
   return test;
 }
 
+// Goal lines between the leading and trailing lines shared with `initial`.
+vector<string> changedLines(const Lines& initial, const Lines& goal) {
+  const int limit = min(initial.size(), goal.size());
+  int head = 0;
+  while (head < limit && initial[head] == goal[head]) head++;
+  int tail = 0;
+  while (tail < limit - head &&
+         initial[initial.size() - 1 - tail] == goal[goal.size() - 1 - tail]) {
+    tail++;
+  }
+  return vector<string>(goal.begin() + head, goal.end() - tail);
+}
+
 string formatMutation(const CompositionMutationSpec& mutation) {
   ostringstream out;
   out << "{kind=" << mutation.kind
@@ -185,10 +201,22 @@ class CompositionOptimizerGeneratedPropertyTest {
     expectTopResultsReplay(
         oracle_, compResult.getResults(), test.initial, test.initialPos,
         test.goal, MAX_RESULTS_TO_REPLAY, context.str(), test.goalPos);
+
+    const auto& results = compResult.getResults();
+    if (results.empty()) return;
+    const auto best = ranges::min_element(results, {}, &Result::getCost);
+    const vector<string> changed = changedLines(test.initial, test.goal);
+    const double retypeCost = changed.empty() ? 0 : getEffort(
+        buildTypedCommands(Lines(changed)).seq.str(), config_);
+    EXPECT_LE(best->getCost() - best->getPenalty(), retypeCost + RETYPE_OVERHEAD)
+        << best->getSequence() << " costs more than retyping the changed lines; "
+        << context.str();
   }
 
  private:
   static constexpr size_t MAX_RESULTS_TO_REPLAY = 3;
+  // Keys to reach the changed lines, replace them and reach the goal cursor.
+  static constexpr double RETYPE_OVERHEAD = 10;
 
   Config config_ = Config::uniform();
   CompositionOptimizer opt_{config_};
