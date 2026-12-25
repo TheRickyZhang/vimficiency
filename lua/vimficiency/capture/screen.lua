@@ -6,7 +6,9 @@ local checked_radius = 64
 ---@field wrap boolean
 ---@field first_width integer
 ---@field continuation_width integer
----@field tabstop integer
+---@field tabstop integer  0 when a tab's cells do not follow fixed stops
+---@field list boolean
+---@field uneven_rows boolean  an option moves where the rows of a wrapped line begin
 ---@field checked_radius? integer
 
 ---@param buf integer
@@ -17,9 +19,6 @@ function M.capture(buf, win, row)
   local wo, bo = vim.wo[win], vim.bo[buf]
   local virtualedit = "," .. wo.virtualedit .. ","
   if virtualedit:find(",all,", 1, true) or virtualedit:find(",onemore,", 1, true) then return end
-  if wo.list or bo.vartabstop ~= "" then return end
-  local showbreak = wo.showbreak ~= "" and wo.showbreak ~= "NONE"
-  if wo.wrap and (wo.linebreak or wo.breakindent or showbreak) then return end
   -- Neovim wraps a line at its extmark-concealed width, which is not captured. Without n in
   -- 'concealcursor' the cursor line is revealed, and gj and gk only measure the cursor line.
   if wo.wrap and wo.conceallevel ~= 0 and wo.concealcursor:find("n", 1, true) then return end
@@ -58,8 +57,12 @@ function M.capture(buf, win, row)
     end)
     if folded then return end
   end
+  -- Without a tab listchar, 'list' draws a tab as ^I.
+  local fixed_tabs = bo.vartabstop == "" and (not wo.list or ("," .. wo.listchars):find(",tab:", 1, true) ~= nil)
   return {
-    wrap = wo.wrap, first_width = first, continuation_width = continuation, tabstop = bo.tabstop,
+    wrap = wo.wrap, first_width = first, continuation_width = continuation,
+    tabstop = fixed_tabs and bo.tabstop or 0, list = wo.list,
+    uneven_rows = wo.wrap and (wo.linebreak or wo.breakindent or (wo.showbreak ~= "" and wo.showbreak ~= "NONE")),
     checked_radius = (lo > 0 or hi < height - 1) and checked_radius or nil,
   }
 end

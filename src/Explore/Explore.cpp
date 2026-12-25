@@ -240,13 +240,15 @@ PlanRequest View::planRequest(CompositionOptimizerParams params, optional<Screen
   auto& pos = inputs->initialPos;
   if (!screen->known()) pos.targetCol = pos.col;
   else if (!inputs_->navContext.screen.known()) {
-    pos.targetCol = VimCore::cursorDisplayCol(inputs->initialLines[pos.line], pos.col, screen->tabstop).value_or(pos.col);
+    pos.targetCol = VimCore::cursorDisplayCol(inputs->initialLines[pos.line], pos.col, *screen).value_or(pos.col);
   }
   return {std::move(inputs), std::move(params)};
 }
 
 bool View::applyPlan(PlanRequest request, CompositionTraceResult traced) {
-  const bool resetState = inputs_->navContext.screen.tabstop != request.inputs->navContext.screen.tabstop ||
+  const ScreenLayout& before = inputs_->navContext.screen;
+  const ScreenLayout& after = request.inputs->navContext.screen;
+  const bool resetState = before.tabstop != after.tabstop || before.list != after.list ||
                           !sameCompositionResult(plan_, traced.result);
 
   installPlan(std::move(traced));

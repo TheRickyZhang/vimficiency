@@ -69,7 +69,7 @@ ScreenLayout screenForSearch(const Lines& initial, const Lines& goal, ScreenLayo
   if (!screen.known()) return {};
   const bool edit = initial != goal;
   const auto supported = [&](const Line& line) {
-    return VimCore::screenLineSupported(line) && (!edit || !line.contains('\t'));
+    return VimCore::screenLineSupported(line, screen) &&(!edit || !line.contains('\t'));
   };
   if ((checkedRadius > 0 && max(ssize(initial), ssize(goal)) - 1 > checkedRadius) ||
       !ranges::all_of(initial, supported) || (edit && !ranges::all_of(goal, supported))) return {};
@@ -118,7 +118,7 @@ SearchInputs searchInputs(SearchSlice slice, OptimizerParamOverrides overrides) 
   if (in.navContext.screen.known()) {
     auto desired = slice.ends.startCurswant;
     if (!desired) desired = VimCore::cursorDisplayCol(
-        in.initialLines[in.initialPos.line], in.initialPos.col, in.navContext.screen.tabstop);
+        in.initialLines[in.initialPos.line], in.initialPos.col, in.navContext.screen);
     if (desired) in.initialPos.targetCol = *desired;
   }
   return in;

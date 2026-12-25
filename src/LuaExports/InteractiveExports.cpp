@@ -287,7 +287,7 @@ VFByteSlice vf_explore_accept_snapshot(const char* request, size_t request_len) 
           CursorPos pos(req.cursor().row(), req.cursor().col());
           if (v.screen().known() && pos.line >= 0 && pos.line < ssize(*liveLines)) {
             pos.targetCol = req.has_curswant() ? req.curswant() : VimCore::cursorDisplayCol(
-                (*liveLines)[pos.line], pos.col, v.screen().tabstop).value_or(pos.col);
+                (*liveLines)[pos.line], pos.col, v.screen()).value_or(pos.col);
           }
           return outcomeMessage(v.acceptSnapshot(*liveLines, pos,
               req.raw_keys(),

@@ -8,9 +8,14 @@ struct ScreenLayout {
   bool wrap = false;
   int firstWidth = 0;
   int continuationWidth = 0;
+  // 0 when a tab's cells do not follow fixed stops: 'vartabstop', or 'list' without a tab listchar.
   int tabstop = 0;
+  // 'list' rests the cursor on a tab's first cell instead of its last.
+  bool list = false;
+  // 'linebreak', 'breakindent' or 'showbreak' moves where the rows of a wrapped line begin.
+  bool unevenRows = false;
 
-  constexpr bool known() const { return firstWidth > 0 && continuationWidth > 0 && tabstop > 0; }
+  constexpr bool known() const { return firstWidth > 0 && continuationWidth > 0; }
   constexpr bool operator==(const ScreenLayout&) const = default;
 };
 

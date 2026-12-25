@@ -382,10 +382,18 @@ test("capture declines only the options that move a vertical landing", function(
         "nowrap breakindent", "nowrap showbreak=>>",
         "virtualedit=block diff rightleft conceallevel=2 concealcursor=vic" }) do
       assert_eq(assert(capture(options), options), { wrap = not options:find("nowrap", 1, true), first_width = width,
-        continuation_width = width, tabstop = 4 }, options)
+        continuation_width = width, tabstop = 4, list = false, uneven_rows = false }, options)
     end
-    for _, options in ipairs({ "virtualedit=onemore", "virtualedit=block,all", "conceallevel=2 concealcursor=nc",
-        "list", "vartabstop=2,6", "linebreak", "breakindent", "showbreak=>>" }) do
+    for _, options in ipairs({ "linebreak", "breakindent", "showbreak=>>", "linebreak breakindent showbreak=>>" }) do
+      assert_eq(assert(capture(options), options).uneven_rows, true, options)
+    end
+    for _, options in ipairs({ "list", "list listchars=tab:>-,eol:$" }) do
+      assert_eq(assert(capture(options), options).list, true, options)
+    end
+    for _, options in ipairs({ "list listchars=eol:$", "vartabstop=2,6", "list vartabstop=2,6" }) do
+      assert_eq(assert(capture(options), options).tabstop, 0, options)
+    end
+    for _, options in ipairs({ "virtualedit=onemore", "virtualedit=block,all", "conceallevel=2 concealcursor=nc" }) do
       assert_eq(capture(options), nil, options)
     end
   end)

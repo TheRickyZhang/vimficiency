@@ -105,5 +105,60 @@ TEST(ScreenMotion, CountsAtBufferEndsAndRepresentability) {
   EXPECT_FALSE(VimCore::ScreenLines(lines, {}).supported());
   EXPECT_FALSE(VimCore::ScreenLines(Lines{"é"}, {true, 12, 12, 8}).supported());
   EXPECT_FALSE(VimCore::ScreenLines(Lines{"\t\t"}, {true, 12, 12, TARGETCOL_EOL}).supported());
-  EXPECT_FALSE(VimCore::screenLineSupported("x\r"));
+  EXPECT_FALSE(VimCore::screenLineSupported("x\r", {true, 12, 12, 8}));
+}
+
+TEST(ScreenMotion, TabsWithoutFixedStopsAreUnsupported) {
+  const ScreenLayout unfixedTabs{true, 12, 12, 0};
+  EXPECT_TRUE(unfixedTabs.known());
+  EXPECT_TRUE(VimCore::screenLineSupported("ab", unfixedTabs));
+  EXPECT_FALSE(VimCore::screenLineSupported("a\tb", unfixedTabs));
+  EXPECT_TRUE(VimCore::ScreenLines(Lines{"ab", "cd"}, unfixedTabs).supported());
+  EXPECT_FALSE(VimCore::ScreenLines(Lines{"ab", "c\td"}, unfixedTabs).supported());
+}
+
+TEST(ScreenMotion, UnevenRowsSupportOnlyLinesThatFitOneRow) {
+  const std::string wide(13, 'x');
+  const ScreenLayout uneven{true, 12, 12, 8, false, true};
+  EXPECT_TRUE(VimCore::screenLineSupported(std::string(12, 'x'), uneven));
+  EXPECT_TRUE(VimCore::screenLineSupported("a\tbcd", uneven));
+  EXPECT_FALSE(VimCore::screenLineSupported(wide, uneven));
+  EXPECT_FALSE(VimCore::screenLineSupported("abcde\t\tx", uneven));
+  EXPECT_TRUE(VimCore::screenLineSupported(wide, {true, 12, 12, 8}));
+}
+
+TEST(ScreenMotion, OneRowLinesIgnoreLinebreakBreakindentAndShowbreakLikeNeovim) {
+  NeovimOracle oracle;
+  const Lines lines{"  aa bb, cc", "dd-ee ff", "  gg hh ii"};
+  const VimCore::ScreenLines screen(lines, {true, 12, 12, 8, false, true});
+  ASSERT_TRUE(screen.supported());
+  for (const char* option : {"linebreak", "breakindent", "showbreak=>>", "linebreak breakindent showbreak=>>"}) {
+    SCOPED_TRACE(option);
+    const std::string options = std::string("columns=12 wrap nonumber norelativenumber signcolumn=no foldcolumn=0 "
+                                            "nolist nobreakindent showbreak= nolinebreak tabstop=8 ") + option;
+    const Pos origin(0, 9);
+    const auto down = screen.motion(origin, screen.cursorDisplayCol(origin), 2);
+    ASSERT_TRUE(down);
+    const auto observed = oracle.simulate(lines, 0, 9, "2gj", options);
+    EXPECT_EQ(down->pos, Pos(observed.row, observed.col));
+  }
+}
+
+TEST(ScreenMotion, ListRestsTheCursorOnATabsFirstCellLikeNeovim) {
+  NeovimOracle oracle;
+  const Lines lines{"a\tbc", "0123456789", "x\ty"};
+  const std::string options = "columns=12 wrap nonumber norelativenumber signcolumn=no foldcolumn=0 "
+                              "nobreakindent showbreak= nolinebreak tabstop=8 listchars=tab:>-";
+  for (bool list : {false, true}) {
+    const VimCore::ScreenLines screen(lines, {true, 12, 12, 8, list});
+    for (const int count : {1, 2}) {
+      SCOPED_TRACE(::testing::Message() << "list=" << list << " count=" << count);
+      const Pos tab(0, 1);
+      const auto result = screen.motion(tab, screen.cursorDisplayCol(tab), count);
+      ASSERT_TRUE(result);
+      const auto observed = oracle.simulate(
+          lines, 0, 1, std::to_string(count) + "gj", options + (list ? " list" : " nolist"));
+      EXPECT_EQ(result->pos, Pos(observed.row, observed.col));
+    }
+  }
 }

@@ -194,7 +194,7 @@ jobs:
           # Only what the gate runs; debug-build compiles every target.
           cmake --build build -j$(nproc) --target \
             vimfy_unit_tests vimfy_approval_tests vimfy_property_tests vimfy_safety_tests vimficiency \
-            vimfy_journal
+            vimfy_journal vimfy_golf
 
       - name: Record source index
         run: scripts/ci-build-cache.sh record
@@ -245,3 +245,35 @@ jobs:
         run: |
           export VF_NVIM="${HOME}/.local/neovim/nightly/bin/nvim"
           scripts/vimfy_tests all "" seed
+
+      # Challenge texts are kept across runs, so a run asks vimgolf.com for the
+      # score list and any challenge added since.
+      - name: Cache VimGolf challenges
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/vimficiency-golf
+          key: vimgolf-${{ steps.nightly-date.outputs.ymd }}
+          restore-keys: vimgolf-
+
+      # Informative: the report sits folded in the job summary and never fails the job.
+      - name: VimGolf comparison
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          scripts/golf-fetch.sh "${HOME}/.cache/vimficiency-golf"
+          ./build/tools/vimfy_golf "${HOME}/.cache/vimficiency-golf" \
+            --tsv build/vimgolf.tsv > build/vimgolf.md
+          {
+            echo "<details><summary>VimGolf comparison</summary>"
+            echo
+            cat build/vimgolf.md
+            echo
+            echo "</details>"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload VimGolf sequences
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: vimgolf
+          path: build/vimgolf.tsv

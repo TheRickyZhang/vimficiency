@@ -28,9 +28,13 @@ message ScreenLayout {
   bool wrap = 1;
   int32 first_width = 2;
   int32 continuation_width = 3;
+  // 0 when a tab's cells do not follow fixed stops.
   int32 tabstop = 4;
   // Nonzero when capture checked only this many rows around its cursor in each direction.
   int32 checked_radius = 5;
+  bool list = 6;
+  // 'linebreak', 'breakindent' or 'showbreak' moves where the rows of a wrapped line begin.
+  bool uneven_rows = 7;
 }
 
 message QueryShape {

@@ -252,6 +252,9 @@ vector<Case> referenceCases() {
 
       {"wrapped_screen_row", {string(40, 'a')}, {string(40, 'a')}, {0, 2}, {0, 12}, "gj",
        true, {}, {.wrap = true, .firstWidth = 10, .continuationWidth = 10, .tabstop = 8}},
+      // 'list' rests the cursor on the tab's first cell
+      {"list_tab_screen_row", {"a\t" + string(100, 'b')}, {"a\t" + string(100, 'b')}, {0, 1}, {0, 35}, "gj",
+       true, {}, {.wrap = true, .firstWidth = 40, .continuationWidth = 40, .tabstop = 8, .list = true}},
 
       // composition exploreFactor: best just over the cap of a paste
       {"outcome_unbeaten", {"ab cd"}, {"ab zcd"}, {0, 3}, {0, 3}, "p"},
