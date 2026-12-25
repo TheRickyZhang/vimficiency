@@ -8,11 +8,20 @@ title: "Known limitations"
   event; `setup()` raises on older Neovim.
 
 - **Screen-line motions.** The optimizer can suggest Normal-mode `gj`,
-  `gk`, and counts in plain hard-wrapped windows. It uses the captured text
-  widths, including the space taken by the number gutter. Navigation supports
-  printable ASCII and fixed-width tab stops. Sessions that edit text with tabs,
-  older recordings without window geometry, and layouts with word wrapping,
-  closed folds, conceal, or inline virtual text use the other navigation motions.
+  `gk`, and counts in hard-wrapped windows. It uses the captured text widths,
+  including the space taken by the gutter. Navigation supports printable
+  ASCII and fixed-width tab stops. The other navigation motions are used for:
+  - sessions that edit text with tabs, and older recordings without window
+    geometry;
+  - `list`, `vartabstop`, and wrapped windows with `linebreak`, `breakindent`
+    or `showbreak`;
+  - closed folds or inline virtual text (such as LSP inlay hints) within 64
+    lines of the cursor;
+  - `virtualedit` with `all` or `onemore`;
+  - `wrap` with conceal that stays on in the cursor line (`concealcursor`
+    with `n`);
+  - `cpoptions` with `n` beside a `statuscolumn`.
+
   Screen-line operators and Visual selections are outside this support.
 
 - **Multi-buffer edits** aren't supported within a single session. If you
