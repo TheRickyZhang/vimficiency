@@ -125,12 +125,13 @@ local function build_analyze_input(active, end_state)
   -- runs, and `commands` must describe the atoms user_seq was built from.
   -- CmdAtom already resolves mappings and operator-pending duplication, so the
   -- replayable sequence is just each atom's keys concatenated — no reduction.
-  local screen = vim.deep_equal(start_state.screen, end_state.screen) and start_state.screen or nil
+  local shared_screen = require("vimficiency.capture.screen").shared
+  local screen = shared_screen(start_state.screen, end_state.screen)
   local commands = {}
   local raw_parts, typed_parts, typed_insert_parts = {}, {}, {}
   local atoms = end_state.atoms or session_store.captured_atoms(active)
   for i, atom in ipairs(atoms) do
-    if screen and atom.mark and not vim.deep_equal(screen, atom.mark.view.screen) then screen = nil end
+    if atom.mark then screen = shared_screen(screen, atom.mark.view.screen) end
     commands[i] = { keys = atom.keys, kind = atom.kind }
     raw_parts[i] = atom.keys
     typed_parts[i] = atom.typed

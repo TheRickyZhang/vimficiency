@@ -359,3 +359,118 @@ test("capture declines closed folds and inline text, and measures a numeric cont
   api.nvim_buf_delete(buf, { force = true })
   assert_true(ok, err)
 end)
+
+test("capture declines only the options that move a vertical landing", function()
+  local api = vim.api
+  local screen = require("vimficiency.capture.screen")
+  local reset = "nonumber foldcolumn=0 signcolumn=no statuscolumn= wrap nolist listchars=tab:>-,trail:- nofoldenable "
+    .. "nolinebreak nobreakindent showbreak= virtualedit= conceallevel=0 concealcursor= nodiff norightleft "
+    .. "tabstop=4 vartabstop="
+  vim.cmd("30vnew")
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  local function capture(options)
+    vim.cmd("setlocal " .. reset .. " " .. options)
+    vim.cmd("redraw!")
+    return screen.capture(buf, win, 0)
+  end
+  local ok, err = pcall(function()
+    api.nvim_buf_set_lines(buf, 0, -1, false, { string.rep("a", 90), "b" })
+    local width = api.nvim_win_get_width(win)
+
+    for _, options in ipairs({ "virtualedit=block", "virtualedit=insert", "diff", "rightleft", "conceallevel=2",
+        "conceallevel=2 concealcursor=vic", "nowrap conceallevel=2 concealcursor=n", "nowrap linebreak",
+        "nowrap breakindent", "nowrap showbreak=>>",
+        "virtualedit=block diff rightleft conceallevel=2 concealcursor=vic" }) do
+      assert_eq(assert(capture(options), options), { wrap = not options:find("nowrap", 1, true), first_width = width,
+        continuation_width = width, tabstop = 4 }, options)
+    end
+    for _, options in ipairs({ "virtualedit=onemore", "virtualedit=block,all", "conceallevel=2 concealcursor=nc",
+        "list", "vartabstop=2,6", "linebreak", "breakindent", "showbreak=>>" }) do
+      assert_eq(capture(options), nil, options)
+    end
+  end)
+  api.nvim_win_close(win, true)
+  api.nvim_buf_delete(buf, { force = true })
+  assert_true(ok, err)
+end)
+
+test("captured row widths are where Neovim ends the first row and lands gj", function()
+  local api = vim.api
+  local screen = require("vimficiency.capture.screen")
+  local before = vim.o.cpoptions
+  local reset = "nonumber norelativenumber numberwidth=4 foldcolumn=0 signcolumn=no statuscolumn= wrap nolist "
+    .. "nofoldenable nolinebreak nobreakindent showbreak= virtualedit= conceallevel=0"
+  vim.cmd("40vnew")
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  vim.fn.sign_define("vimfy-test-gutter", { text = "S" })
+  -- `signed` places a sign; `declined` is the 'cpoptions' value capture returns nothing under.
+  local gutters = {
+    { "" }, { "number" }, { "relativenumber" }, { "number numberwidth=8" }, { "number numberwidth=1" },
+    { "signcolumn=yes" }, { "foldcolumn=2" }, { "number signcolumn=yes foldcolumn=1" },
+    { "signcolumn=auto", signed = true }, { "number relativenumber signcolumn=auto:2", signed = true },
+    { "signcolumn=number", signed = true }, { "number signcolumn=number" },
+    { "number signcolumn=number", signed = true }, { "number foldcolumn=auto:3 signcolumn=number", signed = true },
+    { "number numberwidth=1 signcolumn=number", signed = true, declined = "n" },
+    { "statuscolumn=ab", declined = "n" }, { [[number statuscolumn=%l\ ]], declined = "n" },
+    { [[number signcolumn=yes statuscolumn=%s%l\ ]], declined = "n" },
+    { [[signcolumn=yes foldcolumn=1 statuscolumn=%C%s%l\ ]], declined = "n" },
+  }
+  local ok, err = pcall(function()
+    api.nvim_buf_set_lines(buf, 0, -1, false, { string.rep("a", 200), "b" })
+    local uneven = 0
+    for _, cpo in ipairs({ "", "n" }) do
+      vim.cmd("set cpoptions-=n")
+      if cpo == "n" then vim.cmd("set cpoptions+=n") end
+      for _, gutter in ipairs(gutters) do
+        local label = gutter[1] .. (gutter.signed and " signed" or "") .. " cpoptions=" .. cpo
+        vim.fn.sign_unplace("vimfy-test-gutter")
+        vim.cmd("setlocal " .. reset .. " " .. gutter[1])
+        if gutter.signed then vim.fn.sign_place(0, "vimfy-test-gutter", "vimfy-test-gutter", buf, { lnum = 1 }) end
+        vim.cmd("redraw!")
+        local captured = screen.capture(buf, win, 0)
+        if gutter.declined == cpo then
+          assert_eq(captured, nil, label)
+        else
+          api.nvim_win_set_cursor(win, { 1, 0 })
+          vim.cmd("normal! g$")
+          local first = api.nvim_win_get_cursor(win)[2] + 1
+          api.nvim_win_set_cursor(win, { 1, 0 })
+          vim.cmd("normal! gj")
+          local layout = assert(captured, label)
+          assert_eq({ layout.first_width, layout.continuation_width },
+            { first, api.nvim_win_get_cursor(win)[2] }, label)
+          if layout.continuation_width > first then uneven = uneven + 1 end
+        end
+      end
+    end
+    assert_true(uneven > 0)
+  end)
+  vim.fn.sign_unplace("vimfy-test-gutter")
+  vim.fn.sign_undefine("vimfy-test-gutter")
+  vim.o.cpoptions = before
+  api.nvim_win_close(win, true)
+  api.nvim_buf_delete(buf, { force = true })
+  assert_true(ok, err)
+end)
+
+test("captures that checked different rows share one layout", function()
+  local api = vim.api
+  local screen = require("vimficiency.capture.screen")
+  vim.cmd("30vnew")
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  local ok, err = pcall(function()
+    vim.cmd("setlocal wrap nolist conceallevel=0 nofoldenable virtualedit=")
+    local lines = {}
+    for i = 1, 100 do lines[i] = "line " .. i end
+    api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    local near_top, whole = assert(screen.capture(buf, win, 10)), assert(screen.capture(buf, win, 40))
+    assert_eq({ near_top.checked_radius, whole.checked_radius }, { 64, nil })
+    assert_eq(assert(screen.shared(near_top, whole)).checked_radius, 64)
+    assert_eq(assert(screen.shared(whole, whole)).checked_radius, nil)
+    assert_eq(screen.shared(whole, vim.tbl_extend("force", whole, { first_width = whole.first_width - 1 })), nil)
+    assert_eq(screen.shared(whole, nil), nil)
+  end)
+  api.nvim_win_close(win, true)
+  api.nvim_buf_delete(buf, { force = true })
+  assert_true(ok, err)
+end)

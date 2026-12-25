@@ -15,21 +15,30 @@ local checked_radius = 64
 ---@return VF.ScreenLayout?
 function M.capture(buf, win, row)
   local wo, bo = vim.wo[win], vim.bo[buf]
-  local virtualedit = wo.virtualedit
-  if wo.linebreak or wo.breakindent or wo.list or wo.diff or wo.rightleft or wo.conceallevel ~= 0
-      or wo.statuscolumn ~= "" or bo.vartabstop ~= "" or (virtualedit ~= "" and virtualedit ~= "NONE")
-      or (wo.showbreak ~= "" and wo.showbreak ~= "NONE") then return end
+  local virtualedit = "," .. wo.virtualedit .. ","
+  if virtualedit:find(",all,", 1, true) or virtualedit:find(",onemore,", 1, true) then return end
+  if wo.list or bo.vartabstop ~= "" then return end
+  local showbreak = wo.showbreak ~= "" and wo.showbreak ~= "NONE"
+  if wo.wrap and (wo.linebreak or wo.breakindent or showbreak) then return end
+  -- Neovim wraps a line at its extmark-concealed width, which is not captured. Without n in
+  -- 'concealcursor' the cursor line is revealed, and gj and gk only measure the cursor line.
+  if wo.wrap and wo.conceallevel ~= 0 and wo.concealcursor:find("n", 1, true) then return end
 
   local info = vim.fn.getwininfo(win)[1]
   local first = info.width - info.textoff
   if first <= 0 then return end
   local height = v.nvim_buf_line_count(buf)
   local continuation = first
-  if (wo.number or wo.relativenumber) and vim.o.cpoptions:find("n", 1, true) then
-    if wo.signcolumn == "number" then return end
-    local largest = wo.number and height or info.height
-    local number_width = math.max(wo.numberwidth, #tostring(largest) + 1)
-    continuation = first + math.min(info.textoff, number_width)
+  if vim.o.cpoptions:find("n", 1, true) then
+    -- How many of a status column's cells wrapped text takes over is not exposed.
+    if wo.statuscolumn ~= "" then return end
+    if wo.number or wo.relativenumber then
+      local largest = wo.number and height or info.height
+      local number_width = math.max(wo.numberwidth, #tostring(largest) + 1)
+      -- A sign widens a number column narrower than itself.
+      if wo.signcolumn == "number" and number_width < 3 then return end
+      continuation = first + math.min(info.textoff, number_width)
+    end
   end
 
   local lo, hi = math.max(0, row - checked_radius), math.min(height - 1, row + checked_radius)
@@ -53,6 +62,17 @@ function M.capture(buf, win, row)
     wrap = wo.wrap, first_width = first, continuation_width = continuation, tabstop = bo.tabstop,
     checked_radius = (lo > 0 or hi < height - 1) and checked_radius or nil,
   }
+end
+
+--- The layout two captures share. Only the rows each capture checked may differ.
+---@param a VF.ScreenLayout?
+---@param b VF.ScreenLayout?
+---@return VF.ScreenLayout?
+function M.shared(a, b)
+  if not a or not b then return nil end
+  local radius = a.checked_radius or b.checked_radius
+  local shared = vim.tbl_extend("force", a, { checked_radius = radius })
+  if vim.deep_equal(shared, vim.tbl_extend("force", b, { checked_radius = radius })) then return shared end
 end
 
 return M
