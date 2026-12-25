@@ -31,20 +31,10 @@ inline int parseCount(std::string_view sv, std::size_t& i) {
   return cnt;
 }
 
-inline std::string_view parseInfixCountedWordObject(std::string_view sv, std::size_t& i, int& count) {
-  if (i + 1 >= sv.size() || (sv[i] != 'd' && sv[i] != 'c') ||
-      sv[i + 1] < '1' || sv[i + 1] > '9') return {};
-  std::size_t object = i + 1;
-  int innerCount = parseCount(sv, object);
-  if (object + 1 >= sv.size()) return {};
-  for (std::string_view command : {"daw", "diw", "daW", "diW", "caw", "ciw", "caW", "ciW"}) {
-    if (sv[i] == command[0] && sv.substr(object, 2) == command.substr(1)) {
-      count = innerCount;
-      i = object + 2;
-      return command;
-    }
-  }
-  return {};
+inline int operatorCount(int outer, int inner) {
+  if (!inner) return outer;
+  const auto product = std::int64_t(std::max(1, outer)) * inner;
+  return static_cast<int>(std::min<std::int64_t>(product, std::numeric_limits<int>::max()));
 }
 
 }  // export

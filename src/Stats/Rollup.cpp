@@ -39,7 +39,8 @@ CommandCounts fromTally(const vf::journal::CommandTally& tally) {
 }  // namespace
 
 bool isScoring(int outcome) {
-  return outcome == vf::journal::Sample::scored || outcome == vf::journal::Sample::unbeaten;
+  using Sample = vf::journal::Sample;
+  return outcome == Sample::scored || outcome == Sample::no_result || outcome == Sample::unbeaten;
 }
 
 bool isScoring(const Run& run) {
@@ -47,23 +48,23 @@ bool isScoring(const Run& run) {
 }
 
 RunKey keyOf(const Run& run) {
-  return {run.day, run.windowSize, run.navOnly, run.outcome};
+  return {run.day, run.windowSize, run.navOnly, run.outcome, isScoring(run)};
 }
 
 bool isCounted(const Run& run) {
-  return !isScoring(run.outcome) || run.userCost > 0;
+  return run.outcome != vf::journal::Sample::scored || run.userCost > 0;
 }
 
 void addRun(RunTable& runs, const Run& run) {
   if (!isCounted(run)) return;
   RunTotals& totals = runs[keyOf(run)];
   totals.runs++;
-  if (!isScoring(run.outcome)) return;
+  if (run.deadlineHit) totals.deadlineHit++;
+  if (!isScoring(run)) return;
 
   totals.effort.add(run.userCost, run.bestCost, Weight::Effort);
   totals.uniform.add(run.userCost, run.bestCost, Weight::Uniform);
-  if (run.deadlineHit) totals.deadlineHit++;
-  if (run.outcome == vf::journal::Sample::unbeaten) return;
+  if (run.outcome != vf::journal::Sample::scored) return;
   totals.user.merge(run.user);
   totals.optimizer.merge(run.optimizer);
 }
@@ -89,9 +90,10 @@ vector<RolledJournal> readRollups(const fs::path& path, bool repairTail) {
     if (record.format() > ROLLUP_FORMAT) continue;
     rolled.params = record.params().SerializeAsString();
     for (const vf::journal::RollupEntry& e : record.entries()) {
-      RunTotals& totals = rolled.runs[{e.day(), e.window_size(), e.nav_only(), e.outcome()}];
+      const bool scoring = e.uniform_weights() > 0;
+      RunTotals& totals = rolled.runs[{e.day(), e.window_size(), e.nav_only(), e.outcome(), scoring}];
       totals.runs = e.runs();
-      const int spans = isScoring(e.outcome()) ? e.runs() : 0;
+      const int spans = scoring ? e.runs() : 0;
       totals.effort = {spans, e.effort_weighted(), e.effort_weights()};
       totals.uniform = {spans, e.uniform_weighted(), e.uniform_weights()};
       totals.deadlineHit = e.deadline_hit();

@@ -24,7 +24,7 @@ int clampedIndex(int value, int size) {
 }
 
 struct MovementTokenSpec {
-  int kind;
+  string motion;
   int count;
   char target;
 };
@@ -38,9 +38,10 @@ struct MovementSequenceSpec {
 struct CharFindRepeatSpec {
   string line;
   int cursorIndex;
-  int commandKind;
+  char command;
   char target;
-  vector<bool> repeatDirections;
+  vector<int> repeatCounts;  // Positive for ';', negative for ','.
+  bool composeTarget = false;
 };
 
 struct EditCommandSpec {
@@ -79,70 +80,25 @@ auto InsertPayloadDomain(int maxLen) {
       .WithMaxSize(maxLen);
 }
 
-string optionalCount(int rawCount, int maxCount) {
-  int count = std::clamp(rawCount, 0, maxCount);
+string optionalCount(int count) {
   return count < 2 ? "" : to_string(count);
 }
 
-char findCommand(int rawKind) {
-  static constexpr array<char, 4> commands = {'f', 'F', 't', 'T'};
-  return commands[clampedIndex(rawKind, static_cast<int>(commands.size()))];
-}
-
-string repeatCommand(bool forward, int rawCount) {
-  return optionalCount(rawCount, /*maxCount=*/4) + (forward ? ";" : ",");
-}
-
-string basicMotionToken(const MovementTokenSpec& token) {
-  static constexpr array<string_view, 15> countable = {
-      "h", "l", "j", "k", "$", "gg", "G",
-      "w", "W", "b", "B", "e", "E", "ge", "gE",
-  };
-  static constexpr array<string_view, 2> uncounted = {"0", "^"};
-
-  int kind = std::clamp(token.kind, 0, 18);
-  if (kind < static_cast<int>(countable.size())) {
-    return optionalCount(token.count, /*maxCount=*/6) + string(countable[kind]);
+vector<string> movementTokens(const vector<MovementTokenSpec>& specs) {
+  vector<string> tokens;
+  for (const auto& [motion, count, target] : specs) {
+    string token = motion == "0" || motion == "^" ? motion : optionalCount(count) + motion;
+    if (motion == "f" || motion == "F" || motion == "t" || motion == "T") token += target;
+    tokens.push_back(std::move(token));
   }
-  if (kind < static_cast<int>(countable.size() + uncounted.size())) {
-    return string(uncounted[kind - static_cast<int>(countable.size())]);
-  }
-
-  string seq = optionalCount(token.count, /*maxCount=*/4);
-  seq += findCommand(kind - static_cast<int>(countable.size() + uncounted.size()));
-  seq += token.target;
-  return seq;
-}
-
-string movementSequence(const vector<MovementTokenSpec>& tokens) {
-  string seq;
-  bool hasFindState = false;
-  for (const auto& token : tokens) {
-    int kind = std::clamp(token.kind, 0, 19);
-    if (kind == 19) {
-      seq += hasFindState ? repeatCommand(token.target != ',', token.count) : "0";
-      continue;
-    }
-
-    if (kind >= 17) {
-      hasFindState = true;
-    }
-    seq += basicMotionToken(token);
-  }
-  return seq;
-}
-
-string repeatChain(const vector<bool>& directions) {
-  string chain;
-  for (bool forward : directions) {
-    chain += forward ? ';' : ',';
-  }
-  return chain;
+  return tokens;
 }
 
 auto MovementTokenSpecDomain() {
   return fuzztest::StructOf<MovementTokenSpec>(
-      fuzztest::InRange<int>(0, 19),
+      fuzztest::ElementOf<string>({"h", "l", "j", "k", "$", "gg", "G", "w", "W", "b",
+                                   "B", "e", "E", "ge", "gE", "0", "^",
+                                   "f", "F", "t", "T", ";", ","}),
       fuzztest::InRange<int>(0, 6),
       FindTargetDomain());
 }
@@ -158,11 +114,15 @@ auto MovementSequenceSpecDomain() {
 
 auto CharFindRepeatSpecDomain() {
   return fuzztest::StructOf<CharFindRepeatSpec>(
-      PropertyDomains::LineTextDomain(2, 24),
+      fuzztest::OneOf(PropertyDomains::LineTextDomain(2, 24),
+                      fuzztest::StringOf(fuzztest::ElementOf<char>({'a', 'b'}))
+                          .WithMinSize(2).WithMaxSize(24)),
       fuzztest::InRange<int>(0, 23),
-      fuzztest::InRange<int>(0, 3),
+      fuzztest::ElementOf<char>({'f', 'F', 't', 'T'}),
       FindTargetDomain(),
-      fuzztest::VectorOf(fuzztest::Arbitrary<bool>()).WithMaxSize(4));
+      fuzztest::VectorOf(fuzztest::OneOf(fuzztest::InRange(-4, -1), fuzztest::InRange(1, 4)))
+          .WithMaxSize(4),
+      fuzztest::Arbitrary<bool>());
 }
 
 auto EditCommandSpecDomain() {
@@ -200,23 +160,25 @@ class InterpreterMatchesOracle {
  public:
   void MovementSequences(const MovementSequenceSpec& spec) {
     Lines lines(spec.lines);
-    CursorPos cursor = lines.cursorFromFlatIndexClamped(spec.cursorIndex);
-    string seq = movementSequence(spec.tokens);
-
-    expectMovementModelMatchesOracle(lines, cursor, seq);
+    CursorPos cursor = lines.cursorFromFlatIndexClamped(spec.cursorIndex % lines.totalPositions());
+    expectMovementModelMatchesOracle(lines, cursor, movementTokens(spec.tokens));
   }
 
   void CharFindRepeatState(const CharFindRepeatSpec& spec) {
-    Lines lines{spec.line};
-    CursorPos cursor(
-        0, clampedIndex(spec.cursorIndex, lines[0].effectiveSize()));
+    const int start = spec.cursorIndex % spec.line.size();
+    string line;
+    int startCol = 0;
+    for (int i = 0; i < ssize(spec.line); ++i) {
+      if (i == start) startCol = static_cast<int>(line.size());
+      line += spec.line[i];
+      if (spec.composeTarget && spec.line[i] == spec.target) line += "\u0301";
+    }
 
-    string seq;
-    seq += findCommand(spec.commandKind);
-    seq += spec.target;
-    seq += repeatChain(spec.repeatDirections);
-
-    expectMovementModelMatchesOracle(lines, cursor, seq);
+    vector<string> tokens{string{spec.command, spec.target}};
+    for (int count : spec.repeatCounts) {
+      tokens.push_back(optionalCount(abs(count)) + (count > 0 ? ";" : ","));
+    }
+    expectMovementModelMatchesOracle(Lines{line}, {0, startCol}, tokens);
   }
 
   void EditCommands(const EditCommandSpec& spec) {
@@ -354,45 +316,21 @@ class InterpreterMatchesOracle {
     cursor = nextCursor;
   }
 
-  vector<string> movementTokens(const string& seq) {
-    auto parsed = parseMovements(seq);
-    assert(parsed.has_value());
-    vector<string> tokens;
-    tokens.reserve(parsed->size());
-    for (const ParsedMovement& movement : *parsed) {
-      ostringstream out;
-      out << movement;
-      tokens.push_back(out.str());
-    }
-    return tokens;
-  }
-
-  void expectTokenwiseOracle(
-      const Lines& lines,
-      CursorPos cursor,
-      const string& seq,
-      const vector<string>& tokens,
-      const Lines& expectedLines,
-      CursorPos expectedCursor,
-      Mode expectedMode) {
+  void expectMovementModelMatchesOracle(
+      const Lines& lines, CursorPos cursor, const vector<string>& tokens) {
+    string seq;
+    for (const string& token : tokens) seq += token;
+    const CursorPos expectedCursor = simulateMovements(cursor, seq, lines);
     SCOPED_TRACE(::testing::Message()
                  << "seq='" << seq << "' from " << cursor
                  << "\ninitial=" << lines);
     SimulationResult nvim =
         oracle_.simulateTokens(lines, cursor.line, cursor.col, tokens);
 
-    EXPECT_EQ(nvim.lines, expectedLines);
+    EXPECT_EQ(nvim.lines, lines);
     EXPECT_EQ(nvim.row, expectedCursor.line);
     EXPECT_EQ(nvim.col, expectedCursor.col);
-    EXPECT_EQ(nvim.mode, expectedMode);
-  }
-
-  void expectMovementModelMatchesOracle(
-      const Lines& lines, CursorPos cursor, const string& seq) {
-    CursorPos expected = simulateMovements(cursor, seq, lines);
-    expectTokenwiseOracle(
-        lines, cursor, seq, movementTokens(seq), lines, expected,
-        Mode::Normal);
+    EXPECT_EQ(nvim.mode, Mode::Normal);
   }
 
   void expectSequenceModelMatchesOracle(
@@ -404,10 +342,22 @@ class InterpreterMatchesOracle {
 }  // namespace
 
 FUZZ_TEST_F(InterpreterMatchesOracle, MovementSequences)
-    .WithDomains(MovementSequenceSpecDomain());
+    .WithDomains(MovementSequenceSpecDomain())
+    .WithSeeds({MovementSequenceSpec{{"abababa"}, 0,
+                                     {{"t", 1, 'b'}, {"$", 1, 'a'}, {",", 2, 'a'}}},
+                MovementSequenceSpec{{"abc"}, 0, {{"f", 1, 'd'}, {"$", 1, 'a'}}},
+                MovementSequenceSpec{{"abc"}, 1, {{";", 1, 'a'}, {",", 1, 'a'}}}});
 
 FUZZ_TEST_F(InterpreterMatchesOracle, CharFindRepeatState)
-    .WithDomains(CharFindRepeatSpecDomain());
+    .WithDomains(CharFindRepeatSpecDomain())
+    .WithSeeds({CharFindRepeatSpec{"ababab", 0, 't', 'b', {1}},
+                CharFindRepeatSpec{"ababab", 0, 't', 'b', {2}},
+                CharFindRepeatSpec{"ababab", 0, 't', 'b', {3}},
+                CharFindRepeatSpec{"bababa", 5, 'T', 'b', {1}},
+                CharFindRepeatSpec{"bababa", 5, 'T', 'b', {2}},
+                CharFindRepeatSpec{"bababa", 5, 'T', 'b', {3}},
+                CharFindRepeatSpec{"ba", 1, 'T', 'b', {}, true},
+                CharFindRepeatSpec{"bababa", 5, 'T', 'b', {2, -1}, true}});
 
 FUZZ_TEST_F(InterpreterMatchesOracle, EditCommands)
     .WithDomains(EditCommandSpecDomain());

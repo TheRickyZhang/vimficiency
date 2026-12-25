@@ -42,11 +42,12 @@ function M.start(label, result, header_handlers)
   local source_win = v.nvim_get_current_win()
 
   local store = settings.settings_store()
-  local request = result_mod.search_request(result, source_win, state_mod.resolve_overrides())
-
-  local layout = layout_mod.build(label, result.lines, source_buf, source_win, request.indent)
+  local indent = result.indent or require("vimficiency.indent").capture(source_buf)
+  local layout = layout_mod.build(label, result.lines, source_buf, source_win, indent)
+  local request = result_mod.search_request(result, layout.scratch_win, state_mod.resolve_overrides())
   local view = view_model.create(label, result, nil, layout, header_handlers)
 
+  view.screen = request.screen
   view.augroup = v.nvim_create_augroup("VimficiencyExplore" .. layout.scratch_tab, { clear = true })
   require("vimficiency.explore.runtime.registry").set(view)
 

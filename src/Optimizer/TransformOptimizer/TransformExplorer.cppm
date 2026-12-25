@@ -303,17 +303,17 @@ void TransformExplorer::exploreCharEdits(
   if (contentStart <= cursor.col && cursor.col < contentEnd) {
     emitResolvedDeletion(
         VimCore::ResolvedDeleteRange::characterwise(
-            CharRange(cursor, CursorPos(cursor.line, cursor.col + 1))),
+            CharRange(cursor, VimCore::onePastOnSameLine(lines, cursor))),
         lines,
         SequenceBinding(KeyedSequence::x, effortFor(KSId::x)),
         onDeletion);
   }
 
   if (cursor.col > contentStart && cursor.col <= contentEnd) {
-    CursorPos before(cursor.line, cursor.col - 1);
+    CursorPos before(cursor.line, VimChar::previous(lines[cursor.line], cursor.col));
     emitResolvedDeletion(
         VimCore::ResolvedDeleteRange::characterwise(
-            CharRange(before, CursorPos(before.line, before.col + 1))),
+            CharRange(before, cursor)),
         lines,
         SequenceBinding(KeyedSequence::X, effortFor(KSId::X)),
         onDeletion);
@@ -608,10 +608,17 @@ void TransformExplorer::exploreCountedCharEdits(
   if (contentStart > cursor.col || cursor.col >= contentEnd) return;
 
   static constexpr int MAX_COUNT_DIGIT = 9;
-  int count = std::min(contentEnd - cursor.col, std::min(MAX_COUNT_DIGIT, maxCountRepeat));
+  int count = 0;
+  int end = cursor.col;
+  while (count < std::min(MAX_COUNT_DIGIT, maxCountRepeat) && end < contentEnd) {
+    const int next = VimChar::next(lines[cursor.line], end);
+    if (next > contentEnd) break;
+    end = next;
+    ++count;
+  }
   if (count < minCountRepeat) return;
 
-  CharRange range(cursor, CursorPos(cursor.line, cursor.col + count));
+  CharRange range(cursor, CursorPos(cursor.line, end));
   RunningEffort effort =
       TransformExplorerDetail::buildCountedEffort<CountClass::EditChar>(
           config_, count, KSId::x, count);

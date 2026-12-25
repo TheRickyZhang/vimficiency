@@ -116,7 +116,7 @@ void placeCursorAfterCharDeletion(const Lines& lines, int anchorLine, int anchor
   if (mode == Mode::Insert) {
     newCol = min(newCol, lines.getSize(pos.line));
   } else {
-    newCol = min(newCol, lines[pos.line].lastCol());
+    newCol = lines.clamp({pos.line, newCol}).col;
   }
   pos.setCol(newCol);
 }
@@ -341,7 +341,7 @@ void deleteVisualSelection(Lines& lines, CursorPos anchor, CursorPos& pos, Mode 
   CursorPos first = min(anchor, pos);
   CursorPos end = max(anchor, pos);
   if (end.col < lines.getSize(end.line)) {
-    end.setCol(end.col + 1);
+    end.setCol(VimChar::next(lines[end.line], end.col));
   } else if (end.line < lines.lastLine()) {
     end = CursorPos(end.line + 1, 0);
   }

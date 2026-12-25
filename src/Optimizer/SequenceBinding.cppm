@@ -20,7 +20,7 @@ struct SequenceBinding {
       : count(count), base(base), effort(effort) {}
 };
 
-// `base` carries no count prefix (`ParsedEdit.edit` / `DotRepeat.base` / the
+// `base` carries no count prefix (`ParsedEdit::base` / `DotRepeat.base` / the
 // binding's `base`), so the count must be prepended explicitly.
 inline std::string countedCommandString(int count, std::string_view base) {
   if (count <= 0) return std::string(base);

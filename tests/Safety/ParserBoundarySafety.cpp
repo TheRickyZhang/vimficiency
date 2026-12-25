@@ -133,6 +133,8 @@ FUZZ_TEST(
         "d$",
         "dd",
         "ciwhello<Esc>",
+        "d2aw",
+        "2d3T3x",
         "sabc<Esc>",
         "vwd",
         "<Esc>",

@@ -6,7 +6,7 @@ import std.compat;
 import vf.Interpreter.ParserChar;
 import vf.Types.KeyNotation;
 import vf.Utils.PrettyText;
-import vf.Keyboard.ToKeys.MovementToKeys;
+
 
 using namespace std;
 
@@ -42,26 +42,6 @@ const unordered_set<string> VISUAL_BARE = {
     "v", "V", "gh", "gH"
 };
 
-// Text objects (inner and around variants)
-const unordered_set<string> TEXT_OBJECTS = {
-    // Word
-    "iw", "aw", "iW", "aW",
-    // Quote/string
-    "i\"", "a\"", "i'", "a'", "i`", "a`",
-    // Parentheses
-    "i(", "a(", "i)", "a)", "ib", "ab",
-    // Braces
-    "i{", "a{", "i}", "a}", "iB", "aB",
-    // Brackets
-    "i[", "a[", "i]", "a]",
-    // Angle brackets
-    "i<", "a<", "i>", "a>",
-    // Paragraph and sentence
-    "ip", "ap", "is", "as",
-    // Tag
-    "it", "at",
-};
-
 // Check if position i starts a special key like <Esc>, <C-d>, etc.
 // Returns the full key string if found, empty string otherwise
 string tryParseSpecialKey(string_view sv, size_t i) {
@@ -71,67 +51,11 @@ string tryParseSpecialKey(string_view sv, size_t i) {
   return string(sv.substr(i, close - i + 1));
 }
 
-// Whitespace/edit specials that act as motions in Normal mode but aren't
-// in `ALL_MOTIONS` (the optimizer-explorable set). Recognized for
-// tokenization only — the optimizer doesn't emit these, but user
-// sequences and replays routinely contain them (`<Space>` as right-arrow,
-// `<BS>` as left-arrow, `<CR>` as "move to first non-blank on next
-// line"). Without this set, sequences containing them fell through to
-// Lua's char-by-char fallback, which has no insert-mode awareness.
-const unordered_set<string> REPLAY_MOTION_SPECIALS = {
-  "<Space>", "<BS>", "<CR>", "<Enter>", "<Return>", "<Tab>", "<Del>",
-};
-
-// Try to parse a motion at position i
-// Returns (motion string, length consumed) or ("", 0). The two lengths differ
-// when a target is named another way than `displayChar` writes it.
-pair<string, size_t> tryParseMotion(string_view sv, size_t i) {
-  if (i >= sv.size()) return {"", 0};
-
-  char c = sv[i];
-
-  // Handle <C-...> style motions
-  if (c == '<') {
-    string special = tryParseSpecialKey(sv, i);
-    if (!special.empty() &&
-        (ALL_MOTIONS.contains(special) || REPLAY_MOTION_SPECIALS.count(special))) {
-      return {special, special.size()};
-    }
-    return {"", 0};
+string displayMotion(string_view motion) {
+  if (motion.size() >= 2 && isFindCommand(motion.front())) {
+    if (auto target = parseDisplayChar(motion.substr(1))) return motion.front() + displayChar(*target);
   }
-
-  // Targets may be bracket-form display chars, e.g. f<Space>. Repeat commands
-  // `;` and `,` are parsed as separate motion tokens so replay can carry
-  // char-find state across intervening movement.
-  if ((c == 'f' || c == 'F' || c == 't' || c == 'T') && i + 1 < sv.size()) {
-    const string special = tryParseSpecialKey(sv, i + 1);
-    if (const optional<char> named = parseDisplayChar(special)) {
-      return {c + displayChar(*named), 1 + special.size()};
-    }
-    return {c + displayChar(sv[i + 1]), 2};
-  }
-
-  // Standard longest-match for other motions
-  for (size_t len = min(sv.size() - i, size_t{4}); len > 0; --len) {
-    string_view candidate = sv.substr(i, len);
-    if (ALL_MOTIONS.contains(candidate)) {
-      return {string(candidate), len};
-    }
-  }
-
-  return {"", 0};
-}
-
-// Try to parse a text object at position i (e.g., "iw", "a\"", "ib")
-string tryParseTextObject(string_view sv, size_t i) {
-  if (i + 1 >= sv.size()) return "";
-
-  // Text objects are 2 chars: i/a + object type
-  string candidate(sv.substr(i, 2));
-  if (TEXT_OBJECTS.count(candidate)) {
-    return candidate;
-  }
-  return "";
+  return string(motion);
 }
 
 // Try to parse a delete command at position i
@@ -167,28 +91,6 @@ pair<string, size_t> tryParseDelete(string_view sv, size_t i) {
   }
   if (c == 'g' && i + 1 < sv.size() && sv[i + 1] == 'J') {
     return {"gJ", 2};
-  }
-
-  // d + motion/textobj
-  if (c == 'd') {
-    if (i + 1 >= sv.size()) return {"", 0};
-
-    // dd = delete line
-    if (sv[i + 1] == 'd') {
-      return {"dd", 2};
-    }
-
-    // d + text object
-    string textObj = tryParseTextObject(sv, i + 1);
-    if (!textObj.empty()) {
-      return {"d" + textObj, 1 + textObj.size()};
-    }
-
-    // d + motion
-    auto [motion, motionLen] = tryParseMotion(sv, i + 1);
-    if (!motion.empty()) {
-      return {"d" + motion, 1 + motionLen};
-    }
   }
 
   return {"", 0};
@@ -238,28 +140,6 @@ pair<string, size_t> tryParseChange(string_view sv, size_t i) {
   // C = change to end of line
   if (c == 'C') {
     return {"C", 1};
-  }
-
-  // c + motion/textobj
-  if (c == 'c') {
-    if (i + 1 >= sv.size()) return {"", 0};
-
-    // cc = change line
-    if (sv[i + 1] == 'c') {
-      return {"cc", 2};
-    }
-
-    // c + text object
-    string textObj = tryParseTextObject(sv, i + 1);
-    if (!textObj.empty()) {
-      return {"c" + textObj, 1 + textObj.size()};
-    }
-
-    // c + motion
-    auto [motion, motionLen] = tryParseMotion(sv, i + 1);
-    if (!motion.empty()) {
-      return {"c" + motion, 1 + motionLen};
-    }
   }
 
   return {"", 0};
@@ -345,8 +225,9 @@ parseSequence(string_view sv) {
     // Parse optional count prefix only in command mode. Once a change
     // command has entered insert mode, digits are literal typed text and
     // must not be consumed as counts.
+    const size_t tokenStart = i;
     int count = parseCount(sv, i);
-    string countStr = count > 0 ? to_string(count) : "";
+    const string countStr(sv.substr(tokenStart, i - tokenStart));
 
     if (i >= sv.size()) break;
 
@@ -373,8 +254,10 @@ parseSequence(string_view sv) {
         continue;
       }
       // Text objects and `o`/`O` (to the other end) change the selection.
-      auto [selection, len] = tryParseMotion(sv, i);
-      if (const string textObject = tryParseTextObject(sv, i); !textObject.empty()) {
+      const auto motion = readMotion(sv.substr(i), true);
+      string selection = displayMotion(motion);
+      size_t len = motion.size();
+      if (const auto textObject = readTextObject(sv.substr(i)); !textObject.empty()) {
         selection = textObject;
         len = textObject.size();
       } else if (sv[i] == 'o' || sv[i] == 'O') {
@@ -392,13 +275,11 @@ parseSequence(string_view sv) {
       continue;
     }
 
-    size_t end = i;
-    int innerCount = 0;
-    if (!parseInfixCountedWordObject(sv, end, innerCount).empty()) {
-      bool change = sv[i] == 'c';
-      tokens.emplace_back(countStr + string(sv.substr(i, end - i)), change ? TokenKind::Change : TokenKind::Delete);
-      inInsertMode = change;
-      i = end;
+    const char command = sv[i];
+    if (auto op = parseOperator(sv, i, count)) {
+      inInsertMode = command == 'c';
+      tokens.emplace_back(sv.substr(tokenStart, i - tokenStart),
+                          inInsertMode ? TokenKind::Change : TokenKind::Delete, *op);
       continue;
     }
 
@@ -429,10 +310,10 @@ parseSequence(string_view sv) {
     }
 
     // Try to parse motion
-    auto [motion, motionLen] = tryParseMotion(sv, i);
+    const auto motion = readMotion(sv.substr(i), true);
     if (!motion.empty()) {
-      tokens.push_back(TaggedToken(countStr + motion, TokenKind::Movement));
-      i += motionLen;
+      tokens.push_back(TaggedToken(countStr + displayMotion(motion), TokenKind::Movement));
+      i += motion.size();
       continue;
     }
 

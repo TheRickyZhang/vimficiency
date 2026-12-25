@@ -69,7 +69,7 @@ message Filter {
   bool beats = 9;
   bool timed = 10;
   InclusiveRange query_size = 11;
-  // Scored or unbeaten with positive user effort.
+  // Runs that contribute to the efficiency score.
   bool scoring = 12;
 }
 
@@ -162,16 +162,14 @@ message SessionSummary {
   // The visible chart buckets with data.
   repeated DayScore days = 3;
   int32 no_result = 4;
-  int32 unbeaten = 5;
+  reserved 5, 9, 10;
   // Scored sessions whose keys cost less than the best sequence found.
   int32 beats = 6;
   Timing timing = 7;
   Filter no_result_drill = 8;
-  Filter unbeaten_drill = 9;
-  reserved 10;
   Filter beats_drill = 11;
   CommandSummary commands = 12;
-  repeated RunTag unbeaten_tags = 13;
+  repeated RunTag no_result_tags = 13;
   RunBreakdown breakdown = 14;
   repeated RunTag beats_tags = 15;
   int32 mark = 16;
@@ -214,20 +212,22 @@ message JournalSummary {
   Score score = 6;
   repeated DayScore days = 9;
   repeated Unscored unscored = 10;
-  int32 unbeaten = 11;
+  int32 no_result = 11;
   int32 deadline_hit = 12;
   // Rolled-up runs of the charted size the filter selects but for its
   // commands, which rollups do not keep; left out of every count.
   int32 rollup_runs_without_commands = 13;
-  Filter unbeaten_drill = 16;
+  Filter no_result_drill = 16;
   reserved 17;
   CommandSummary commands = 20;
-  repeated RunTag unbeaten_tags = 21;
+  repeated RunTag no_result_tags = 21;
   RunBreakdown breakdown = 22;
   int32 beats = 23;
   Filter beats_drill = 24;
   repeated RunTag beats_tags = 25;
   Filter unscored_drill = 26;
+  int32 crashed = 27;
+  Filter crashed_drill = 28;
 }
 
 message CommandRow {
@@ -326,7 +326,7 @@ message RunRow {
   bytes user_keys = 3;
   bytes best_seq = 4;
   double user_cost = 5;
-  // An unbeaten run's is its user_cost.
+  // A search without a result uses user_cost.
   double best_cost = 6;
   vf.journal.Sample.Outcome outcome = 7;
   bool nav_only = 8;
@@ -370,8 +370,7 @@ message RunDetail {
   int32 start_col = 3;
   int32 end_row = 4;
   int32 end_col = 5;
-  // Resolved keys as the search scored them (`sliceSearch` approximates gj/gk),
-  // like a session's `user_seq`.
+  // Resolved keys that executed, like a session's `user_seq`.
   bytes keys = 6;
   // Physical keys.
   bytes typed = 7;
@@ -382,4 +381,8 @@ message RunDetail {
   repeated Command commands = 10;
   Recording recording = 11;
   vf.IndentOptions indent = 12;
+  vf.ScreenLayout screen = 13;
+  optional int32 start_curswant = 14;
+  int32 window_height = 15;
+  int32 scroll_amount = 16;
 }

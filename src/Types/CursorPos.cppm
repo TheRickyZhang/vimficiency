@@ -10,7 +10,7 @@ export {
 
 // Adds targetCol for full vim-state cursor position representation
 struct CursorPos : Pos {
-  int targetCol = 0;  // The column we "want" to be at (for sticky column behavior)
+  int targetCol = 0;  // Desired display cell in layout-aware navigation, otherwise a byte column.
 
   CursorPos() = default;
   constexpr CursorPos(int l, int c) : Pos(l, c), targetCol(c) {}
@@ -20,8 +20,8 @@ struct CursorPos : Pos {
   // Column Assignment Methods
   // ==========================================================================
   //
-  // setCol(): Use for ALL horizontal position changes that establish a new
-  //           target position. Updates both col and targetCol.
+  // setCol() initializes both fields from a byte offset. Layout-aware
+  // navigation resolves that offset to a display cell after horizontal moves.
   //   - Insert mode entry (i, I, a, A)
   //   - After character deletions (d, x, etc.)
   //   - Line joins (J)

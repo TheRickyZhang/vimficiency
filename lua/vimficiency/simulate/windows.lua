@@ -278,7 +278,6 @@ end
 function M.teardown_keep_pool(ctx)
   local tab = ctx.state.sim_tab
   ctx.state.sim_tab = nil
-  ctx.state.precompute_gen = ctx.state.precompute_gen + 1
   ctx.destroy_status_bar()
 
   local focus_state = ctx.get_focus_state()

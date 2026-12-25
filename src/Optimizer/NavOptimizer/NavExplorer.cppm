@@ -20,6 +20,7 @@ export import vf.VimCore.VimCore;
 export import vf.VimCore.VimEndpointUtils;
 export import vf.VimCore.VimMotionUtils;
 export import vf.VimCore.VimOptions;
+import vf.VimCore.Upstream.ScreenMotion;
 
 export {
 
@@ -31,12 +32,6 @@ class NavExplorer {
     Before,
     InRange,
     After,
-  };
-
-  struct HorizontalBounds {
-    int lastCol;
-    int left;
-    int right;
   };
 
   struct DirectionalBoundary {
@@ -59,6 +54,7 @@ public:
                  int lineOffset)
       : lines_(lines),
         navContext_(navContext),
+        screenLines_(lines, navContext.screen),
         boundary_(boundary),
         params_(params),
         goalRange_(goalRange),
@@ -67,8 +63,10 @@ public:
 
   template<class OnStatic>
   void exploreAllStandardMotions(const NavState& base, OnStatic&& onStatic) {
-    exploreHorizontalMotions(base, onStatic);
+    exploreHorizontalMotions(base.getPos(), NavClassMask::All, onStatic);
     exploreVerticalMovements(base, onStatic);
+    exploreScreenMotion(base.getPos(), 1, onStatic);
+    exploreScreenMotion(base.getPos(), -1, onStatic);
     exploreWordMovements(Movement::WORD_MOTIONS, base, onStatic);
     exploreParagraphMovements<true>(Movement::FORWARD_PARAGRAPH_MOVEMENTS, base, onStatic);
     exploreParagraphMovements<false>(Movement::BACKWARD_PARAGRAPH_MOVEMENTS, base, onStatic);
@@ -83,6 +81,8 @@ public:
     CursorPos pos = base.getPos();
     NavClassMask m = classesForRange(pos, goalRange_.first, goalRange_.last);
     exploreClasses(base, m, onStatic);
+    if (pos < goalRange_.first) exploreScreenMotion(pos, 1, onStatic);
+    if (pos > goalRange_.last) exploreScreenMotion(pos, -1, onStatic);
   }
 
   template<class OnCounted, class OnFMotion>
@@ -106,19 +106,12 @@ private:
 
   const Lines& lines_;
   const NavContext& navContext_;
+  VimCore::ScreenLines screenLines_;
   const NavBoundary& boundary_;
   const NavOptimizerParams& params_;
   const CharInterval& goalRange_;
   const BufferIndex& bufferIndex_;
   int bufferLineOffset_ = 0;
-
-  inline HorizontalBounds horizontalBoundsForLine(int line) const {
-    return {
-        lines_[line].lastCol(),
-        (line == 0) ? boundary_.leftColOffset() : 0,
-        (line == lines_.lastLine()) ? boundary_.rightColOffset() : 0,
-    };
-  }
 
   inline DirectionalBoundary boundaryForDirection(bool forward) const {
     return {
@@ -143,7 +136,41 @@ private:
   }
 
   inline int clampTargetColToLine(int targetCol, int line) const {
+    if (screenLines_.supported()) return screenLines_.byteColAtDisplayCol(line, targetCol);
     return VimCore::clampCol(lines_, targetCol, line);
+  }
+
+  inline CursorPos motionEndpoint(KSId id, CursorPos pos) const {
+    if (!screenLines_.supported()) return pos;
+    switch (id) {
+      case KSId::j: case KSId::k: case KSId::gj: case KSId::gk: case KSId::Dollar:
+        return pos;
+      case KSId::gg: case KSId::G: case KSId::CtrlD: case KSId::CtrlU:
+        if constexpr (!VimOptions::startOfLine()) return pos;
+        break;
+      default: break;
+    }
+    pos.targetCol = screenLines_.cursorDisplayCol(pos);
+    return pos;
+  }
+
+  inline std::optional<CursorPos> screenEndpoint(CursorPos pos, int count) const {
+    if (!navContext_.screen.wrap || !screenLines_.supported()) return std::nullopt;
+    if (boundary_.leftColOffset() || boundary_.rightColOffset()) return std::nullopt;
+    if (!screenLines_.hasWrappedLines() &&
+        (pos.targetCol == TARGETCOL_EOL ||
+         (pos.targetCol >= 0 && pos.targetCol < navContext_.screen.firstWidth))) return std::nullopt;
+    const auto result = screenLines_.motion(pos, pos.targetCol, count);
+    if (!result || !result->completed) return std::nullopt;
+    CursorPos endpoint(result->pos.line, result->pos.col, result->desiredDisplayCol);
+    if (!isValidLocalLandingPosition(endpoint)) return std::nullopt;
+    return endpoint;
+  }
+
+  template<class OnStatic>
+  void exploreScreenMotion(CursorPos pos, int count, OnStatic& onStatic) const {
+    if (auto endpoint = screenEndpoint(pos, count))
+      emitMotion(count > 0 ? KSId::gj : KSId::gk, *endpoint, onStatic);
   }
 
   inline int maxLineIndex() const {
@@ -203,7 +230,7 @@ private:
 
   template<class OnStatic>
   void emitMotion(KSId id, CursorPos endpoint, OnStatic& onStatic) const {
-    onStatic(id, KeyedSequence::byId(id), endpoint);
+    onStatic(id, KeyedSequence::byId(id), motionEndpoint(id, endpoint));
   }
 
   template<CountClass C, class OnCounted>
@@ -215,7 +242,7 @@ private:
     assert(isValidLocalLandingPosition(newPos) &&
            "counted motion producer emitted invalid landing position");
     double penalty = runtimeCountPenalty<C>(CountPenaltyInput{cnt, cnt});
-    onCounted(baseMotion, KeyedSequence::byId(baseMotion), cnt, newPos, penalty);
+    onCounted(baseMotion, KeyedSequence::byId(baseMotion), cnt, motionEndpoint(baseMotion, newPos), penalty);
   }
 
   struct CountedEndpoint {
@@ -306,26 +333,25 @@ private:
   }
 
   template<class OnStatic>
-  void exploreHorizontalMotions(const NavState& base, OnStatic& onStatic) {
-    CursorPos pos = base.getPos();
-    auto bounds = horizontalBoundsForLine(pos.line);
-
-    if (pos.col > bounds.left)
-      emitMotion(KSId::h, {pos.line, pos.col - 1}, onStatic);
-
-    if (pos.col < bounds.lastCol - bounds.right)
-      emitMotion(KSId::l, {pos.line, pos.col + 1}, onStatic);
-
-    if (pos.col > bounds.left || (bounds.left == 0 && pos.col == 0 && pos.targetCol != 0))
-      emitMotion(KSId::Zero, {pos.line, bounds.left}, onStatic);
-
-    int fnb = caretTargetCol(pos);
-    if (fnb >= bounds.left && fnb <= bounds.lastCol - bounds.right && fnb != pos.col)
-      emitMotion(KSId::Caret, {pos.line, fnb}, onStatic);
-
-    int dollarCol = bounds.lastCol - bounds.right;
-    if (dollarCol > pos.col && dollarCol >= bounds.left)
-      emitMotion(KSId::Dollar, {pos.line, dollarCol, TARGETCOL_EOL}, onStatic);
+  void exploreHorizontalMotions(CursorPos pos, NavClassMask classes, OnStatic& onStatic) {
+    const bool left = has(classes, NavClassMask::Left);
+    const bool right = has(classes, NavClassMask::Right);
+    const Line& line = lines_[pos.line];
+    const int lastCol = line.lastCol();
+    auto emit = [&](KSId id, CursorPos endpoint) {
+      if (isValidLocalLandingPosition(endpoint)) emitMotion(id, endpoint, onStatic);
+    };
+    if (left && pos.col > 0)
+      emit(KSId::h, {pos.line, VimChar::previous(line, pos.col)});
+    if (right && pos.col < lastCol)
+      emit(KSId::l, {pos.line, VimChar::next(line, pos.col)});
+    if (left && (pos.col != 0 || pos.targetCol != 0))
+      emit(KSId::Zero, {pos.line, 0});
+    const int fnb = caretTargetCol(pos);
+    if ((left && fnb < pos.col) || (right && fnb > pos.col))
+      emit(KSId::Caret, {pos.line, fnb});
+    if (right && pos.col < lastCol)
+      emit(KSId::Dollar, {pos.line, lastCol, TARGETCOL_EOL});
   }
 
   template<bool Down, class OnStatic>
@@ -409,7 +435,7 @@ private:
       int lastLine = maxLineIndex();
       if (endpointLine == lastLine &&
           !VimCore::isParagraphSeparatorLine(lines_[endpointLine])) {
-        endpointCol = horizontalBoundsForLine(endpointLine).lastCol;
+        endpointCol = lines_[endpointLine].lastCol();
       }
     }
 
@@ -440,6 +466,7 @@ private:
 
   template<bool Forward, class OnStatic>
   void exploreScrollMovements(const NavState& base, OnStatic& onStatic) {
+    if (screenLines_.hasWrappedLines()) return;
     CursorPos pos = base.getPos();
 
     const auto& specs = Forward ? Movement::FORWARD_SCROLL_MOVEMENTS : Movement::BACKWARD_SCROLL_MOVEMENTS;
@@ -488,7 +515,9 @@ private:
       fMotion.append(c);
       fMotion.append(repeatMotion, cnt);
 
-      onFMotion(fMotion, col);
+      CursorPos endpoint(pos.line, col);
+      if (screenLines_.supported()) endpoint.targetCol = screenLines_.cursorDisplayCol(endpoint);
+      onFMotion(fMotion, endpoint);
     }
   }
 
@@ -576,21 +605,16 @@ private:
   template<bool Forward, class OnCounted>
   void exploreCountedHorizontalMotions(const NavState& base, OnCounted& onCounted) {
     CursorPos pos = base.getPos();
-    auto bounds = horizontalBoundsForLine(pos.line);
-
-    int maxCount = Forward
-        ? (bounds.lastCol - bounds.right - pos.col)
-        : (pos.col - bounds.left);
-    auto countRange = boundedPrefixRange(maxCount);
-    if (!countRange) return;
-
-    const KSId motion = Forward ? KSId::l : KSId::h;
-    for (int cnt = countRange->min; cnt <= countRange->max; cnt++) {
-      int newCol = Forward ? (pos.col + cnt) : (pos.col - cnt);
-      CursorPos newPos(pos.line, newCol);
-      if (!isValidLocalLandingPosition(newPos)) continue;
-      exploreCountMotion<CountClass::MovementChar>(motion, cnt,
-                                                 newPos, onCounted);
+    const Line& line = lines_[pos.line];
+    const int edge = Forward ? line.lastCol() : 0;
+    int col = pos.col;
+    for (int count = 1; count <= params_.maxPrefixCount && col != edge; ++count) {
+      col = Forward ? VimChar::next(line, col) : VimChar::previous(line, col);
+      CursorPos endpoint(pos.line, col);
+      if (count >= params_.minPrefixCount && isValidLocalLandingPosition(endpoint)) {
+        exploreCountMotion<CountClass::MovementChar>(
+            Forward ? KSId::l : KSId::h, count, endpoint, onCounted);
+      }
     }
   }
 
@@ -606,50 +630,25 @@ private:
     }
     exploreGlobalCountMotions<Forward>(base, onCounted);
     exploreCountedVerticalMotions<Forward>(base, onCounted);
+    if (navContext_.screen.wrap && screenLines_.supported()) {
+      for (int count = params_.minPrefixCount; count <= params_.maxPrefixCount; ++count) {
+        auto endpoint = screenEndpoint(base.getPos(), Forward ? count : -count);
+        if (!endpoint) break;
+        exploreCountMotion<CountClass::MovementLine>(Forward ? KSId::gj : KSId::gk,
+                                                    count, *endpoint, onCounted);
+      }
+    }
   }
 
   template<class OnStatic>
   void exploreClasses(const NavState& base, NavClassMask m, OnStatic& onStatic) {
     using M = NavClassMask;
-    if (has(m, M::Left))          exploreLeftMotions(base, onStatic);
-    if (has(m, M::Right))         exploreRightMotions(base, onStatic);
+    if (has(m, M::Left) || has(m, M::Right))
+      exploreHorizontalMotions(base.getPos(), m, onStatic);
     if (has(m, M::Up))            exploreUpMotions(base, onStatic);
     if (has(m, M::Down))          exploreDownMotions(base, onStatic);
     if (has(m, M::ForwardCross))  exploreForwardCrossingMotions(base, onStatic);
     if (has(m, M::BackwardCross)) exploreBackwardCrossingMotions(base, onStatic);
-  }
-
-  template<class OnStatic>
-  void exploreLeftMotions(const NavState& base, OnStatic& onStatic) {
-    CursorPos pos = base.getPos();
-    auto bounds = horizontalBoundsForLine(pos.line);
-
-    if (pos.col > bounds.left)
-      emitMotion(KSId::h, {pos.line, pos.col - 1}, onStatic);
-
-    if (pos.col > bounds.left)
-      emitMotion(KSId::Zero, {pos.line, bounds.left}, onStatic);
-
-    int fnb = caretTargetCol(pos);
-    if (fnb >= bounds.left && fnb <= bounds.lastCol - bounds.right && fnb < pos.col)
-      emitMotion(KSId::Caret, {pos.line, fnb}, onStatic);
-  }
-
-  template<class OnStatic>
-  void exploreRightMotions(const NavState& base, OnStatic& onStatic) {
-    CursorPos pos = base.getPos();
-    auto bounds = horizontalBoundsForLine(pos.line);
-
-    if (pos.col < bounds.lastCol - bounds.right)
-      emitMotion(KSId::l, {pos.line, pos.col + 1}, onStatic);
-
-    int dollarCol = bounds.lastCol - bounds.right;
-    if (dollarCol > pos.col && dollarCol >= bounds.left)
-      emitMotion(KSId::Dollar, {pos.line, dollarCol, TARGETCOL_EOL}, onStatic);
-
-    int fnb = caretTargetCol(pos);
-    if (fnb >= bounds.left && fnb <= bounds.lastCol - bounds.right && fnb > pos.col)
-      emitMotion(KSId::Caret, {pos.line, fnb}, onStatic);
   }
 
   template<class OnStatic>

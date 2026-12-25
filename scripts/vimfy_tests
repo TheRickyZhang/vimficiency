@@ -207,7 +207,7 @@ run_generated() {
 run_lua() {
   local file="${1:-}"
   local lib="$build_dir/libvimficiency.so"
-  if [[ ! -f "$lib" ]]; then
+  if [[ -z "$file" && ! -f "$lib" ]]; then
     echo "error: $lib not found" >&2
     echo "  Run: cmake -G Ninja -B build && cmake --build build --target vimficiency" >&2
     exit 1
@@ -217,7 +217,7 @@ run_lua() {
     local data_home status=0
     data_home="$(mktemp -d)"
     VIMFICIENCY_LIB_PATH="$lib" VF_TEST_FILE="$file" XDG_DATA_HOME="$data_home" \
-      nvim --headless -u NONE -U NONE -l "$repo_root/tests/lua/runner.lua" || status=$?
+      "${VF_NVIM:-nvim}" --headless -u NONE -U NONE -l "$repo_root/tests/lua/runner.lua" || status=$?
     rm -rf "$data_home"
     return $status
   else

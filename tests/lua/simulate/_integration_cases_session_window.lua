@@ -8,6 +8,28 @@ return function(ctx)
 
   return {
   {
+    name = "replacing a pending View stops its probe and opens only the new replay",
+    run = function(next)
+      local tabs = #vim.api.nvim_list_tabpages()
+      local spawn = vim.system
+      local probe
+      helpers.with_patch({ { vim, "system", function(...)
+        probe = spawn(...)
+        return probe
+      end } }, function()
+        sim.simulate_compare({ "old" }, 0, 0, {
+          suggestions = { { seq = string.rep("hl", 128) } },
+        })
+      end)
+      with_replay({ "x" }, { "new" }, function()
+        local result = probe:wait(2000)
+        assert_true(result.signal ~= 0 or result.code ~= 0, "replaced probe stopped")
+        assert_eq(#vim.api.nvim_list_tabpages(), tabs + 1, "only one replay opened")
+        assert_eq(sim._debug_get_states()[1][2].lines, { "ew" }, "replacement replay")
+      end, next)
+    end,
+  },
+  {
     name = "externally closed replay releases its focused buffers and the next View returns to its own source",
     run = function(next)
       with_replay({ "w", "$" }, { "one two" }, function()

@@ -1,6 +1,7 @@
 module vf.Stats.Commands;
 
 import std.compat;
+import vf.Interpreter.ParserChar;
 import vf.Interpreter.SequenceDisplay;
 import vf.Interpreter.SequenceParser;
 import vf.Types.KeyNotation;
@@ -25,7 +26,6 @@ constexpr array<pair<string_view, string_view>, 20> TWINS = {{
 
 constexpr array<string_view, 2> PUT_FAMILIES = {"p|P", "gp|gP"};
 constexpr array<string_view, 3> UNDO_FAMILIES = {"u", "U", "<C-r>"};
-// Only a gj/gk that stayed on its line keeps this family; the rest are j/k.
 constexpr array<string_view, 1> SCREEN_LINE_FAMILIES = {"gj|gk"};
 constexpr array<string_view, 1> BYTE_FAMILIES = {"go"};
 constexpr array<string_view, 3> SCREEN_FAMILIES = {"H", "M", "L"};
@@ -44,26 +44,17 @@ constexpr array<pair<string_view, string_view>, 4> POSITIONS = {{
 }};
 constexpr string_view SAME_LINE = " (same line)";
 
-// A count starts at 1-9: `0` is a motion.
-size_t countDigits(string_view text) {
-  if (text.starts_with('0')) return 0;
-  size_t i = 0;
-  while (i < text.size() && text[i] >= '0' && text[i] <= '9') i++;
-  return i;
-}
-
-// The count `text` starts with, removed from it; 0 when there is none.
 int takeCount(string_view& text) {
-  const size_t digits = countDigits(text);
-  int count = 0;
-  from_chars(text.data(), text.data() + digits, count);
+  size_t digits = 0;
+  const int count = parseCount(text, digits);
   text.remove_prefix(digits);
   return count;
 }
 
 // fa, Fb, 2tc, re → f_, F_, 2t_, r_: the target character is arbitrary.
 string collapseTarget(string_view token) {
-  const size_t i = countDigits(token);
+  size_t i = 0;
+  parseCount(token, i);
   if (i < token.size() && string_view("fFtTrR").contains(token[i])) {
     const string_view target = token.substr(i + 1);
     if (target.size() == 1 || (target.size() > 2 && target.front() == '<' && target.back() == '>')) {
@@ -98,27 +89,22 @@ struct Family {
   int count = 0;
   // What a count addresses when it is a position; empty otherwise.
   string_view position;
-  bool sameLine = false;
 };
 
-// A command's twin family. Synonyms fold first: `ce` acts as `cw` (`:h cw`),
-// and a `gj`/`gk` that crossed lines as `j`/`k` (countWithinLine keeps the
-// rest apart).
+// Fold ce/cE into cw/cW before grouping opposite directions (:h cw).
 Family commandFamily(string_view command) {
-  Family out{.sameLine = command.ends_with(SAME_LINE)};
-  if (out.sameLine) command.remove_suffix(SAME_LINE.size());
+  Family out;
+  if (command.ends_with(SAME_LINE)) command.remove_suffix(SAME_LINE.size());
   out.count = takeCount(command);
   string_view op;
   if (command.size() > 1 && string_view("dcy").contains(command[0])) {
     op = command.substr(0, 1);
     command.remove_prefix(1);
-    if (const int inner = takeCount(command)) out.count = max(out.count, 1) * inner;
+    out.count = operatorCount(out.count, takeCount(command));
   }
   string_view motion = command;
   if (op == "c" && motion == "e") motion = "w";
   if (op == "c" && motion == "E") motion = "W";
-  if (!out.sameLine && motion == "gj") motion = "j";
-  if (!out.sameLine && motion == "gk") motion = "k";
 
   out.name = format("{}{}", op, motion);
   for (const auto& [first, second] : TWINS) {
@@ -143,7 +129,7 @@ string rowName(string_view command) {
   } else if (family.count >= 2) {
     row += " ×2–3";
   }
-  return family.sameLine ? row + string(SAME_LINE) : row;
+  return row;
 }
 
 int total(const CommandCounts& counts) {
@@ -251,7 +237,7 @@ bool movedWithinLine(string_view keys, Pos before, Pos after) {
 }
 
 void countWithinLine(CommandCounts& counts, string_view keys) {
-  counts.commands[string(keys) + " (same line)"]++;
+  counts.commands[string(keys).append(SAME_LINE)]++;
 }
 
 void countInsertKeys(CommandCounts& counts, string_view pressed) {

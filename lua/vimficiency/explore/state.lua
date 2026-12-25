@@ -1,4 +1,5 @@
 local v                = vim.api
+local result_mod       = require("vimficiency.explore.runtime.result")
 local config           = require("vimficiency.config")
 local ffi_explore      = require("vimficiency.ffi.explore")
 local ffi_optimizer    = require("vimficiency.ffi.optimizer")
@@ -27,6 +28,8 @@ end
 ---@param a VF.Explore.Active
 function M.fetch(a)
   a.state = ffi_explore.explore_state(a.view_id)
+  M.check_screen(a)
+  if a.screen_pending then return end
   local t0 = vim.uv.hrtime()
   a.recommendations = ffi_explore.explore_recommendations(
     a.view_id, a.recommendation_count, M.resolve_overrides(),
@@ -49,13 +52,27 @@ end
 function M.refresh_ui(a)
   M.fetch(a)
   v.nvim_win_set_cursor(a.scratch.win, { a.state.cursor.row + 1, a.state.cursor.col })
+  if a.state.curswant then
+    v.nvim_win_call(a.scratch.win, function() vim.fn.winrestview({ curswant = a.state.curswant }) end)
+  end
   render(a)
 end
 
 ---@param a VF.Explore.Active
 function M.reconfigure_plan(a)
-  local job = ffi_explore.explore_reconfigure_start_async(a.view_id, M.resolve_overrides(), a.compute_deadline_ms)
+  local screen = result_mod.screen(a.result, a.scratch.win)
+  local changed = not vim.deep_equal(screen, a.screen)
+  if changed then
+    a.recommendations, a.header_rows.optimal = {}, {}
+    render(a)
+  end
+  local job = ffi_explore.explore_reconfigure_start_async(
+    a.view_id, M.resolve_overrides(), a.compute_deadline_ms, screen, true)
   if a.poll_handle then poller.cancel(a.poll_handle) end
+  a.requested_screen, a.screen_pending = screen, changed
+  local function clear_pending()
+    a.requested_screen, a.screen_pending = nil, nil
+  end
   a.poll_handle = poller.start(function()
     -- Poll installs the new plan. Let native editing and deferred snapshot delivery finish first.
     if a.restoring or a.pending or
@@ -64,23 +81,39 @@ function M.reconfigure_plan(a)
     if pos[1] ~= a.state.cursor.row + 1 or pos[2] ~= a.state.cursor.col or
         a.scratch_tick ~= v.nvim_buf_get_changedtick(a.scratch.buf) then return end
     return ffi_explore.explore_reconfigure_poll(job)
-  end, function() ffi_explore.explore_cancel(job) end, function(result)
+  end, function()
+    clear_pending()
+    ffi_explore.explore_cancel(job)
+  end, function(result)
+    a.screen = screen
+    clear_pending()
     if result.reset then
       a.pending = nil
       a.warning = nil
       a.on_key_buffer = ""
       a.on_key_events = {}
       M.restore(a)
-      vim.notify("vimfy explore: optimizer settings changed the plan; reset explore state", vim.log.levels.INFO)
+      vim.notify("vimfy explore: the plan changed; reset explore state", vim.log.levels.INFO)
     else
       M.fetch(a)
       render(a)
     end
   end, function()
+    clear_pending()
     ffi_explore.explore_cancel(job)
     list_render.render(a, insert_helpers.current_continuation(a))
   end)
   list_render.render(a, insert_helpers.current_continuation(a))
+end
+
+---@param a VF.Explore.Active
+function M.check_screen(a)
+  if not a.view_id then return end
+  local expected = a.screen
+  if a.screen_pending then expected = a.requested_screen end
+  if not vim.deep_equal(expected, result_mod.screen(a.result, a.scratch.win)) then
+    M.reconfigure_plan(a)
+  end
 end
 
 ---@param a VF.Explore.Active

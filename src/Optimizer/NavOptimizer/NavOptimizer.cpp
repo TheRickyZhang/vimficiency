@@ -155,8 +155,8 @@ LandingNavResult NavOptimizer::optimize(
           stats.incrementMotionsEmitted();
           Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isTerminal);
         };
-    auto onFMotion = [&](const KeyedSequence& motion, int newCol) {
-          NavState next = states.afterFMotion(s, motion, newCol);
+    auto onFMotion = [&](const KeyedSequence& motion, CursorPos endpoint) {
+          NavState next = states.afterFMotion(s, motion, endpoint);
           stats.incrementMotionsEmitted();
           Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isTerminal);
         };

@@ -14,8 +14,7 @@ namespace VimCore {
 
 // Convert an inclusive character position into a same-line half-open endpoint.
 inline CursorPos onePastOnSameLine(const Lines& lines, const CursorPos& inclusivePos) {
-  int lineLen = static_cast<int>(lines[inclusivePos.line].size());
-  return CursorPos(inclusivePos.line, std::min(inclusivePos.col + 1, lineLen));
+  return CursorPos(inclusivePos.line, VimChar::next(lines[inclusivePos.line], inclusivePos.col));
 }
 
 inline bool hasOnlyBlankPrefix(std::string_view line, int endCol, int contentStartCol = 0) {

@@ -39,9 +39,9 @@ void NavState::applyCountedMotionImpl(const KeyedSequence& baseMotion, int cnt,
   }
 }
 
-void NavState::applyFMotionImpl(const KeyedSequence& fMotion, int newCol,
+void NavState::applyFMotionImpl(const KeyedSequence& fMotion, CursorPos endpoint,
                                    const Config& config) {
-  pos.setCol(newCol);
+  pos = endpoint;
   movementSequence.append(fMotion.seq.view());
   effort = runningEffort.append(fMotion.keys, config);
 }

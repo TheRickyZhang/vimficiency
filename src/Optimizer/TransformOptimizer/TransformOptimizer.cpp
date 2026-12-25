@@ -166,8 +166,7 @@ TransformResult TransformOptimizer::optimizeImpl(const Lines &initialLines, cons
   for (int line = 0; line <= initialLines.lastLine(); line++) {
     for (int col = 0; col < initialLines[line].effectiveSize(); col++) {
       int effCol = col + (line == 0 ? leftColOffset : 0);
-      int effLineLen = effectiveLines.getSize(line);
-      if (effLineLen > 0 && effCol >= effLineLen) {
+      if (!effectiveLines.contains({line, effCol})) {
         startIndex++;
         continue;
       }
@@ -336,7 +335,7 @@ TransformResult TransformOptimizer::optimizeImpl(const Lines &initialLines, cons
             Edit::EXCLUSIVE_BACKWARD_WORD_EDITS, pos, lines, onDeletion);
       }
       if (pos.col > 0 && firstSuffixCol > 0) {
-        dispatch.moveByMotion(CursorPos(pos.line, pos.col - 1),
+        dispatch.moveByMotion(CursorPos(pos.line, VimChar::previous(lines[pos.line], pos.col)),
                               SequenceBinding(KeyedSequence::h, bank[KSId::h]),
                               EntryCurswant::Ignored);
       }
@@ -354,7 +353,7 @@ TransformResult TransformOptimizer::optimizeImpl(const Lines &initialLines, cons
         explorer.exploreCountedJoinCommands(pos, lines, params.minPrefixCount, onCountedJoin);
       }
       if (pos.col < lines[0].lastCol() && lines.getSize(0) > leftColOffset) {
-        dispatch.moveByMotion(CursorPos(0, pos.col + 1),
+        dispatch.moveByMotion(CursorPos(0, VimChar::next(lines[0], pos.col)),
                               SequenceBinding(KeyedSequence::l, bank[KSId::l]),
                               EntryCurswant::Ignored);
       }

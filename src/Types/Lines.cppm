@@ -6,6 +6,7 @@ export module vf.Types.Lines;
 import std.compat;
 export import :CharInterval;
 export import vf.Types.CursorPos;
+export import vf.VimCore.Upstream.VimChar;
 
 export {
 
@@ -13,7 +14,7 @@ struct Line final : std::string {
   using std::string::string;
 
   inline int effectiveSize() const { return empty() ? 1 : static_cast<int>(size()); }
-  inline int lastCol() const { return effectiveSize() - 1; }
+  inline int lastCol() const { return VimChar::previous(*this, static_cast<int>(size())); }
 
   inline char get(int col) const {
     if (empty()) {
@@ -79,7 +80,7 @@ struct Lines final : std::vector<Line> {
 
   inline CursorPos getNextPos(CursorPos pos) const {
     if (pos.col < (*this)[pos.line].lastCol()) {
-      return CursorPos(pos.line, pos.col + 1);
+      return CursorPos(pos.line, VimChar::next((*this)[pos.line], pos.col));
     }
     if (pos.line < lastLine()) {
       return CursorPos(pos.line + 1, 0);
@@ -89,7 +90,7 @@ struct Lines final : std::vector<Line> {
 
   inline CursorPos getPrevPos(CursorPos pos) const {
     if (pos.col > 0) {
-      return CursorPos(pos.line, pos.col - 1);
+      return CursorPos(pos.line, VimChar::previous((*this)[pos.line], pos.col));
     }
     if (pos.line > 0) {
       int prevLine = pos.line - 1;
@@ -105,14 +106,14 @@ struct Lines final : std::vector<Line> {
   inline bool contains(const CursorPos& pos) const {
     if (pos.line < 0 || pos.line > lastLine()) return false;
     const auto& line = data()[pos.line];
-    return pos.col >= 0 && pos.col <= line.lastCol();
+    return pos.col >= 0 && pos.col <= line.lastCol() && VimChar::head(line, pos.col) == pos.col;
   }
 
   // Nearest position that `contains()` accepts
   inline CursorPos clamp(const CursorPos& pos) const {
     const int line = std::clamp(pos.line, 0, lastLine());
     const auto& l = data()[line];
-    return CursorPos(line, std::clamp(pos.col, 0, l.lastCol()));
+    return CursorPos(line, VimChar::head(l, std::clamp(pos.col, 0, l.lastCol())));
   }
 
   inline char get(const CursorPos& pos) const {

@@ -60,7 +60,7 @@ double orderKey(const Run& run, RunOrder order) {
 
 bool matches(const Selection& selection, const RunKey& key) {
   if (!selection.journal || !matchesDayAndOutcome(selection, key.day, key.outcome)) return false;
-  if (selection.scoring && !isScoring(key.outcome)) return false;
+  if (selection.scoring && !key.scoring) return false;
   if (selection.windowSize != 0 && key.windowSize != selection.windowSize) return false;
   return selection.change == Change::Any || key.navOnly == (selection.change == Change::Nav);
 }

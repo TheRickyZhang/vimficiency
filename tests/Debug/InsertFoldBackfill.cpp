@@ -17,6 +17,7 @@
 #include "proto/journal.pb.h"
 
 import std.compat;
+import vf.Interpreter.SequenceParser;
 import vf.Journal.Replay;
 import vf.Storage.RecordFile;
 import vf.Types.KeyNotation;
@@ -29,8 +30,22 @@ namespace fs = std::filesystem;
 namespace {
 
 // Keys whose replay could reach past the scratch buffer or end the replay. The
-// replay also runs with a shell that fails.
+// replay also runs with a shell that fails. Typed text only needs the Insert set.
 const set<string_view> UNSAFE_KEYS = {":", "!", "=", "Q", "K", "Z", "<Cmd>", "<C-r>", "<C-o>", "<C-\\>", "<C-z>"};
+const set<string_view> UNSAFE_INSERT_KEYS = {"<C-c>", "<Cmd>", "<C-r>", "<C-o>", "<C-\\>", "<C-z>"};
+
+bool noneUnsafe(string_view keys, const set<string_view>& unsafe) {
+  return ranges::none_of(splitKeys(keys), [&](string_view key) { return unsafe.contains(key); });
+}
+
+// Where the parser can't place the keys, every key is checked as a command.
+bool safeToReplay(string_view keys) {
+  const auto tokens = parseSequence(keys);
+  if (!tokens) return noneUnsafe(keys, UNSAFE_KEYS);
+  return ranges::all_of(*tokens, [](const TaggedToken& t) {
+    return noneUnsafe(t.token, t.kind == TokenKind::TypedText ? UNSAFE_INSERT_KEYS : UNSAFE_KEYS);
+  });
+}
 
 const vector<string> SESSION_SHELVES = {"sessions", "saved", "pinned"};
 
@@ -93,19 +108,17 @@ json candidate(string_view keys, string_view typed, json from, json to, json ind
   const auto pressed = splitKeys(typed);
   json offsets = json::array({0});
   for (const auto key : pressed) offsets.push_back(offsets.back().get<size_t>() + key.size());
-  auto safe = [](const vector<string_view>& split) {
-    return ranges::none_of(split, [](string_view key) { return UNSAFE_KEYS.contains(key); });
-  };
   json variants = json::array();
   const auto resolved = splitKeys(keys);
-  if (resolved.size() == pressed.size() && safe(resolved)) variants.push_back({{"source", "resolved"}, {"keys", keyList(keys)}, {"offsets", offsets}});
-  if (typed != keys && safe(pressed)) {
+  if (resolved.size() == pressed.size() && safeToReplay(keys)) variants.push_back({{"source", "resolved"}, {"keys", keyList(keys)}, {"offsets", offsets}});
+  if (typed != keys && safeToReplay(typed)) {
     json applied = json::object();
     for (const auto key : pressed) {
       const auto it = mappings.find(key);
-      if (it != mappings.end() && safe(splitKeys(it->second))) applied[it->first] = it->second;
+      if (it != mappings.end() && noneUnsafe(it->second, UNSAFE_KEYS)) applied[it->first] = it->second;
     }
-    if (!applied.empty()) variants.push_back({{"source", "mapped"}, {"keys", keyList(typed)}, {"offsets", offsets}, {"mappings", applied}});
+    // Mappings can leave Insert, so the parser's view of the typed text doesn't hold.
+    if (!applied.empty() && noneUnsafe(typed, UNSAFE_KEYS)) variants.push_back({{"source", "mapped"}, {"keys", keyList(typed)}, {"offsets", offsets}, {"mappings", applied}});
     variants.push_back({{"source", "pressed"}, {"keys", keyList(typed)}, {"offsets", offsets}});
   }
   if (variants.empty()) return nullptr;

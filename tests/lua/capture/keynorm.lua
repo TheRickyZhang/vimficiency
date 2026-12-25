@@ -3,6 +3,11 @@
 
 local keynorm = require("vimficiency.capture.keynorm")
 
+test("normalize: raw Ctrl bytes, special keys and literal notation", function()
+  local raw = "é" .. string.char(21) .. vim.keycode("<BS>") .. "<C-U>"
+  assert_eq(keynorm.normalize(raw), "é<C-u><BS><lt>C-U>")
+end)
+
 test("is_mouse: true for clicks, drags, releases, wheel, move", function()
   for _, tok in ipairs({
     "<LeftMouse>", "<LeftRelease>", "<LeftDrag>",

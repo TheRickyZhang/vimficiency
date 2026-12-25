@@ -165,7 +165,7 @@ void fillRunTags(const Scope& scope, const Filter& base,
 
 template <typename Section>
 void fillOutcomeTags(Section& out, const Scope& scope) {
-  if (out.unbeaten()) fillRunTags(scope, out.unbeaten_drill(), *out.mutable_unbeaten_tags());
+  if (out.no_result()) fillRunTags(scope, out.no_result_drill(), *out.mutable_no_result_tags());
   if (out.beats()) fillRunTags(scope, out.beats_drill(), *out.mutable_beats_tags());
 }
 
@@ -318,8 +318,8 @@ struct Breakdown {
   }
 };
 
-constexpr initializer_list<Sample::Outcome> UNSCORED = {Sample::too_large, Sample::no_result,
-                                                Sample::unsupported, Sample::crashed};
+constexpr initializer_list<Sample::Outcome> UNSCORED = {Sample::too_large, Sample::unsupported};
+constexpr initializer_list<Sample::Outcome> NO_RESULTS = {Sample::no_result, Sample::unbeaten};
 
 struct CommandTally {
   CommandCounts user;
@@ -362,8 +362,7 @@ void fillCommands(vf::stats::CommandSummary& out, const CommandTally& tally, con
 void summarizeSessions(vf::stats::SessionSummary& out, const Scope& scope, const Filter& base,
                        Weight weight, Chart chart) {
   const Filter sessions = drillSource(base, Filter::sessions);
-  *out.mutable_no_result_drill() = drillOutcomes(sessions, {Sample::no_result});
-  *out.mutable_unbeaten_drill() = drillOutcomes(sessions, {Sample::unbeaten});
+  *out.mutable_no_result_drill() = drillOutcomes(sessions, NO_RESULTS);
   *out.mutable_beats_drill() = drillBeats(sessions);
 
   Scores scores{chart};
@@ -387,10 +386,8 @@ void summarizeSessions(vf::stats::SessionSummary& out, const Scope& scope, const
     kind.addSize(session, weight, scoring);
     switch (session.outcome) {
       case Sample::no_result:
-        out.set_no_result(out.no_result() + 1);
-        break;
       case Sample::unbeaten:
-        out.set_unbeaten(out.unbeaten() + 1);
+        out.set_no_result(out.no_result() + 1);
         break;
       default:
         if (user < session.bestCost) out.set_beats(out.beats() + 1);
@@ -427,7 +424,10 @@ void summarizeJournal(vf::stats::JournalSummary& out, const Scope& scope, const 
   visitJournal(scope, scope.selection, [&](const RunKey& key, const RunTotals& totals) {
     const bool isCharted = key.windowSize == charted;
     if (!isScoring(key.outcome)) {
-      if (isCharted) unscored[key.outcome] += totals.runs;
+      if (isCharted) {
+        if (key.outcome == Sample::crashed) out.set_crashed(out.crashed() + totals.runs);
+        else unscored[key.outcome] += totals.runs;
+      }
       return;
     }
     const ScoreTotals& score = totals.score(weight);
@@ -436,9 +436,8 @@ void summarizeJournal(vf::stats::JournalSummary& out, const Scope& scope, const 
 
     breakdown.kind(key.navOnly).score.merge(score);
     out.set_deadline_hit(out.deadline_hit() + totals.deadlineHit);
-    const bool unbeaten = key.outcome == Sample::unbeaten;
-    if (unbeaten) out.set_unbeaten(out.unbeaten() + totals.runs);
-    if (!unbeaten) commands.add(totals, totals.runs);
+    if (key.outcome == Sample::scored) commands.add(totals, totals.runs);
+    else out.set_no_result(out.no_result() + totals.runs);
     if (!chart.subday()) scores.at(chart.bucket(key.day, 0)).merge(score);
   });
 
@@ -472,7 +471,8 @@ void summarizeJournal(vf::stats::JournalSummary& out, const Scope& scope, const 
   breakdown.fill(*out.mutable_breakdown(), runs);
   fillChart(out, scores, chart, drillScore(runs));
   fillCommands(*out.mutable_commands(), commands, drillOutcomes(runs, {Sample::scored}));
-  *out.mutable_unbeaten_drill() = drillOutcomes(runs, {Sample::unbeaten});
+  *out.mutable_no_result_drill() = drillOutcomes(runs, NO_RESULTS);
+  *out.mutable_crashed_drill() = drillOutcomes(runs, {Sample::crashed});
   fillOutcomeTags(out, scope);
   *out.mutable_unscored_drill() = drillOutcomes(runs, UNSCORED);
   for (const Sample::Outcome outcome : UNSCORED) {

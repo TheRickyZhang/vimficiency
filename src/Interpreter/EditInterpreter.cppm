@@ -1,6 +1,7 @@
 export module vf.Interpreter.EditInterpreter;
 
 import std.compat;
+export import vf.Interpreter.CommandParser;
 export import vf.Types.NavContext;
 export import vf.VimCore.VimOptions;
 export import vf.Types.CharLineRange;
@@ -17,11 +18,23 @@ class ParsedEdit {
   // 0 -> no count, OK since it is impossible for 0 to be a count.
   // important to distinguish since 1{action} sometimes != action!
   int count;
+  std::size_t operandOffset = 1;
 
 public:
-  std::string_view edit;  // The edit string (e.g., "x", "dd", "ciw", "dfa")
+  std::string_view edit;  // Source spelling after the outer count.
 
-  inline ParsedEdit(std::string_view e, int c = 0) : edit(e), count(c) {}
+  inline ParsedEdit(std::string_view e, int c = 0) : count(c), edit(e) {}
+
+  inline ParsedEdit(std::string_view spelling, ParsedOperator op)
+      : count(op.count), operandOffset(op.operandOffset),
+        edit(spelling.substr(spelling.size() - op.length)) {}
+
+  inline std::string_view base(std::string& storage) const {
+    if (operandOffset == 1) return edit;
+    storage = edit.front();
+    storage += edit.substr(operandOffset);
+    return storage;
+  }
 
   inline bool hasCount() const { return count != 0; }
   inline int effectiveCount() const { return count ? count : 1; }
@@ -66,6 +79,7 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
 
 enum class EditParseErrorKind {
   MalformedSpecialKey,
+  InvalidOperatorOperand,
 };
 
 struct EditParseError {

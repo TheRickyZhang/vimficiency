@@ -1,6 +1,3 @@
-module;
-#include <cassert>
-
 export module vf.VimCore.CharMask;
 
 import std.compat;
@@ -52,7 +49,7 @@ private:
     return (bits & static_cast<uint8_t>(bit)) != 0;
   }
 
-  // Vim word chars here are ASCII-only; this avoids std::isalnum's locale and unsigned-char preconditions.
+  // The byte-based diff cost model uses ASCII word classes.
   static constexpr bool isAlnumAscii(char c) {
     return ('a' <= c && c <= 'z') ||
            ('A' <= c && c <= 'Z') ||
@@ -70,53 +67,6 @@ private:
     return result;
   }
 };
-
-// Core spans are the strict interpretation that only considers nonblank chars, like the shared base of w/e before any space handling.
-constexpr bool sameWordSpan(CharMask a, CharMask b) {
-  return !a.blank() && !b.blank() && a.smallWord() == b.smallWord();
-}
-
-constexpr bool sameBigWordSpan(CharMask a, CharMask b) {
-  return !a.blank() && !b.blank();
-}
-
-constexpr bool sameSpan(CharMask a, CharMask b, bool big) {
-  return big ? sameBigWordSpan(a, b) : sameWordSpan(a, b);
-}
-
-// Scan continuation uses that same strict interpretation, with the invariant that spanChar is already inside a core span.
-constexpr bool continuesWordSpan(CharMask a, CharMask b) {
-  assert(!a.blank());
-  return !b.blank() && a.smallWord() == b.smallWord();
-}
-
-constexpr bool continuesBigWordSpan(CharMask a, CharMask b) {
-  assert(!a.blank());
-  return !b.blank();
-}
-
-constexpr bool continuesSpan(CharMask spanChar, CharMask curr, bool big) {
-  return big ? continuesBigWordSpan(spanChar, curr)
-             : continuesWordSpan(spanChar, curr);
-}
-
-// Broad = more general interpretation that includes blank chars after a word as part of the same word
-// Currently used by VimDiff's delete-cost oracle.
-constexpr bool beginsWordBroad(CharMask prev, CharMask curr) {
-  return !curr.blank() && !sameWordSpan(prev, curr);
-}
-
-constexpr bool endsWordBroad(CharMask curr, CharMask next) {
-  return !curr.blank() && !sameWordSpan(curr, next);
-}
-
-constexpr bool beginsBigWordBroad(CharMask prev, CharMask curr) {
-  return !curr.blank() && !sameBigWordSpan(prev, curr);
-}
-
-constexpr bool endsBigWordBroad(CharMask curr, CharMask next) {
-  return !curr.blank() && !sameBigWordSpan(curr, next);
-}
 
 } // namespace VimCore
 

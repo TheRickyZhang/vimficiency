@@ -6,6 +6,7 @@ module vf.tests.Utils.InterpreterModelReplay;
 import std.compat;
 import vf.Interpreter.EditInterpreter;
 import vf.Interpreter.MovementInterpreter;
+import vf.Interpreter.ParserChar;
 import vf.Interpreter.SequenceParser;
 import vf.Types.KeyNotation;
 import vf.Types.Mode;
@@ -81,6 +82,14 @@ void applyTypedText(Lines& lines, CursorPos& cursor, Mode& mode,
   }
 }
 
+ParsedEdit parsedTokenEdit(const TaggedToken& token) {
+  const string_view text = token.token;
+  if (token.parsedOperator) return ParsedEdit{text, *token.parsedOperator};
+  size_t i = 0;
+  const int count = parseCount(text, i);
+  return ParsedEdit{text.substr(i), count};
+}
+
 template<class Actions>
 InterpreterReplayResult replayActions(
     Lines lines, CursorPos cursor, const Actions& actions, const IndentOptions& options) {
@@ -139,23 +148,17 @@ InterpreterReplayResult replayActions(
             leaveInsert();
             break;
           }
-          // Parse the token so a count prefix like "3x" becomes (edit="x", count=3).
-          auto parsed = Edit::parseEdits(text);
-          if (!parsed || parsed->empty()) {
-            apply(ParsedEdit{text});
-            break;
+          const auto pe = parsedTokenEdit(token);
+          if (token.kind == TokenKind::Change) {
+            DotRepeat change;
+            Edit::applyEdit(lines, cursor, mode, pe, &change, false,
+                            0, 0, false, &pendingAutoindentLen, options);
+            if (mode != Mode::Insert) return;  // clearopbeep flushes this batch.
+            lastEdit = std::move(change);
+          } else {
+            apply(pe);
           }
-          for (const ParsedEdit& pe : *parsed) {
-            if (token.kind == TokenKind::Change) {
-              DotRepeat change;
-              Edit::applyEdit(lines, cursor, mode, pe, &change, false,
-                              0, 0, false, &pendingAutoindentLen, options);
-              if (mode != Mode::Insert) return;  // clearopbeep flushes this batch.
-              lastEdit = std::move(change);
-            } else {
-              apply(pe);
-            }
-            if (mode != Mode::Insert) continue;
+          if (mode == Mode::Insert) {
             if (pe.edit == ".") {
               type(insertKeys);
               leaveInsert();

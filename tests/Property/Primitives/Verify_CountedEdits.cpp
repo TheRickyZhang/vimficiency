@@ -3,7 +3,7 @@
 // big-word variants) and counted char delete (Nx) on single-line buffers
 // (the explorer constrains these to range.end.line == cursor.line, so
 // multi-line word edits aren't emitted), plus counted line delete (Ndd) on
-// multi-line buffers.
+// multi-line buffers. Operator count placement is also exercised through replay.
 //
 // `{count}{edit}` does NOT mean `{edit}` repeated `count` times — see
 // dev/core/counted-edit-semantics.md. The oracle is the only ground truth.
@@ -115,6 +115,24 @@ class VerifyCountedLine {
   NeovimOracle oracle_{};
 };
 
+class VerifyOperatorCounts {
+ public:
+  void CountPlacementMatchesOracle(char op, const string& operand, int outer, int inner) {
+    const string line = "b3 b3 b3 b3 b3 b3 b3 b3 b3 tail";
+    const Lines lines(vector<string>(7, line));
+    const string motion = operand == "line" ? string(1, op) : operand;
+    const CursorPos start(0, motion.starts_with('T') ? lines[0].lastCol() : 0);
+    const string count = to_string(outer * inner);
+    const string tail = motion + (op == 'c' ? "7x<Esc>l" : "x");
+    for (const auto& prefix : {count + op, op + count, to_string(outer) + op + to_string(inner)}) {
+      OracleReplay::expectModelMatchesOracle(oracle_, lines, start, prefix + tail);
+    }
+  }
+
+ private:
+  NeovimOracle oracle_;
+};
+
 }  // namespace
 
 FUZZ_TEST_F(VerifyCountedWord, CountedWordEditsMatchOracle)
@@ -122,3 +140,9 @@ FUZZ_TEST_F(VerifyCountedWord, CountedWordEditsMatchOracle)
 
 FUZZ_TEST_F(VerifyCountedLine, CountedLineEditsMatchOracle)
     .WithDomains(CountedLineSpecDomain());
+
+FUZZ_TEST_F(VerifyOperatorCounts, CountPlacementMatchesOracle)
+    .WithDomains(fuzztest::ElementOf<char>({'d', 'c'}),
+                 fuzztest::ElementOf<string>({"Tb", "T3", "f3", "t<Space>", "w", "iw", "$", "line"}),
+                 fuzztest::InRange(1, 2), fuzztest::InRange(1, 3))
+    .WithSeeds({{'d', "T3", 2, 3}, {'c', "line", 2, 3}, {'c', "iw", 1, 2}});

@@ -135,3 +135,32 @@ test("editing a file in the Explore scratch window preserves the replacement", f
   assert_eq(vim.api.nvim_get_current_buf(), replacement)
   vim.cmd("tabclose")
 end)
+
+test("Explore replaces stale screen-line recommendations after its scratch pane resizes", function()
+  local state = require("vimficiency.explore.state")
+  local lines = { string.rep("a", 60) }
+  local result = helpers.fake_result({
+    lines = lines, goal_lines = lines, start_row = 0, start_col = 2, end_row = 0, end_col = 12,
+    user_seq = "10l", user_typed = "10l",
+  })
+  explore_helpers.open_flow("resize-screen", result, function(buf)
+    local view = registry.current()
+    local win = view.scratch.win
+    view.recommendation_count = 12
+    view.recommendation_sort = "distance"
+    vim.cmd("setlocal wrap nolinebreak nobreakindent showbreak= nonumber norelativenumber foldcolumn=0 signcolumn=no nofoldenable conceallevel=0 nolist virtualedit=")
+    vim.cmd("vertical resize 10")
+    vim.cmd("redraw!")
+    state.check_screen(view)
+    explore_helpers.wait_for("a resized pane installs a new menu", function()
+      return view.screen and view.screen.wrap and view.screen.first_width == 10 and not view.screen_pending
+        and #view.recommendations > 0
+    end)
+    local motion = explore_helpers.first_recommendation_in_phase("Navigate", function(r) return r.text == "gj" end)
+    helpers.feed(motion.text)
+    assert_eq(vim.api.nvim_win_get_cursor(win), { motion.landing.row + 1, motion.landing.col })
+    explore_helpers.trigger_cursor_moved(buf)
+    assert_true(explore.status().is_completed)
+    assert_eq(view.recommendations, {})
+  end)
+end)

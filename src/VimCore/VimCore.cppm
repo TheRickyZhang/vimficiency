@@ -69,7 +69,7 @@ inline int gchar(const Lines& lines, CursorPos pos) {
 inline int inc(const Lines& lines, CursorPos& pos) {
   int len = static_cast<int>(lines[pos.line].size());
   if (pos.col < len) {
-    pos.col++;
+    pos.col = VimChar::next(lines[pos.line], pos.col);
     return pos.col < len ? 0 : 2;
   }
   if (pos.line < lines.lastLine()) {
@@ -88,7 +88,7 @@ inline int incl(const Lines& lines, CursorPos& pos) {
 
 inline int dec(const Lines& lines, CursorPos& pos) {
   if (pos.col > 0) {
-    pos.col--;
+    pos.col = VimChar::previous(lines[pos.line], pos.col);
     return 0;
   }
   if (pos.line > 0) {
@@ -105,9 +105,26 @@ inline int decl(const Lines& lines, CursorPos& pos) {
   return r;
 }
 
+inline int advanceColumn(std::string_view line, int col, int count) {
+  while (count > 0 && col < static_cast<int>(line.size())) {
+    col = VimChar::next(line, col);
+    --count;
+  }
+  while (count < 0 && col > 0) {
+    col = VimChar::previous(line, col);
+    ++count;
+  }
+  return col;
+}
+
 // =============================================================================
 // 3. Word Motion Core (depends on stepping + char classification)
 // =============================================================================
+
+inline int wordCharClassAt(const Lines& lines, CursorPos pos, bool big) {
+  const int wordClass = VimChar::wordClass(lines[pos.line], pos.col);
+  return big && wordClass != 0 ? 1 : wordClass;
+}
 
 // Core motion that returns raw result - POSITION_OUTSIDE_BOUNDARY if motion
 // would go past buffer boundary. Used by VimEndpointUtils for boundary detection.

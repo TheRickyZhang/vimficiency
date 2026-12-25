@@ -22,6 +22,9 @@ std::optional<Result> tryReplacement(
 
   std::vector<int> diff;
   for (size_t i = 0; i < deleted.size(); i++) {
+    // The r/f shortcut emits single-byte key arguments and counts byte distances.
+    if (static_cast<unsigned char>(deleted[i]) >= 0x80 ||
+        static_cast<unsigned char>(inserted[i]) >= 0x80) return std::nullopt;
     if (deleted[i] != inserted[i]) diff.push_back(static_cast<int>(i));
   }
 
@@ -88,7 +91,10 @@ std::optional<VisualDeleteResult> tryVisualDelete(
   int lastLine = effectiveLines.lastLine();
   int lastEditableEnd = effectiveLines.getSize(lastLine) - rightColOffset;
   if (lastEditableEnd <= 0) return std::nullopt;
-  CursorPos lastPos(lastLine, lastEditableEnd - 1);
+  const auto& lastRow = effectiveLines[lastLine];
+  if (!effectiveLines.contains(beginPos) || VimChar::head(lastRow, lastEditableEnd) != lastEditableEnd)
+    return std::nullopt;
+  CursorPos lastPos(lastLine, VimChar::previous(lastRow, lastEditableEnd));
 
   if (lastPos <= beginPos) return std::nullopt;
 
@@ -113,9 +119,10 @@ std::optional<VisualDeleteResult> tryVisualDelete(
 
   CursorPos endpoint = beginPos;
   VimCore::moveVisualLine(endpoint, effectiveLines, lineDelta);
-  int colDelta = lastPos.col - endpoint.col;
-  appendMotion(colDelta >= 0 ? KeyedSequence::l : KeyedSequence::h,
-               std::abs(colDelta));
+  const auto [left, right] = std::minmax(endpoint.col, lastPos.col);
+  int steps = 0;
+  for (int col = left; col < right; col = VimChar::next(lastRow, col)) ++steps;
+  appendMotion(lastPos.col >= endpoint.col ? KeyedSequence::l : KeyedSequence::h, steps);
 
   if (motion.seq.empty()) return std::nullopt;
 

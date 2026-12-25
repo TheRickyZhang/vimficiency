@@ -61,7 +61,7 @@ TEST_F(ExploreViewTest, ReconfigurePlanKeepsStateWhenPlanIsUnchanged) {
   const auto secondMove = view.state();
   ASSERT_TRUE(view.undo());
 
-  EXPECT_FALSE(view.applyPlan(request.params, std::move(trace)));
+  EXPECT_FALSE(view.applyPlan(request, std::move(trace)));
   EXPECT_EQ(view.state(), firstMove);
   ASSERT_TRUE(view.redo());
   EXPECT_EQ(view.state(), secondMove);
@@ -80,7 +80,7 @@ TEST_F(ExploreViewTest, ReconfigurePlanResetsWhenPlanResultsChange) {
   CompositionOptimizerParams params;
   params.withMaxResults(1);
   auto request = view.planRequest(params);
-  EXPECT_TRUE(view.applyPlan(request.params, request.compute(SearchControl::NEVER_STOP)));
+  EXPECT_TRUE(view.applyPlan(request, request.compute(SearchControl::NEVER_STOP)));
   EXPECT_EQ(view.state().seq, "");
   EXPECT_EQ(view.state().cursor, CursorPos(0, 0));
   EXPECT_FALSE(view.canUndo());

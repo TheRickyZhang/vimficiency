@@ -28,6 +28,8 @@ message SearchRequest {
   bytes optimizer_overrides = 12;
   vf.IndentOptions indent = 14;
   vf.QueryShape query = 15;
+  vf.ScreenLayout screen = 16;
+  optional int32 start_curswant = 17;
 }
 
 // A session over its whole buffers. `vf_build_search_request` cuts it to the
@@ -49,6 +51,8 @@ message BuildSearchRequest {
   optional int32 untouched_above = 13;
   optional int32 untouched_below = 14;
   vf.IndentOptions indent = 15;
+  vf.ScreenLayout screen = 16;
+  optional int32 start_curswant = 17;
 }
 
 message BuildSearchResult {

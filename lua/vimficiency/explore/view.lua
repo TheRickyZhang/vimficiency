@@ -17,6 +17,9 @@ local v = vim.api
 
 ---View-settings fields are mirrored from the settings store.
 ---@class VF.Explore.Active : VF.Explore.ViewSettings
+---@field screen? VF.ScreenLayout
+---@field screen_pending? boolean
+---@field requested_screen? VF.ScreenLayout
 ---@field label string
 ---@field result VF.Session.Result
 ---@field view_id integer|nil

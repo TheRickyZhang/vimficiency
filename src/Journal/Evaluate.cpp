@@ -43,6 +43,9 @@ WindowSlice sliceWindow(const Window& window, const EvaluateParams& params) {
           .windowHeight = window.start.windowHeight,
           .scrollAmount = window.start.scrollAmount,
           .indent = window.start.indent,
+          .screen = window.start.screen,
+          .screenCheckedRadius = window.start.screenCheckedRadius,
+          .startCurswant = window.start.curswant,
       },
       window.keys, window.typed, region);
   if (!supported(slice.initialLines) || !supported(slice.goalLines)) {

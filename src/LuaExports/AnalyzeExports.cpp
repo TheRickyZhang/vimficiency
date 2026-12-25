@@ -129,6 +129,10 @@ VFByteSlice vf_build_search_request(const char* request, size_t request_len) {
         msg.set_has_lines_below(slice.hasLinesBelow);
         msg.set_window_height(slice.ends.windowHeight);
         msg.set_scroll_amount(slice.ends.scrollAmount);
+        if (slice.ends.screen.known()) {
+          VF::LuaExports::logic::encodeScreen(*msg.mutable_screen(), slice.ends.screen);
+          if (slice.ends.startCurswant) msg.set_start_curswant(*slice.ends.startCurswant);
+        }
         if (req.has_indent()) *msg.mutable_indent() = req.indent();
         msg.set_user_seq(slice.userSeq);
         msg.set_user_typed(slice.userTyped);

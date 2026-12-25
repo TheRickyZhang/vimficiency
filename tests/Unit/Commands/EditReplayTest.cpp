@@ -2,17 +2,34 @@
 
 import std.compat;
 import vf.Interpreter.EditInterpreter;
+import vf.Interpreter.SequenceParser;
 import vf.tests.Utils.InterpreterModelReplay;
 import vf.tests.Utils.OracleReplay;
 
 using namespace std;
+
+TEST(NeovimOracleTest, CharFindStateIsLocalToEachReplay) {
+  NeovimOracle oracle;
+  const Lines lines{"ababab"};
+  EXPECT_EQ(oracle.simulateTokens(lines, 0, 0, {"fb", ";"}).col, 3);
+  EXPECT_EQ(oracle.simulateTokens(lines, 0, 0, {";"}).col, 0);
+}
+
+TEST(NeovimOracleTest, NamedReplacementKeysReachNeovim) {
+  NeovimOracle oracle;
+  const Lines lines{"abcde"};
+  EXPECT_EQ(oracle.simulate(lines, 0, 1, "2r<Bar>").lines, Lines{"a||de"});
+  EXPECT_EQ(oracle.simulate(lines, 0, 1, "2r<Bslash>").lines, Lines{"a\\\\de"});
+  EXPECT_EQ(oracle.simulate(lines, 0, 1, "2r<NL>").lines, (Lines{"a", "de"}));
+}
 
 TEST(EditReplayTest, WordObjectsMultiplyOperatorAndObjectCounts) {
   const auto edits = Edit::parseEdits("2dawd2aw2d2awx");
   ASSERT_TRUE(edits);
   ASSERT_EQ(edits->size(), 4u);
   for (int i = 0; i < 3; ++i) {
-    EXPECT_EQ((*edits)[i].edit, "daw");
+    string storage;
+    EXPECT_EQ((*edits)[i].base(storage), "daw");
     EXPECT_EQ((*edits)[i].rawCount(), i == 2 ? 4 : 2);
   }
   EXPECT_EQ(edits->back().edit, "x");
@@ -38,6 +55,66 @@ TEST(EditReplayTest, FindOperatorsConsumeTheTargetAndKeepTheFollowingCommand) {
   NeovimOracle oracle;
   for (const string_view sequence : {"dfx", "2dfx", "dtxl", "$dFx", "$dTx", "df<Space>", "dfz"}) {
     OracleReplay::expectModelMatchesOracle(oracle, {"abxcxd ef"}, {0, 0}, sequence);
+  }
+}
+
+TEST(EditReplayTest, OperatorCountsPreserveSpellingAndFollowingKeys) {
+  struct Case {
+    string spelling, base;
+    int count;
+  };
+  for (const Case& test : vector<Case>{
+           {"2dTb", "dTb", 2}, {"d2Tb", "dTb", 2}, {"2d3Tb", "dTb", 6},
+           {"d0", "d0", 0}, {"d2T3", "dT3", 2}, {"d2f;", "df;", 2},
+           {"d2f<LT>", "df<LT>", 2}, {"d2d", "dd", 2}, {"d2ge", "dge", 2},
+           {"d3i(", "di(", 3}, {"1d1w", "dw", 1},
+           {"9999999999999d9999999999999w", "dw", numeric_limits<int>::max()}}) {
+    SCOPED_TRACE(test.spelling);
+    const string keys = test.spelling + "x";
+    const auto tokens = parseSequence(keys);
+    ASSERT_TRUE(tokens);
+    ASSERT_EQ(tokens->size(), 2u);
+    EXPECT_EQ(tokens->front().token, test.spelling);
+    ASSERT_TRUE(tokens->front().parsedOperator);
+    const ParsedEdit tagged(tokens->front().token, *tokens->front().parsedOperator);
+    const auto edits = Edit::parseEdits(keys);
+    ASSERT_TRUE(edits);
+    ASSERT_EQ(edits->size(), 2u);
+    for (const auto& edit : {tagged, edits->front()}) {
+      string storage;
+      EXPECT_EQ(edit.base(storage), test.base);
+      EXPECT_EQ(edit.rawCount(), test.count);
+    }
+    EXPECT_EQ(edits->back().edit, "x");
+  }
+  for (string_view keys : {"d2", "2d3T", "c2i", "d2g", "c2fé", "d2f<F12>"}) {
+    EXPECT_FALSE(parseSequence(keys)) << keys;
+    EXPECT_FALSE(Edit::parseEdits(keys)) << keys;
+  }
+  NeovimOracle oracle;
+  OracleReplay::expectModelMatchesOracle(oracle, {"a b c d e f"}, {0, 0}, "d2w.");
+  OracleReplay::expectModelMatchesOracle(oracle, {"a b c d e f"}, {0, 0}, "c2w7<Esc>w.");
+}
+
+TEST(EditReplayTest, CountedLineEditsAtTheEndOfTheBuffer) {
+  NeovimOracle oracle;
+  const Lines lines{"one", "two", "three"};
+  for (string_view keys : {"2d3d", "2c3cX<Esc>", "d6$", "c6$X<Esc>", "6SX<Esc>", "6D", "6CX<Esc>"}) {
+    for (int row : {1, 2}) {
+      OracleReplay::expectModelMatchesOracle(oracle, lines, {row, 1}, keys);
+    }
+  }
+  OracleReplay::expectModelMatchesOracle(oracle, {""}, {0, 0}, "c$X<Esc>");
+}
+
+TEST(EditReplayTest, FindOperatorsRespectComposingCharacters) {
+  NeovimOracle oracle;
+  const Lines lines{"aéb\u0301a"};
+  for (string_view seq : {"dTb", "cTbZ<Esc>"}) {
+    OracleReplay::expectModelMatchesOracle(oracle, lines, {0, 6}, seq);
+  }
+  for (string_view seq : {"dfb", "dtb"}) {
+    OracleReplay::expectModelMatchesOracle(oracle, lines, {0, 0}, seq);
   }
 }
 

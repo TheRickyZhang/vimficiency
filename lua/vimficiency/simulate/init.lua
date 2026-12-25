@@ -51,7 +51,10 @@ local M = {}
 ---@field end_col integer?
 ---@field status_win integer?
 ---@field status_buf integer?
----@field precompute_gen integer
+---@field screen? VF.ScreenLayout
+---@field start_curswant? integer
+---@field window_height integer?
+---@field scroll_amount integer?
 ---@field source_lines string[]?
 ---@field source_row integer?
 ---@field indent VF.IndentOptions?
@@ -69,7 +72,6 @@ local multi_sim = {
   saved_tab = nil,
   sim_tab = nil,
   replay_label = nil,
-  precompute_gen = 0,
   source_lines = nil,
   source_row = nil,
   source_col = nil,
@@ -122,7 +124,7 @@ end
 local function cleanup_multi_sim()
   local tab = multi_sim.sim_tab
   multi_sim.sim_tab = nil
-  multi_sim.precompute_gen = multi_sim.precompute_gen + 1
+  precompute.cancel()
   render.destroy_status_bar(ctx)
 
   if focus_state then
@@ -159,6 +161,10 @@ local function cleanup_multi_sim()
   multi_sim.source_lines = nil
   multi_sim.source_row = nil
   multi_sim.indent = nil
+  multi_sim.screen = nil
+  multi_sim.start_curswant = nil
+  multi_sim.window_height = nil
+  multi_sim.scroll_amount = nil
   multi_sim.source_col = nil
   multi_sim.filetype = ""
   focus_state = nil
@@ -220,38 +226,45 @@ ctx.actions = actions
 ---@param ranks VF.Replay.PoolRankKey[]
 ---@param cb fun()
 local function ensure_states_for_ranks(ranks, cb)
-  local my_gen = multi_sim.precompute_gen
-  local function step(i)
-    if multi_sim.precompute_gen ~= my_gen then return end
-    if i > #ranks then cb(); return end
-    local pool_entry = pool_mod.entry_by_rank(multi_sim.pool, ranks[i])
-    if not pool_entry or pool_entry.states then
-      step(i + 1)
-      return
+  local entries, sequences = {}, {}
+  for _, rank in ipairs(ranks) do
+    local entry = pool_mod.entry_by_rank(multi_sim.pool, rank)
+    if entry and not entry.states then
+      entries[#entries + 1] = entry
+      sequences[#sequences + 1] = entry.tokens
     end
-    precompute.states(
-      pool_entry.tokens,
-      multi_sim.source_lines or {},
-      multi_sim.source_row or 0,
-      multi_sim.source_col or 0,
-      function() return multi_sim.precompute_gen ~= my_gen end,
-      function(states, failed_change)
-        if multi_sim.precompute_gen ~= my_gen then return end
-        if failed_change then
-          for j = #pool_entry.tokens, failed_change + 1, -1 do pool_entry.tokens[j] = nil end
-          for _, spans in ipairs({ pool_entry.inserts or {}, pool_entry.folds or {} }) do
-            for j = #spans, 1, -1 do
-              if spans[j].first_step < failed_change then break end
-              table.remove(spans, j)
-            end
-          end
-          pool_entry.tokens[failed_change].error = "change did not enter Insert mode"
-        end
-        pool_entry.states = states
-        step(i + 1)
-      end, multi_sim.indent)
   end
-  step(1)
+  if #entries == 0 then cb(); return end
+  precompute.batch({
+    sequences = sequences,
+    screen = multi_sim.screen,
+    start_curswant = multi_sim.start_curswant,
+    lines = assert(multi_sim.source_lines),
+    row = assert(multi_sim.source_row),
+    col = assert(multi_sim.source_col),
+    window_height = assert(multi_sim.window_height),
+    scroll_amount = assert(multi_sim.scroll_amount),
+    indent = multi_sim.indent,
+  }, function(results)
+    for i, result in ipairs(results) do
+      local entry = entries[i]
+      local failed = result.failed_change
+      if failed and not entry.states then
+        for j = #entry.tokens, failed + 1, -1 do entry.tokens[j] = nil end
+        for _, spans in ipairs({ entry.inserts or {}, entry.folds or {} }) do
+          for j = #spans, 1, -1 do
+            if spans[j].first_step < failed then break end
+            table.remove(spans, j)
+          end
+        end
+        local token = entry.tokens[failed]
+        token.text, token.parts = assert(token.parts)[1].text, nil
+        token.error = "change did not enter Insert mode"
+      end
+      entry.states = result.states
+    end
+    cb()
+  end)
 end
 
 ctx.ensure_states_for_ranks = ensure_states_for_ranks
@@ -261,6 +274,10 @@ ctx.ensure_states_for_ranks = ensure_states_for_ranks
 ---@field end_row integer?
 ---@field end_col integer?
 ---@field indent VF.IndentOptions?
+---@field screen? VF.ScreenLayout
+---@field start_curswant? integer
+---@field window_height integer?
+---@field scroll_amount integer?
 ---@field initial_window_count integer?
 ---@field filetype string?   # highlights the visible panes only, never the precompute probe
 
@@ -301,12 +318,15 @@ function M.simulate_compare(lines, row, col, pool_arg, opts)
   multi_sim.source_row = row
   multi_sim.source_col = col
   multi_sim.indent = opts.indent
+  multi_sim.screen = opts.screen
+  multi_sim.start_curswant = opts.start_curswant
+  multi_sim.window_height = max(1, opts.window_height or v.nvim_win_get_height(0))
+  multi_sim.scroll_amount = min(multi_sim.window_height, opts.scroll_amount or vim.wo.scroll)
   multi_sim.filetype = opts.filetype or ""
   multi_sim.saved_win = v.nvim_get_current_win()
   multi_sim.saved_tab = v.nvim_get_current_tabpage()
   multi_sim.windows = {}
-  multi_sim.precompute_gen = multi_sim.precompute_gen + 1
-  local my_gen = multi_sim.precompute_gen
+  precompute.cancel()
 
   if opts.initial_window_count then
     require("vimficiency.simulate.settings").set_setting(
@@ -321,7 +341,6 @@ function M.simulate_compare(lines, row, col, pool_arg, opts)
   vim.notify("vimfy: precomputing replay...", vim.log.levels.INFO)
 
   ensure_states_for_ranks(ranks, function()
-    if multi_sim.precompute_gen ~= my_gen then return end
     windows.build_grid(ctx, lines, row, col, plan)
   end)
 end
@@ -330,16 +349,13 @@ function M.relayout_grid()
   if not multi_sim.source_lines then return false end
   local resume_step = multi_sim.global_step
 
+  precompute.cancel()
   windows.teardown_keep_pool(ctx)
 
   local plan = pool_mod.layout_plan(multi_sim.pool)
   local ranks = pool_mod.ranks_for_plan(plan)
 
-  multi_sim.precompute_gen = multi_sim.precompute_gen + 1
-  local my_gen = multi_sim.precompute_gen
-
   ensure_states_for_ranks(ranks, function()
-    if multi_sim.precompute_gen ~= my_gen then return end
     windows.build_grid(ctx, multi_sim.source_lines, multi_sim.source_row or 0,
       multi_sim.source_col or 0, plan)
     if resume_step > 0 then

@@ -21,9 +21,11 @@ deps*
 deps/*
 
 dev/vim/
+/dev/audit/
 
 # Generated or scratch artifacts that should not be tracked.
 /temp.txt
+/temp.lua
 /src/temp.txt
 /tests/Benchmarks/temp.txt
 /deps.dot

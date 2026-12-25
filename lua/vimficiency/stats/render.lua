@@ -711,9 +711,9 @@ end
 ---@param section VF.Stats.SessionSummary|VF.Stats.JournalSummary
 ---@param noun string
 local function push_search_outcomes(out, section, noun)
-  if section.unbeaten > 0 then
-    push_categories(out, "No results: " .. plural(section.unbeaten, noun),
-      "No results", highlights.STATS_UNBEATEN, section.unbeaten_tags, section.unbeaten_drill)
+  if section.no_result > 0 then
+    push_categories(out, "No results: " .. plural(section.no_result, noun),
+      "No results", highlights.STATS_UNBEATEN, section.no_result_tags, section.no_result_drill)
   end
   if section.beats > 0 then
     push_categories(out, "User better: " .. plural(section.beats, noun), "User better",
@@ -728,11 +728,6 @@ local function push_sessions_details(out, summary)
   push(out, string.format("    %s  (mark %d · watch %d · recall %d · suggest %d) · %s",
     plural(sessions.sessions, "session"), sessions.mark, sessions.watch, sessions.recall, sessions.suggest,
     plural(sessions.command_count, "command")))
-  if sessions.no_result > 0 then
-    push_categories(out, "Not scored: " .. plural(sessions.no_result, "session"), "sessions not scored",
-      highlights.STATS_NOT_SCORED,
-      { { runs = sessions.no_result, name = "no result", drill = sessions.no_result_drill } }, sessions.no_result_drill)
-  end
   push_search_outcomes(out, sessions, "session")
 end
 
@@ -954,6 +949,10 @@ local function push_journal_details(out, summary)
     push_categories(out, "Not scored: " .. plural(total, "run"), "runs not scored",
       highlights.STATS_NOT_SCORED, unscored, summary.unscored_drill)
   end
+  if summary.crashed > 0 then
+    push(out, PROSE_INDENT .. "Evaluator crashed: " .. plural(summary.crashed, "run"))
+    drillable(out, summary.crashed_drill, "Evaluator crashed", nil, highlights.STATS_NOT_SCORED)
+  end
   push_search_outcomes(out, summary, "run")
   if summary.deadline_hit > 0 then
     push(out, string.format("    Search cut short by the deadline: %s", plural(summary.deadline_hit, "run")))
@@ -1158,7 +1157,7 @@ local function source_page(source, summary, background, width)
     if source == "sessions" or not background.scoring then push_average(out, section.score, width) end
     if source == "sessions" or section.score.spans > 0 then
       push_daily_chart(out, source, section.days, width, summary.chart_unit)
-    elseif #journal.unscored > 0 or not background.scoring then
+    elseif #journal.unscored > 0 or journal.crashed > 0 or journal.no_result > 0 or not background.scoring then
       local row = #out.lines
       push(out, string.format("    No scored runs of %d commands in this period.", journal.charted_size))
       chart_item(out, source, "history", row)

@@ -49,6 +49,15 @@ function M.install(view, scratch_buf, handlers)
     callback = util.entry(handlers.on_insert_text_changed),
     desc = "vimfy explore: live-refresh insert remaining",
   })
+  v.nvim_create_autocmd("OptionSet", {
+    group = view.augroup,
+    pattern = { "wrap", "number", "relativenumber", "numberwidth", "foldenable", "signcolumn",
+      "foldcolumn", "statuscolumn", "tabstop", "vartabstop", "cpoptions", "linebreak", "breakindent",
+      "list", "diff", "conceallevel", "virtualedit", "showbreak", "rightleft", "foldmethod", "foldlevel" },
+    callback = vim.schedule_wrap(util.entry(function()
+      if view.augroup and v.nvim_win_is_valid(view.scratch.win) then handlers.on_scroll() end
+    end)),
+  })
   -- WinScrolled includes resizes and batches changes for multiple windows.
   v.nvim_create_autocmd("WinScrolled", {
     group = view.augroup,

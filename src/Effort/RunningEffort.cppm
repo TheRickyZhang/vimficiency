@@ -48,6 +48,7 @@ public:
   double appendFrom(const RunningEffort& other, const Config& model);
 
   inline int getStrokes() const { return strokes; }
+  inline Key getLastKey() const { return last_key; }
   inline double getPenalty() const { return penalty_; }
 };
 

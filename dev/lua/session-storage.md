@@ -136,8 +136,8 @@ change either setting.
 
 - A score is `Σ w·min(best/user, 1) / Σ w` over scored spans, with `w` the
   user's effort by default (`stats.weight = "effort"`, so it equals
-  `Σ min(best, user) / Σ user`) or 1 (`"uniform"`). `unbeaten` spans score
-  `best = user`; `no_result` spans are counted, never scored.
+  `Σ min(best, user) / Σ user`) or 1 (`"uniform"`). Searches that return
+  no sequence (`unbeaten` or `no_result`) score `best = user`.
 - Day buckets break at local midnight. Minute and hour buckets use epoch
   timestamps. The chart period scopes the summary and its drill filters.
   Both sources group retained runs with a positive finite duration and a
@@ -151,12 +151,12 @@ change either setting.
   sessions, `JournalSummary.commands` the scored journal runs of the charted
   size. The two are never added together (`dev/decisions.md`).
 - The tables cover the overview chart's Look back buckets and use the
-  `scored` outcome. `score` also includes `unbeaten` spans with positive
+  `scored` outcome. `score` also includes empty searches with positive
   user effort. Journal day and week buckets include archived daily command
   tallies. Minute and hour buckets use individual timestamped runs.
-- `gj`/`gk` share a row with `j`/`k`, except the `within_line` commands of a
-  journal sample or session (`Stats::countWithinLine`): a `gj`/`gk` alone in
-  its tick that moved the cursor without leaving its row
+- The `gj|gk` comparison row includes observed and optimizer screen-line
+  motions in the same count bucket. Its variants retain the `within_line`
+  annotation for a `gj`/`gk` alone in its tick that moved within its buffer row
   (`Stats::movedWithinLine`). The window cutter marks a sample's; `appendSession`
   marks a session's from the recording Lua sends with it, whose steps are ticks
   ending at `command_end`. Sessions logged before have none.
@@ -216,8 +216,8 @@ rows, optionally a span of display columns, with the cells to highlight.
   stretch of typed characters as `⟨n⟩`, line breaks and every other key as the
   sequence display renders them. Nothing in Lua reads them: the run list's
   preview renders the keys themselves, cut to two lines. Those are the looked-up
-  run's `user_seq`, which for a journal run is the detail's resolved `keys`;
-  they tokenize where typed keys such as `gj` do not.
+  run's `user_seq`. For a journal run, the detail's resolved `keys` include
+  motions such as `gj` when the user pressed a mapped `j`.
 - `vf_stats_runs` pages the sessions in scope and the charted runs of the
   current params' samples by one `Order` column, largest first unless
   `ascending`; a run with no value in that column goes last either way, and

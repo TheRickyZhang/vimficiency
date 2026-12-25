@@ -17,6 +17,8 @@ local v = vim.api
 ---@field bottom_row integer   # bottom visible row
 ---@field window_height integer # Ctrl-F, B distance
 ---@field indent VF.IndentOptions
+---@field screen? VF.ScreenLayout
+---@field curswant? integer
 ---@field scroll_amount integer # Ctrl-D, U distance (may differ from window_height/2)
 
 ---@class VF.BufferState : VF.ViewState
@@ -25,12 +27,15 @@ local v = vim.api
 ---@return VF.ViewState
 function M.capture_view(buf, win)
   local cursor = v.nvim_win_get_cursor(win)
+  local saved = v.nvim_win_call(win, vim.fn.winsaveview)
   ---@type VF.ViewState
   return {
     bufname = v.nvim_buf_get_name(buf),
     filetype = vim.bo[buf].filetype,
     indent = require("vimficiency.indent").capture(buf),
     mode = v.nvim_get_mode().mode,
+    screen = saved.coladd == 0 and require("vimficiency.capture.screen").capture(buf, win, cursor[1] - 1) or nil,
+    curswant = saved.curswant,
     row = cursor[1] - 1,
     col = cursor[2],
     top_row = vim.fn.line("w0", win) - 1,

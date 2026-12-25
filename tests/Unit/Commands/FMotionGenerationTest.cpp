@@ -11,10 +11,34 @@
 #include <gtest/gtest.h>
 
 import std.compat;
+import vf.Interpreter.MovementInterpreter;
+import vf.tests.Utils.NeovimOracle;
 import vf.VimCore.VimMotionUtils;
 
 using std::get;
 using std::string;
+
+TEST(FMotionGeneration, AsciiFindAndTillLandOnUnicodeCharacterHeads) {
+  const Lines lines{"aéxa\u0301x中b"};
+  NeovimOracle oracle;
+  auto check = [&](int start, const string& command, int expectedCol) {
+    SCOPED_TRACE(command);
+    const auto actual = oracle.simulate(lines, 0, start, command);
+    ASSERT_EQ(actual.lines, lines);
+    EXPECT_EQ(actual.col, expectedCol);
+    EXPECT_EQ(simulateMovements({0, start}, command, lines).col, actual.col);
+  };
+  check(0, "tx", 1);
+  check(0, "tx;", 4);
+  check(0, "fa", 4);
+  check(11, "Tx", 8);
+  check(11, "2Fx", 3);
+
+  const auto forward = VimCore::generateFMotions<true>(0, 7, lines.front(), 8);
+  const std::vector<std::tuple<char, int, int>> expected{
+      {'x', 3, 0}, {'a', 4, 0}, {'x', 7, 1}, {'b', 11, 0}};
+  EXPECT_EQ(forward, expected);
+}
 
 TEST(FMotionGeneration, ForwardCountsAsciiOccurrences) {
   // Sanity: ASCII path is unaffected.

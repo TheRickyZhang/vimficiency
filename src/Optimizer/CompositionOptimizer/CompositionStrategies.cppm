@@ -161,7 +161,7 @@ void enumerateInsertions(const DiffState& diff, const Lines& lines, const Indent
   }
   // `a` from the character before the insert point (col 0 on an empty line).
   if (insertPos.col > 0 || lineLen == 0) {
-    const int aCol = std::max(insertPos.col - 1, 0);
+    const int aCol = VimChar::previous(lines[line], insertPos.col);
     cb(Insertion{line, aCol, aCol + 1, "a", "a" + escaped, at.exitCursor, insertPos});
   }
   // `I` lands at the first non-blank, or past the indent (col == size) on an

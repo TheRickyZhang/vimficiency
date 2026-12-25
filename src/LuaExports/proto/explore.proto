@@ -42,6 +42,7 @@ message State {
   bool can_undo = 7;
   bool can_redo = 8;
   vf.Range target_range = 9;
+  optional int32 curswant = 10;
 }
 
 message SnapshotRequest {
@@ -50,6 +51,7 @@ message SnapshotRequest {
   vf.Position cursor = 3;
   bytes raw_keys = 4;
   bool insert_mode = 5;
+  optional int32 curswant = 6;
 }
 
 message Applied {}
@@ -93,6 +95,7 @@ message Recommendations {
 }
 
 message ReconfigurePlanRequest {
+  oneof geometry { vf.ScreenLayout screen = 4; vf.Empty unknown_screen = 5; }
   int32 view_id = 1;
   bytes optimizer_overrides = 2;
   int32 deadline_ms = 3;

@@ -57,7 +57,8 @@ int main(int argc, char* argv[]) {
     end_position,
     {},
     user_seq,
-    boundary
+    boundary,
+    navContext
   ).getResults();
 
   if(res.empty()) {

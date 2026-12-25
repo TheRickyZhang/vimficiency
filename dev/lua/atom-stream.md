@@ -334,10 +334,11 @@ unless `current_only`, which counts other params' rollups in `hidden_runs`.
   Readers of a newer format use only the journal name to recognize a completed rollup.
 
 Windows are scored like sessions (`dev/lua/session-storage.md` § The session
-log). Windows that end where they started score a best of 0. `unbeaten` windows
-(`AnalyzeOutput::unbeaten`: the search drained with only effort-cap drops, as
-after `p`, `u` or `:s`) score `best = user` and are counted apart. `too_large`,
-`no_result`, `unsupported` and `crashed` windows are counted but carry no cost.
+log). Windows that end where they started score a best of 0. Searches that return
+no sequence (`unbeaten` or `no_result`) use the user's effort as their best cost.
+Format 1 rollups kept only the count of `no_result` windows, so those entries
+contribute to the outcome total only. `too_large` and `unsupported` windows
+were skipped before search. A `crashed` window records an interrupted evaluator.
 
 ## Testing
 

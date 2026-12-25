@@ -29,8 +29,7 @@ void countKeys(CommandCounts& counts, std::string_view keys, bool insertText);
 // `after`, is a gj/gk that moved along its buffer line, which j/k cannot do.
 bool movedWithinLine(std::string_view keys, Pos before, Pos after);
 
-// Counts a gj/gk that moved the cursor along its buffer line, apart from the
-// ones that share a row with j/k.
+// Annotates a gj/gk observed moving within one buffer line.
 void countWithinLine(CommandCounts& counts, std::string_view keys);
 
 // Counts keys pressed in insert mode. The user's insert text is counted from

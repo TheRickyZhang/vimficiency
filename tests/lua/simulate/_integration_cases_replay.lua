@@ -10,6 +10,73 @@ return function(ctx)
 
   return {
   {
+    name = "View replays deletes without changing the editor's registers, dot repeat or find",
+    run = function(next)
+      local helpers = ctx.helpers
+      local source = helpers.new_buf({ "ab" })
+      helpers.feed("rZ")
+      vim.fn.setcharsearch({ char = "b", forward = 1, ["until"] = 0 })
+      vim.fn.setreg("1", { "previous deletion" }, "V")
+      vim.fn.setreg("2", { "older deletion" }, "V")
+      vim.fn.setreg("q", { regcontents = { "recorded" }, regtype = "v", isunnamed = true })
+      local function registers()
+        return { vim.fn.getreginfo('"'), vim.fn.getreginfo("1"), vim.fn.getreginfo("2") }
+      end
+      local before = registers()
+      local find = vim.fn.getcharsearch()
+      local yanks = 0
+      local autocmd = vim.api.nvim_create_autocmd("TextYankPost", {
+        callback = function() yanks = yanks + 1 end,
+      })
+      with_replay({ "dd", "fz" }, { "az", "keep" }, function()
+        assert_eq(get_snapshot(1, 1).lines, { "keep" }, "dd in the preview")
+        assert_eq(get_snapshot(2, 1).cursor, { 1, 1 }, "fz in the preview")
+        assert_eq(registers(), before, "register contents, types and unnamed pointer")
+        assert_eq(vim.fn.getcharsearch(), find, "last character search")
+        assert_eq(yanks, 0, "user's TextYankPost callbacks")
+        vim.api.nvim_buf_call(source, function() helpers.feed("l.") end)
+        assert_eq(vim.api.nvim_buf_get_lines(source, 0, -1, true), { "ZZ" }, "user's last change")
+      end, function(ok, err)
+        vim.api.nvim_del_autocmd(autocmd)
+        next(ok, err)
+      end)
+    end,
+  },
+  {
+    name = "suggestions start with independent repeat, find and register history",
+    run = function(next)
+      local lines = { "axz", "byz", "end" }
+      with_replay({ "ddfz", ".", ";", "i<C-r>1X<Esc>" }, lines, function()
+        assert_eq(get_snapshot(1, 2).cursor, { 1, 2 }, "first suggestion set find and delete history")
+        assert_eq(get_snapshot(2, 1).lines, lines, "no preceding change to repeat")
+        assert_eq(get_snapshot(3, 1).cursor, { 1, 0 }, "no preceding find to repeat")
+        assert_eq(get_snapshot(4, 1).lines, { "Xaxz", "byz", "end" }, "empty delete register")
+      end, next)
+    end,
+  },
+  {
+    name = "View replays screen-line motions with the captured gutter and desired column",
+    run = function(next)
+      local lines = { string.rep("a", 31), "b" }
+      with_replay({ "gj", "2gj" }, lines, function()
+        assert_eq(get_snapshot(1, 1).cursor, { 1, 12 }, "first wrapped row in the probe")
+        assert_eq(get_snapshot(2, 1).cursor, { 1, 22 }, "continuation width in the probe")
+      end, next, { start_col = 1, start_curswant = 2,
+        screen = { wrap = true, first_width = 6, continuation_width = 10, tabstop = 8 } })
+    end,
+  },
+  {
+    name = "View uses the captured window height and scroll distance",
+    run = function(next)
+      local lines = {}
+      for i = 1, 80 do lines[i] = tostring(i) end
+      with_replay({ "<C-d>", "<C-f>" }, lines, function()
+        assert_eq(get_snapshot(1, 1).cursor, { 9, 0 }, "half-page distance")
+        assert_eq(get_snapshot(2, 1).cursor, { 31, 0 }, "full-page distance")
+      end, next, { window_height = 32, scroll_amount = 8 })
+    end,
+  },
+  {
     name = "View stops a failed change before its insert text can run in Normal mode",
     run = function(next)
       with_replay({ "9cawx<Esc>dd", "2cawX<Esc>" }, { "alpha beta" }, function()
