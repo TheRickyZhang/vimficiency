@@ -31,24 +31,27 @@ std::int64_t nextTab(std::int64_t cell, int tabstop) {
 
 }  // namespace
 
-bool screenLineSupported(std::string_view line) {
-  return line.size() < TARGETCOL_EOL &&
-         std::ranges::all_of(line, [](char c) { return printableAscii(c) || c == '\t'; });
+bool screenLineSupported(std::string_view line, const ScreenLayout& layout) {
+  return ScreenLine::measure(line, layout).has_value();
 }
 
-std::optional<ScreenLine> ScreenLine::measure(std::string_view line, int tabstop) {
-  if (tabstop <= 0 || !screenLineSupported(line)) return std::nullopt;
+std::optional<ScreenLine> ScreenLine::measure(std::string_view line, const ScreenLayout& layout) {
+  if (line.size() >= TARGETCOL_EOL ||
+      !std::ranges::all_of(line, [](char c) { return printableAscii(c) || c == '\t'; })) return std::nullopt;
   const int bytes = static_cast<int>(line.size());
   ScreenLine result{bytes, bytes, {}};
   for (auto tab = line.find('\t'); tab != line.npos; tab = line.find('\t', tab + 1)) {
+    if (layout.tabstop <= 0) return std::nullopt;
     const int byte = static_cast<int>(tab);
     const int firstCell = result.cells - (bytes - byte);
-    const std::int64_t after = nextTab(firstCell, tabstop);
+    const std::int64_t after = nextTab(firstCell, layout.tabstop);
     const auto width = after + (bytes - byte - 1);
     if (width >= TARGETCOL_EOL) return std::nullopt;
-    result.tabs.push_back({byte, firstCell, static_cast<int>(after - 1)});
+    const int lastCell = static_cast<int>(after - 1);
+    result.tabs.push_back({byte, firstCell, lastCell, layout.list ? firstCell : lastCell});
     result.cells = static_cast<int>(width);
   }
+  if (layout.unevenRows && result.cells > layout.firstWidth) return std::nullopt;
   return result;
 }
 
@@ -57,7 +60,7 @@ int ScreenLine::cursorDisplayCol(int byteCol) const {
   if (tabs.empty()) return byteCol;
   const auto tab = std::ranges::lower_bound(tabs, byteCol, {}, &Tab::byte);
   if (tab == tabs.end()) return cells - (bytes - byteCol);
-  if (tab->byte == byteCol) return tab->lastCell;
+  if (tab->byte == byteCol) return tab->cursorCell;
   return tab->firstCell - (tab->byte - byteCol);
 }
 
@@ -71,9 +74,9 @@ int ScreenLine::byteColAtDisplayCol(int desired) const {
   return tab->byte - (tab->firstCell - desired);
 }
 
-std::optional<int> cursorDisplayCol(std::string_view line, int byteCol, int tabstop) {
+std::optional<int> cursorDisplayCol(std::string_view line, int byteCol, const ScreenLayout& layout) {
   if (byteCol < 0 || static_cast<std::size_t>(byteCol) > line.size()) return std::nullopt;
-  auto measured = ScreenLine::measure(line, tabstop);
+  auto measured = ScreenLine::measure(line, layout);
   if (!measured) return std::nullopt;
   return measured->cursorDisplayCol(byteCol);
 }
@@ -82,7 +85,7 @@ ScreenLines::ScreenLines(const Lines& lines, const ScreenLayout& layout) : layou
   if (!layout.known() || lines.size() > TARGETCOL_EOL) return;
   lines_.reserve(lines.size());
   for (const auto& line : lines) {
-    auto measured = ScreenLine::measure(line, layout.tabstop);
+    auto measured = ScreenLine::measure(line, layout);
     if (!measured) {
       lines_.clear();
       wrapped_ = false;

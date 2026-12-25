@@ -35,11 +35,12 @@ Expected<ScreenLayout> decodeScreen(const Request& r) {
   if (!r.has_screen()) return ScreenLayout{};
   const auto& s = r.screen();
   if (s.first_width() <= 0 || s.continuation_width() < s.first_width() ||
-      s.tabstop() < 1 || s.tabstop() > 9999 || s.checked_radius() < 0) {
+      s.tabstop() < 0 || s.tabstop() > 9999 || s.checked_radius() < 0) {
     return unexpectedError("Invalid screen layout");
   }
   return ScreenLayout{.wrap = s.wrap(), .firstWidth = s.first_width(),
-                      .continuationWidth = s.continuation_width(), .tabstop = s.tabstop()};
+                      .continuationWidth = s.continuation_width(), .tabstop = s.tabstop(),
+                      .list = s.list(), .unevenRows = s.uneven_rows()};
 }
 
 template <typename Message>
@@ -48,6 +49,8 @@ void encodeScreen(Message& out, const ScreenLayout& s) {
   out.set_first_width(s.firstWidth);
   out.set_continuation_width(s.continuationWidth);
   out.set_tabstop(s.tabstop);
+  out.set_list(s.list);
+  out.set_uneven_rows(s.unevenRows);
 }
 
 template <typename Request>

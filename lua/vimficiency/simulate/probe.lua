@@ -30,7 +30,8 @@ local function replay(tokens, request)
   local wo = vim.wo[probe_win]
   wo.wrap = screen and screen.wrap or false
   if screen then
-    vim.bo[buf].tabstop = screen.tabstop
+    if screen.tabstop > 0 then vim.bo[buf].tabstop = screen.tabstop end
+    wo.list = screen.list or false
     if screen.continuation_width > screen.first_width then
       vim.opt.cpoptions:append("n")
       wo.statuscolumn = string.rep(" ", screen.continuation_width - screen.first_width)

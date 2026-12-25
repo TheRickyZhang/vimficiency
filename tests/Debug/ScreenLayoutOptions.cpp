@@ -33,6 +33,9 @@ struct Variant {
   const char* options;
   string command = "";
   bool declined = false;
+  bool list = false;
+  bool fixedTabs = true;
+  bool unevenRows = false;
 };
 
 enum Shape { SHORT, WRAPPED, TABS, SHAPE_COUNT };
@@ -147,7 +150,7 @@ string optionsFor(const Variant& v) {
 
 // The row widths as Neovim wraps them: g$ ends the first row and gj advances by a continuation row.
 ScreenLayout measuredLayout(NeovimOracle& oracle, const Variant& v) {
-  ScreenLayout layout{false, COLUMNS, COLUMNS, TABSTOP};
+  ScreenLayout layout{false, COLUMNS, COLUMNS, v.fixedTabs ? TABSTOP : 0, v.list, v.unevenRows};
   if (string_view(v.options).contains("nowrap")) return layout;
   const string gutters = optionsFor(Variant{v.name, v.options});
   const Lines line{string(200, 'x')};
@@ -201,13 +204,33 @@ TEST(ScreenLayoutOptions, DISABLED_LandingsAgainstNeovim) {
       {"together nowrap", "nowrap linebreak breakindent showbreak=>> number statuscolumn=%l\\  virtualedit=insert "
                           "diff rightleft conceallevel=2 concealcursor=nvic",
        CONCEAL_MARKS},
-      {"declined: list (tab in listchars)", "list", "", true},
-      {"declined: list (no tab in listchars)", "list listchars=eol:$", "", true},
-      {"declined: vartabstop", "vartabstop=2,6", "", true},
-      {"declined: linebreak", "linebreak", "", true},
-      {"declined: breakindent", "breakindent", "", true},
-      {"declined: breakindent shift", "breakindent breakindentopt=shift:2", "", true},
-      {"declined: showbreak", "showbreak=>>", "", true},
+      {"list", "list", "", false, true},
+      {"list with eol in listchars", "list listchars=tab:>-,eol:$", "", false, true},
+      {"list with a blank tab listchar", "list listchars=tab:\\ \\ ,trail:-", "", false, true},
+      {"list nowrap", "list nowrap", "", false, true},
+      {"list number cpo+=n", "list number cpoptions+=n", "", false, true},
+      {"list together", "list number signcolumn=yes statuscolumn=%s%l\\  virtualedit=block diff rightleft "
+                        "conceallevel=2 concealcursor=vic",
+       CONCEAL_MARKS, false, true},
+      {"list without a tab listchar", "list listchars=eol:$", "", false, true, false},
+      {"vartabstop", "vartabstop=2,6", "", false, false, false},
+      {"vartabstop nowrap", "vartabstop=2,6 nowrap", "", false, false, false},
+      {"list vartabstop number cpo+=n", "list vartabstop=2,6 number cpoptions+=n", "", false, true, false},
+      {"declined: list modelled as nolist", "list", "", true},
+      {"declined: no tab listchar, fixed stops", "list listchars=eol:$", "", true, true},
+      {"declined: vartabstop, fixed stops", "vartabstop=2,6", "", true},
+      {"linebreak", "linebreak", "", false, false, true, true},
+      {"breakindent", "breakindent", "", false, false, true, true},
+      {"breakindent shift", "breakindent breakindentopt=shift:2", "", false, false, true, true},
+      {"showbreak", "showbreak=>>", "", false, false, true, true},
+      {"linebreak number cpo+=n", "linebreak number cpoptions+=n", "", false, false, true, true},
+      {"all row options with list", "linebreak breakindent showbreak=>> list", "", false, true, true, true},
+      {"all row options without fixed tabs", "linebreak breakindent showbreak=>> list listchars=eol:$ "
+                                             "vartabstop=2,6", "", false, true, false, true},
+      {"declined: linebreak, even rows", "linebreak", "", true},
+      {"declined: breakindent, even rows", "breakindent", "", true},
+      {"declined: breakindent shift, even rows", "breakindent breakindentopt=shift:2", "", true},
+      {"declined: showbreak, even rows", "showbreak=>>", "", true},
       {"declined: extmark conceal concealcursor=n", "conceallevel=2 concealcursor=n", CONCEAL_MARKS, true},
       {"declined: match conceal concealcursor=n", "conceallevel=2 concealcursor=n",
        "call matchadd('Conceal', '[ab ]')", true},

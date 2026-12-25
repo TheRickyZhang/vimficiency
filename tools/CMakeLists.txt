@@ -30,3 +30,17 @@ if(VIMF_TRACK_STATES)
       test_utils
   )
 endif()
+
+# =============================================================================
+# VimGolf comparison binary
+# =============================================================================
+# Compares the optimizer's key counts with VimGolf's best scores.
+# Run with: scripts/golf-fetch.sh <dir>, then ./vimfy_golf <dir>
+add_executable(vimfy_golf Golf/Golf.cpp)
+vimfy_enable_modules(vimfy_golf)
+
+target_link_libraries(vimfy_golf
+  PRIVATE
+    vimfy_core
+    nlohmann_json::nlohmann_json
+)

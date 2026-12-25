@@ -12,12 +12,13 @@ struct ScreenLine {
     int byte;
     int firstCell;
     int lastCell;
+    int cursorCell;
   };
   int bytes;
   int cells;
   std::vector<Tab> tabs;
 
-  static std::optional<ScreenLine> measure(std::string_view line, int tabstop);
+  static std::optional<ScreenLine> measure(std::string_view line, const ScreenLayout& layout);
   int cursorDisplayCol(int byteCol) const;
   int byteColAtDisplayCol(int desired) const;
 };
@@ -32,8 +33,8 @@ struct ScreenMotionResult {
   bool completed;
 };
 
-bool screenLineSupported(std::string_view line);
-std::optional<int> cursorDisplayCol(std::string_view line, int byteCol, int tabstop);
+bool screenLineSupported(std::string_view line, const ScreenLayout& layout);
+std::optional<int> cursorDisplayCol(std::string_view line, int byteCol, const ScreenLayout& layout);
 
 // The desired column follows Neovim's zero-based curswant, including TARGETCOL_EOL.
 // A count that runs past the buffer can still move the cursor before it fails.

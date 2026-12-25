@@ -264,7 +264,9 @@ function M.validate(data)
   local screen = data.screen
   if screen and (type(screen.wrap) ~= "boolean" or not index(screen.first_width) or screen.first_width < 1
       or not index(screen.continuation_width) or screen.continuation_width < screen.first_width
-      or not index(screen.tabstop) or screen.tabstop < 1 or screen.tabstop > 9999) then
+      or not index(screen.tabstop) or screen.tabstop > 9999
+      or (screen.list ~= nil and type(screen.list) ~= "boolean")
+      or (screen.uneven_rows ~= nil and type(screen.uneven_rows) ~= "boolean")) then
     return "invalid 'screen' field"
   end
   if data.start_curswant and (data.start_curswant % 1 ~= 0 or data.start_curswant < -2147483648
