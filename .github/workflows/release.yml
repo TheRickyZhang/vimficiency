@@ -37,10 +37,6 @@ jobs:
             asset: libvimficiency-linux-aarch64.so
             lib: libvimficiency.so
             tool_asset: vimfy_journal-linux-aarch64
-          - os: macos-15
-            asset: libvimficiency-macos-arm64.dylib
-            lib: libvimficiency.dylib
-            tool_asset: vimfy_journal-macos-arm64
     runs-on: ${{ matrix.os }}
     # Linux builds in the official gcc image: hosted Ubuntu stops at GCC 14 and
     # the module build needs 16. The trixie image puts the glibc floor at 2.38.
@@ -49,7 +45,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@v4
 
       - name: Check tag matches CMake version
@@ -128,8 +124,26 @@ jobs:
             ${{ matrix.tool_asset }}
           if-no-files-found: error
 
+  # Off pull requests: hosted macOS arm64 runners are short on capacity, and a
+  # job none of them picks up is cancelled, which fails the run. A macOS-only
+  # build break therefore shows on a tag or a manual run.
+  build-macos:
+    if: github.event_name != 'pull_request'
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            asset: libvimficiency-macos-arm64.dylib
+            lib: libvimficiency.dylib
+            tool_asset: vimfy_journal-macos-arm64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps: *build-steps
+
   release:
-    needs: build
+    needs: [build, build-macos]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
