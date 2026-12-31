@@ -6,7 +6,7 @@ export module vf.tests.Unit.NavOptimizer.ManualTestHelpers;
 import std.compat;
 export import vf.Boundary.NavBoundary;
 export import vf.Keyboard.Config;
-export import vf.Optimizer.NavOptimizer.BufferNavIndex;
+export import vf.Optimizer.BufferNavIndex;
 export import vf.Optimizer.NavOptimizer.NavExplorer;
 export import vf.Optimizer.NavOptimizer.NavOptimizer;
 export import vf.Session.Snapshot;

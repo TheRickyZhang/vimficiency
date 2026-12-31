@@ -1,7 +1,7 @@
 module;
 #include <assert.h>
 
-module vf.Optimizer.NavOptimizer.BufferNavIndex;
+module vf.Optimizer.BufferNavIndex;
 
 import std.compat;
 import vf.VimCore.VimCore;

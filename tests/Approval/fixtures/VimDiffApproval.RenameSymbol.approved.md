@@ -16,7 +16,7 @@ return tot;
 
 _Edit costs: delete / insert / move_
 
-### Plan: cost 27
+### Plan: cost 28.9062
 
 ```
 cn
@@ -30,7 +30,7 @@ cnt = cn
 ->
 tot = to
 ```
-`2 / 9 / 1`
+`3.90625 / 9 / 1`
 
 ```
 cn

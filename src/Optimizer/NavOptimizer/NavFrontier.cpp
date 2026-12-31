@@ -8,7 +8,7 @@ import vf.Effort.RunningEffort;
 import vf.Optimizer.NavOptimizer.BestPerPos;
 import vf.Keyboard.KeyedSequence;
 import vf.Keyboard.ToKeys.MovementToKeys;
-import vf.Optimizer.NavOptimizer.BufferNavIndex;
+import vf.Optimizer.BufferNavIndex;
 import vf.Optimizer.NavOptimizer.NavExplorer;
 import vf.Optimizer.NavOptimizer.NavHeuristic;
 import vf.Optimizer.NavOptimizer.NavOptimizerParams;

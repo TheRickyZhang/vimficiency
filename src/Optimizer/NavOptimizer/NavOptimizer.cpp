@@ -9,7 +9,7 @@ import vf.Optimizer.NavOptimizer.NavHeuristic;
 import vf.Optimizer.NavOptimizer.NavExplorer;
 import vf.Optimizer.SearchFrontier;
 import vf.Optimizer.SearchStats;
-import vf.Optimizer.NavOptimizer.BufferNavIndex;
+import vf.Optimizer.BufferNavIndex;
 import vf.Types.Lines;
 import vf.Types.Pos;
 import vf.Utils.Debug;

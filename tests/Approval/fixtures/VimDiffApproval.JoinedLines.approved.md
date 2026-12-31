@@ -17,7 +17,7 @@ four five
 
 _Edit costs: delete / insert / move_
 
-### Plan: cost 18
+### Plan: cost 23
 
 ```
 
@@ -26,7 +26,7 @@ two
 ->
  two 
 ```
-`3 / 7 / 0`
+`6 / 7 / 0`
 
 ```
 
@@ -34,4 +34,4 @@ two
 ->
  
 ```
-`1 / 3 / 2`
+`3 / 3 / 2`

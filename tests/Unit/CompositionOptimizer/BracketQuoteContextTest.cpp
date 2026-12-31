@@ -96,14 +96,14 @@ TEST_F(TextObjectContextTest, InnerQuote_SecondPair) {
 TEST_F(TextObjectContextTest, AroundQuoteConsumesTrailingWhitespaceOrFallsBackToLeading) {
   for (char quote : QuoteFlags::ALL_QUOTES) {
     const string object = quote + "value"s + quote;
-    for (auto [line, goal] : {pair{"a  " + object + " \tb", "a  Xb"s},
-                              pair{"a \t" + object + "b", "aXb"s}}) {
-      const Lines initial{line}, expected{goal};
-      auto ctx = makeContext(initial, expected);
-      ASSERT_EQ(ctx.totalEdits(), 1);
-      const auto& edit = ctx.edits[0];
-      ASSERT_TRUE(edit.bracketQuoteContext.useAroundQuote.seen(quote));
-      validateMask(initial, expected, edit.bracketQuoteContext, edit.diffState, quote);
+    for (const auto& [prefix, deleted, suffix] :
+         {array{"a  "s, object + " \t", "b"s}, array{"a"s, " \t" + object, "b"s}}) {
+      const Lines initial{prefix + deleted + suffix}, goal{prefix + "X" + suffix};
+      const CursorPos begin(0, (int)prefix.size()), end(0, (int)(prefix + deleted).size());
+      const DiffState diff(begin, end, deleted, "X", TransformBoundary(initial, begin, end));
+      const auto ctx = computeTextObjectContextForDiff(diff, initial, false);
+      ASSERT_TRUE(ctx.useAroundQuote.seen(quote));
+      validateMask(initial, goal, ctx, diff, quote);
     }
   }
 }
