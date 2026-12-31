@@ -462,7 +462,7 @@ individual runs still on disk appear in the list.</p>
 <li><strong>Sessions</strong> — your percent efficiency: the best effort found over the effort
 you spent, <code dir="auto">min(best / yours, 1)</code>, averaged over sessions. It never passes
 100%. Ties, sessions where your keys cost less, and searches that found
-no sequence within the effort cap all score 100% with positive user effort. By default, sessions are
+no sequence all score 100% with positive user effort. By default, sessions are
 weighted by the effort you spent. Set <code dir="auto">stats.weight = "uniform"</code> to
 count each once (see
 <a href="/vimficiency/docs/09-configuration/">configuration</a>). The Look back selector sets both
@@ -473,9 +473,9 @@ Its float shows the same Movement only, With edits and Size bars as the
 Journal. Each segment shows its share of scored sessions. Select it and
 press <code dir="auto">&#x3C;CR></code> to list those sessions.
 The float also counts finished sessions in the visible period by type (mark / watch / recall /
-suggest) and the commands recorded in them. Its <strong>Not scored</strong> and
-<strong>No results</strong> headings have selectable categories underneath, just as in
-the Journal float.
+suggest) and the commands recorded in them. The history graph opens on the
+newest bucket with data. Its <strong>No results</strong> heading and command categories
+open the matching sessions, just as in the Journal float.
 <strong>User better</strong> counts sessions where your keys cost strictly less than
 the best sequence found. Select the heading to list them all, or a category
 underneath to inspect sessions that used a particular command.</li>
@@ -503,10 +503,9 @@ A command shares a row with its opposite-direction twin, as <code dir="auto">j|k
 commands of the same count size: none or 1, <code dir="auto">×2–3</code>, <code dir="auto">×4–6</code> or <code dir="auto">×7+</code>.
 The whole count is used, so <code dir="auto">2d3w</code> is <code dir="auto">dw|db ×4–6</code>. A count that is a
 position (<code dir="auto">5G</code>, <code dir="auto">3|</code>, <code dir="auto">50%</code>) gives one row, such as <code dir="auto">gg|G (line number)</code>.
-<code dir="auto">ce</code> counts as <code dir="auto">cw</code>, and <code dir="auto">cE</code> as <code dir="auto">cW</code>. A <code dir="auto">gj</code> or <code dir="auto">gk</code>
-that crossed to another line counts as <code dir="auto">j</code> or <code dir="auto">k</code>; one that
-moved along a wrapped line is listed apart, as <code dir="auto">gj|gk (same line)</code>.
-A row’s run list names your split.
+<code dir="auto">ce</code> counts as <code dir="auto">cw</code>, and <code dir="auto">cE</code> as <code dir="auto">cW</code>. Screen-line motions form the
+<code dir="auto">gj|gk</code> family. A row’s run list shows your split, including
+<code dir="auto">gj (same line)</code> or <code dir="auto">gk (same line)</code> for moves observed within one wrapped buffer line.
 Under the lists, <em>Extra typed text</em> is how much more you typed in insert
 mode than the best sequences did; <code dir="auto">&#x3C;CR></code> lists the runs where you typed
 more.</li>
@@ -552,11 +551,12 @@ cursor rows and all net changes. Matching rows are trimmed from the top and
 bottom up to the cursors, so inserting or deleting a line leaves an unchanged
 tail out of the count. Each byte in a line counts as one position, and an
 empty line counts as one. Runs without a recorded size are drawn shaded (<code dir="auto">░</code>).</li>
-<li><strong>Not scored</strong> — runs left out of the score, in <code dir="auto">VimficiencyStatsNotScored</code>.
-The rows under it say why: the changed region was too large, the search
-found nothing, or the search failed.</li>
-<li><strong>No results</strong> — searches that exhausted their queue and found no sequence within the effort cap,
-scored as 100%, in <code dir="auto">VimficiencyStatsUnbeaten</code>. The rows under it count the
+<li><strong>Not scored</strong> — the search never started because the region was too large
+or contained unsupported text. These rows use <code dir="auto">VimficiencyStatsNotScored</code>.
+Evaluator crashes appear on a separate row.</li>
+<li><strong>No results</strong> — the search ran and returned no sequence. This includes searches
+that hit the time or node limit. With positive user effort, these runs score
+100%. The rows under this heading use <code dir="auto">VimficiencyStatsUnbeaten</code> and count the
 runs with a bare paste (<code dir="auto">p</code>, <code dir="auto">P</code>, <code dir="auto">gp</code>, <code dir="auto">gP</code>) or undo or redo (<code dir="auto">u</code>, <code dir="auto">U</code>,
 <code dir="auto">&#x3C;C-r></code>). A run with both counts under each. <em>Other</em> counts runs with
 neither. Rolled-up runs contribute only to the heading total because

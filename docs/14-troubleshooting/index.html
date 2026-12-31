@@ -115,8 +115,9 @@ View shows the recorded effect of an admitted mapping. The key label can
 omit work the plugin performed. See <a href="/vimficiency/docs/13-limitations/">13. Limitations</a>.</p>
 <h2 id="suggestions-look-wrong-or-worse-than-what-i-did">Suggestions look wrong or worse than what I did</h2>
 <ul>
-<li>Some motions we can’t model (screen-line motions <code dir="auto">gj</code>/<code dir="auto">gk</code>, and
-mappings to Lua callbacks that edit the buffer).</li>
+<li>Screen-line suggestions need captured window geometry and a supported
+wrapping layout. Lua callbacks can also change the buffer in ways the
+optimizer cannot reproduce.</li>
 <li>Check <code dir="auto">:Vimfy config</code> — a mismatched <code dir="auto">shiftwidth</code> or keyboard-effort
 setting can skew the cost.</li>
 <li>See <a href="/vimficiency/docs/13-limitations/">13. Limitations</a> for the full list.</li>

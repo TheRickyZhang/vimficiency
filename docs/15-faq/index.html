@@ -83,11 +83,10 @@ manually in <code dir="auto">setup{}</code> — see <a href="/vimficiency/docs/1
 start-to-end delta, not mode transitions. Some mode-sensitive motions
 are simplified; see <a href="/vimficiency/docs/13-limitations/">13. Limitations</a>.</p>
 <h2 id="why-didnt-the-better-sequence-actually-get-suggested">Why didn’t the “better” sequence actually get suggested?</h2>
-<p>A few common reasons:</p>
 <ul>
 <li>The optimizer’s search budget truncated before reaching it.</li>
-<li>A motion it would have used isn’t modeled (<code dir="auto">gj</code>/<code dir="auto">gk</code>, or a mapping to
-a Lua callback).</li>
+<li>The sequence uses a Lua callback or a screen-line motion whose layout
+the recording could not capture.</li>
 <li>Your <code dir="auto">shiftwidth</code> is different from the one the optimizer is configured
 with, so indent-aware motions score differently.</li>
 </ul>
