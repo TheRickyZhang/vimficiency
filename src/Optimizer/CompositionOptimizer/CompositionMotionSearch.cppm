@@ -3,7 +3,7 @@ export module vf.Optimizer.CompositionOptimizer.CompositionMotionSearch;
 import std.compat;
 export import vf.Boundary.NavBoundary;
 export import vf.Optimizer.CompositionOptimizer.CompositionOptimizerParams;
-export import vf.Optimizer.NavOptimizer.BufferIndex;
+export import vf.Optimizer.NavOptimizer.BufferNavIndex;
 export import vf.Optimizer.NavOptimizer.NavOptimizer;
 export import vf.Types.Lines;
 export import vf.Types.CharRange;
@@ -21,16 +21,16 @@ struct CompositionRangeMotionSearch {
   CursorPos localRangeEnd;
   CharInterval motionRange;
   NavBoundary subsetBoundary;
-  BufferIndex bufferIndex;
-  int bufferIndexLineOffset;
+  BufferNavIndex bufferNavIndex;
+  int bufferNavIndexLineOffset;
 };
 
-struct CompositionBufferIndexWindow {
-  BufferIndex index;
+struct CompositionBufferNavIndexWindow {
+  BufferNavIndex index;
   int lineOffset;
 };
 
-CompositionBufferIndexWindow buildCompositionBufferIndexWindow(
+CompositionBufferNavIndexWindow buildCompositionBufferNavIndexWindow(
     const Lines& lines, int navBeginLine, int navEndLine);
 
 std::optional<CompositionRangeMotionSearch> buildCompositionRangeMotionSearch(

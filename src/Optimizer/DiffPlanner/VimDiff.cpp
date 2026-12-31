@@ -107,26 +107,29 @@ void relax(Cand& cell, double cost, int moves, Step step, int pi, int pj) {
   if (better(cost, moves, cell)) cell = {cost, (uint16_t)pi, (uint16_t)pj, (uint16_t)moves, step};
 }
 
-// DELETE pulls min over pi < i of out[pi, j] + delCost(pi, i). One sweep down
-// column j yields that for every i; it lands in out[i, j] and, as a CHANGE, in in[i, j+1].
+// One sweep down column j pushes every delete command from each out[pi, j]:
+// a chain lands in out[i, j] and, when its last command has a `c` form, as a
+// CHANGE in in[i, j+1]. `before` is the goal text produced by column j.
 void relaxDeletes(Tables& t, const Block& b, const BlockCosts& costs, TilingCost& del,
-                  const FlatText& initial, int j) {
+                  Before before, int j) {
   del.sweep(
-      b.aBegin, b.aEnd, [&](int ri) { return t.out[ri - b.aBegin, j].cost; },
-      [&](int ri, const Arrival& a) {
-        if (a.cost >= INF) return;
-        const int i = ri - b.aBegin, pi = a.seed - b.aBegin;
-        const int moves = t.out[pi, j].moves;
-        relax(t.out[i, j], a.cost, moves, DELETE, pi, j);
-        // No change form consumes a line's trailing newline.
-        if (j < b.m() && initial.text[ri - 1] != '\n')
-          relax(t.in[i, j + 1], a.cost + costs.typed[j], moves, CHANGE, pi, j);
+      b.aBegin, b.aEnd, before, [&](int ri) { return t.out[ri - b.aBegin, j].cost; },
+      [&](int ri, const Arrival& a, const Arrival& change) {
+        const int i = ri - b.aBegin;
+        if (a.cost < INF) {
+          const int pi = a.seed - b.aBegin;
+          relax(t.out[i, j], a.cost, t.out[pi, j].moves, DELETE, pi, j);
+        }
+        if (j < b.m() && change.cost < INF) {
+          const int pi = change.seed - b.aBegin;
+          relax(t.in[i, j + 1], change.cost + costs.typed[j], t.out[pi, j].moves, CHANGE, pi, j);
+        }
       });
 }
 
 vector<Tables> solveVimDiff(const vector<Block>& blocks, const vector<BlockCosts>& costs,
                             const FlatText& initial, const FlatText& goal, const Typing& typing,
-                            TilingCost& del) {
+                            TilingCost& del, const vector<Before>& before) {
   auto matches = [&](int ra, int rb) { return initial.text[ra] == goal.text[rb]; };
   vector<Tables> tables;
   for (int k = 0; k < (int)blocks.size(); k++) {
@@ -162,7 +165,7 @@ vector<Tables> solveVimDiff(const vector<Block>& blocks, const vector<BlockCosts
         }
         relax(out, in.cost + typing.esc, in.moves, EXIT, i, j);
       }
-      relaxDeletes(t, b, c, del, initial, j);
+      relaxDeletes(t, b, c, del, before[b.bBegin + j], j);
     }
     tables.push_back(std::move(t));
   }
@@ -171,9 +174,16 @@ vector<Tables> solveVimDiff(const vector<Block>& blocks, const vector<BlockCosts
 
 // ---- Stage 4: the plan -----------------------------------------------------
 
+// One delete chain: initial [begin, end) removed once the goal holds [0, at).
+struct DeleteSpan {
+  int begin, end, at;
+  bool change;  // its last command is the `c` form
+};
+
 struct Region {  // raw spans: initial [aBegin,aEnd) -> goal [bBegin,bEnd)
   int aBegin, aEnd, bBegin, bEnd;
-  bool entry;  // the insert phase pays the entry key
+  int entries = 0, exits = 0;  // entry keys and <Esc>s paid
+  vector<DeleteSpan> deletes;
 };
 
 struct RawPlan {
@@ -184,7 +194,9 @@ struct RawPlan {
 struct Planned {
   FlatText initial, goal;
   Typing typing;
-  TilingCost del, move;
+  BufferDeleteIndex index;
+  TilingCost del, move;  // point at `index`
+  vector<Before> before;  // per goal prefix
   vector<Block> blocks;
   vector<BlockCosts> costs;  // empty for the sealed fallback
   vector<Tables> tables;     // empty for the sealed fallback
@@ -195,15 +207,25 @@ struct Planned {
   Planned(const Lines& initialLines, const Lines& goalLines, const Config& config,
           const CostOptions& o)
       : initial(initialLines), goal(goalLines), typing(goal, config),
-        del(initial, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Delete),
-        move(initial, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Move) {}
+        index(BufferNavIndex(initialLines), initial.text),
+        del(index, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Delete),
+        move(index, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Move),
+        before(beforeEachPrefix(goal.text)) {}
+  Planned(const Planned&) = delete;
 };
 
-// Typed effort plus <Esc>, plus the entry key unless a deletion's change form
-// absorbed it.
+// Typed effort plus each <Esc>, plus each entry key a deletion's change form
+// did not absorb.
 double insertCost(const Typing& typing, const Region& r) {
-  if (r.bBegin >= r.bEnd) return 0.0;
-  return (r.entry ? typing.entry : 0.0) + typing.esc + typing.ins(r.bBegin, r.bEnd);
+  return r.entries * typing.entry + r.exits * typing.esc + typing.ins(r.bBegin, r.bEnd);
+}
+
+double deleteCost(Planned& p, const Region& r) {
+  double cost = 0.0;
+  for (const DeleteSpan& d : r.deletes)
+    cost += d.change ? p.del.changeQuery(d.begin, d.end, p.before[d.at])
+                     : p.del.query(d.begin, d.end, p.before[d.at]);
+  return cost;
 }
 
 bool predecessorIsIn(const Cand& c) { return c.step == TYPE || c.step == EXIT; }
@@ -220,25 +242,29 @@ vector<Region> walk(const vector<Tables>& tables, const vector<Block>& blocks, i
   vector<Region> regions;
   const Cand* c = &tables[k].out[i, j];
   visit(k, i, j, false);
-  int ca = blocks[k].aBegin + i, cb = blocks[k].bBegin + j;
-  bool entry = false;
+  int a = blocks[k].aBegin + i, b = blocks[k].bBegin + j;  // where `c` sits
+  Region open{0, a, 0, b};
   while (c->step != LEADING) {
     const int pk = c->step == CROSS ? k - 1 : k;
     const Cand& pred = predecessor(tables[pk], *c);
     visit(pk, c->pi, c->pj, predecessorIsIn(*c));
     const int pa = blocks[pk].aBegin + c->pi, pb = blocks[pk].bBegin + c->pj;
-    entry |= c->step == ENTER;
+    if (c->step == DELETE || c->step == CHANGE)
+      open.deletes.push_back({pa, a, pb, c->step == CHANGE});
+    open.entries += c->step == ENTER;
+    open.exits += c->step == EXIT;
     if (c->step == MOVE || c->step == CROSS) {
-      if (pred.open()) {
-        ca = pa;
-        cb = pb;
-      }
+      if (pred.open()) open = Region{0, pa, 0, pb};
     } else if ((c->step == DELETE || c->step == CHANGE || c->step == ENTER) && !pred.open()) {
-      regions.push_back({pa, ca, pb, cb, entry});
-      entry = false;
+      open.aBegin = pa;
+      open.bBegin = pb;
+      regions.push_back(open);
+      open = Region{0, pa, 0, pb};
     }
     c = &pred;
     k = pk;
+    a = pa;
+    b = pb;
   }
   reverse(regions.begin(), regions.end());
   return regions;
@@ -251,9 +277,16 @@ void sealedPartition(Planned& p) {
   p.sealedFallback = true;
   int prevEnd = -1;
   for (const Block& b : p.blocks) {
-    const Region r{b.aBegin, b.aEnd, b.bBegin, b.bEnd,
-                   b.n() == 0 || p.initial.text[b.aEnd - 1] == '\n'};
-    p.plan.cost += p.del.query(r.aBegin, r.aEnd) + insertCost(p.typing, r) + REGION_PENALTY;
+    Region r{b.aBegin, b.aEnd, b.bBegin, b.bEnd};
+    const Before before = p.before[b.bBegin];
+    r.exits = b.m() > 0;
+    const bool change =
+        b.n() > 0 && b.m() > 0 &&
+        p.del.changeQuery(b.aBegin, b.aEnd, before) <=
+            p.del.query(b.aBegin, b.aEnd, before) + p.typing.entry;
+    r.entries = b.m() > 0 && !change;
+    if (b.n() > 0) r.deletes.push_back({b.aBegin, b.aEnd, b.bBegin, change});
+    p.plan.cost += deleteCost(p, r) + insertCost(p.typing, r) + REGION_PENALTY;
     if (prevEnd >= 0) p.plan.cost += p.move.query(prevEnd, r.aBegin);
     prevEnd = r.aEnd;
     p.plan.regions.push_back(r);
@@ -263,7 +296,7 @@ void sealedPartition(Planned& p) {
 // The optimum ends anywhere on the last block's trailing matched diagonal.
 void dpPlan(Planned& p) {
   p.costs = calculateTransitionCosts(p.initial, p.goal, p.typing, p.blocks, p.move);
-  p.tables = solveVimDiff(p.blocks, p.costs, p.initial, p.goal, p.typing, p.del);
+  p.tables = solveVimDiff(p.blocks, p.costs, p.initial, p.goal, p.typing, p.del, p.before);
   const int last = (int)p.blocks.size() - 1;
   const Block& b = p.blocks[last];
   const Tables& t = p.tables[last];
@@ -278,10 +311,9 @@ void dpPlan(Planned& p) {
             t.out[p.endI, p.endJ].cost};
 }
 
-Planned plan(const Lines& initialLines, const Lines& goalLines, const Config& config,
-             const CostOptions& options) {
-  Planned p(initialLines, goalLines, config, options);
-  if (p.initial.text == p.goal.text) return p;
+void plan(Planned& p, const Lines& initialLines, const Lines& goalLines,
+          const CostOptions& options) {
+  if (p.initial.text == p.goal.text) return;
   p.blocks = sealMatchedRuns(p.initial, p.goal, p.typing, p.del, p.move, initialLines, goalLines);
   long long cells = 0;
   bool tooWide = false;  // Cand::pi/pj
@@ -291,7 +323,6 @@ Planned plan(const Lines& initialLines, const Lines& goalLines, const Config& co
   }
   if (tooWide || cells > options.maxPlannerCells) sealedPartition(p);
   else dpPlan(p);
-  return p;
 }
 
 DiffState diffFromRegion(const Lines& initialLines, const Planned& p, const Region& r) {
@@ -307,7 +338,7 @@ CostBreakdown breakdownOf(Planned& p, const Lines& initialLines) {
   CostBreakdown bd;
   int prevEnd = -1;
   for (const Region& r : p.plan.regions) {
-    const double del = p.del.query(r.aBegin, r.aEnd);
+    const double del = deleteCost(p, r);
     const double ins = insertCost(p.typing, r);
     const double mv = prevEnd < 0 ? 0.0 : p.move.query(prevEnd, r.aBegin);
     prevEnd = r.aEnd;
@@ -326,7 +357,8 @@ Plan calculate(
     const Lines& goalLines,
     const Config& config,
     CostOptions options) {
-  const Planned p = plan(initialLines, goalLines, config, options);
+  Planned p(initialLines, goalLines, config, options);
+  plan(p, initialLines, goalLines, options);
   Plan result;
   result.cost = p.plan.cost;
   for (const Region& r : p.plan.regions) result.diffs.push_back(diffFromRegion(initialLines, p, r));
@@ -338,7 +370,8 @@ CostBreakdown calculateBreakdown(
     const Lines& goalLines,
     const Config& config,
     CostOptions options) {
-  Planned p = plan(initialLines, goalLines, config, options);
+  Planned p(initialLines, goalLines, config, options);
+  plan(p, initialLines, goalLines, options);
   return breakdownOf(p, initialLines);
 }
 
@@ -347,7 +380,8 @@ Trace trace(
     const Lines& goalLines,
     const Config& config,
     CostOptions options) {
-  Planned p = plan(initialLines, goalLines, config, options);
+  Planned p(initialLines, goalLines, config, options);
+  plan(p, initialLines, goalLines, options);
   Trace t;
   t.sealedFallback = p.sealedFallback;
   t.rawCells = (long long)(p.initial.text.size() + 1) * (p.goal.text.size() + 1);

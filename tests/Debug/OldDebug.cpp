@@ -12,7 +12,7 @@ import std.compat;
 
 // #include "Optimizer/Keyboard/Config.h"
 // #include "Optimizer/TransformOptimizer/TransformOptimizer.h"
-// #include "Optimizer/BufferIndex.h"
+// #include "Optimizer/BufferNavIndex.h"
 // #include "Boundary/TransformBoundary.h"
 // #include "Utils/NeovimOracle.h"
 // #include "VimCore/VimCore.h"

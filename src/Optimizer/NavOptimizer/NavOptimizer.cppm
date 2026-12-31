@@ -1,7 +1,7 @@
 export module vf.Optimizer.NavOptimizer.NavOptimizer;
 
 import std.compat;
-export import vf.Optimizer.NavOptimizer.BufferIndex;
+export import vf.Optimizer.NavOptimizer.BufferNavIndex;
 export import vf.Optimizer.LandingResult;
 export import vf.Boundary.NavBoundary;
 export import vf.Keyboard.Config;
@@ -48,14 +48,14 @@ struct NavOptimizer {
     const SearchControl& control = SearchControl::NEVER_STOP
   );
 
-  // Same overload but takes a pre-built BufferIndex.
+  // Same overload but takes a pre-built BufferNavIndex.
   // A landing on one of `exactTargetColLandings` counts only with targetCol == col.
   LandingNavResult optimize(
     const Lines& lines, const CursorPos& initialPos, const CharInterval& goalInterval,
     NavOptimizerParams params, std::string_view userSequence,
     const NavBoundary& boundary,
     const NavContext& navigationContext,
-    const BufferIndex& bufferIndex, int lineOffset,
+    const BufferNavIndex& bufferNavIndex, int lineOffset,
     const SearchControl& control = SearchControl::NEVER_STOP,
     std::span<const Pos> exactTargetColLandings = {}
   );

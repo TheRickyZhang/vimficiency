@@ -28,45 +28,18 @@ struct CountPenaltyParams {
   double spanSlope = 0.0;
 };
 
-// Concave count cost, in units of a class's countSlope: each extra unit costs the
-// full slope for the first COUNT_FULL_SLOPE_UNITS, half for the next
-// COUNT_HALF_SLOPE_UNITS, a fifth beyond. Piecewise-linear so a counted command
-// decomposes into a start cost plus a per-unit slope, which is what lets VimDiff
-// price counts incrementally.
-inline constexpr int COUNT_FULL_SLOPE_UNITS = 4;
-inline constexpr int COUNT_HALF_SLOPE_UNITS = 10;
-inline constexpr double COUNT_HALF_SLOPE = 0.5;
-inline constexpr double COUNT_TAIL_SLOPE = 0.2;
+// Count cost by count, in thirty-seconds so every value and sum is exact. Steps
+// never grow; counts past the table pay its last entry.
+inline constexpr int COUNT_LADDER_MAX_COUNT = 16;
+inline constexpr std::array<int, COUNT_LADDER_MAX_COUNT + 1> COUNT_LADDER_32NDS = {
+    0, 0, 13, 24, 33, 41, 48, 55, 61, 67, 72, 77, 82, 86, 90, 93, 96};
 
-constexpr double countSlopeUnits(int extra) {
-  const int full = std::min(extra, COUNT_FULL_SLOPE_UNITS);
-  const int half = std::clamp(extra - COUNT_FULL_SLOPE_UNITS, 0, COUNT_HALF_SLOPE_UNITS);
-  const int tail = std::max(extra - COUNT_FULL_SLOPE_UNITS - COUNT_HALF_SLOPE_UNITS, 0);
-  return full + COUNT_HALF_SLOPE * half + COUNT_TAIL_SLOPE * tail;
+constexpr double countLadder(int count) {
+  return COUNT_LADDER_32NDS[std::clamp(count, 0, COUNT_LADDER_MAX_COUNT)] / 32.0;
 }
 
-// A switch, not variable-template specializations: GCC 16 does not emit
-// inline variable-template specializations declared in a module interface, so
-// importers that odr-use them fail to link.
-constexpr CountPenaltyParams countPenaltySpecOf(CountClass c) {
-  switch (c) {
-    case CountClass::MovementChar:      return {0.0, 0.5, 0.0};
-    case CountClass::MovementWord:      return {1.0, 0.5, 0.1};
-    case CountClass::MovementBigWord:   return {1.0, 0.5, 0.1};
-    case CountClass::MovementLine:      return {0.0, 0.5, 0.0};
-    case CountClass::MovementParagraph: return {1.0, 0.5, 0.1};
-    case CountClass::MovementSentence:  return {1.0, 0.5, 0.1};
-    case CountClass::MovementJump:      return {1.0, 3.0, 0.1};
-    case CountClass::EditChar:          return {0.0, 0.5, 0.0};
-    case CountClass::EditWord:          return {1.0, 0.5, 0.1};
-    case CountClass::EditBigWord:       return {1.0, 0.5, 0.1};
-    case CountClass::EditLine:          return {0.0, 0.5, 0.0};
-    case CountClass::EditParagraph:     return {1.0, 0.5, 0.1};
-    case CountClass::EditSentence:      return {1.0, 0.5, 0.1};
-    case CountClass::Join:              return {0.0, 0.5, 0.0};
-    default:                            return {0.0, 0.0, 0.0};
-  }
-}
+// Every class pays the ladder alone unless overridden.
+inline constexpr CountPenaltyParams DEFAULT_COUNT_PENALTY_PARAMS{0.0, 1.0, 0.0};
 
 // BEGIN override logic
 struct PartialCountPenaltyParams {
@@ -84,13 +57,13 @@ using CountPenaltyOverrideTable =
 struct CountPenalty final {
   template<CountClass C>
   static inline double value(const CountPenaltyInput& in) {
-    return eval(countPenaltySpecOf(C), in);
+    return eval(DEFAULT_COUNT_PENALTY_PARAMS, in);
   }
 
   template<CountClass C>
   static inline double value(const CountPenaltyInput& in,
                              const CountPenaltyOverrideTable& overrides) {
-    CountPenaltyParams p = countPenaltySpecOf(C);
+    CountPenaltyParams p = DEFAULT_COUNT_PENALTY_PARAMS;
     const auto& maybeOverride = overrides[toIndex(C)];
     if (maybeOverride) {
       p = applyOverrides(p, *maybeOverride);
@@ -113,7 +86,7 @@ private:
 
     int span = std::max(0, in.span);
     return p.base +
-           p.countSlope * countSlopeUnits(in.count - 1) +
+           p.countSlope * countLadder(in.count) +
            p.spanSlope * static_cast<double>(span);
   }
 };

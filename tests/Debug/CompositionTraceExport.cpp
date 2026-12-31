@@ -205,7 +205,7 @@ TEST(CompositionTraceExport, ExportExample) {
     NavBoundary subsetBoundary(subset, subsetFirst, subsetEnd,
         beginLine > 0 || boundary.hasLinesAbove(),
         endLine <= fromLines.lastLine() || boundary.hasLinesBelow());
-    auto window = buildCompositionBufferIndexWindow(fromLines, beginLine, endLine);
+    auto window = buildCompositionBufferNavIndexWindow(fromLines, beginLine, endLine);
     CharInterval localInterval = makeLocalInterval(subset, beginLine);
 
     auto navParams = navParamsForCompositionMotion(params)

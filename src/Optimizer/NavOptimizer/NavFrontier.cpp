@@ -8,7 +8,7 @@ import vf.Effort.RunningEffort;
 import vf.Optimizer.NavOptimizer.BestPerPos;
 import vf.Keyboard.KeyedSequence;
 import vf.Keyboard.ToKeys.MovementToKeys;
-import vf.Optimizer.NavOptimizer.BufferIndex;
+import vf.Optimizer.NavOptimizer.BufferNavIndex;
 import vf.Optimizer.NavOptimizer.NavExplorer;
 import vf.Optimizer.NavOptimizer.NavHeuristic;
 import vf.Optimizer.NavOptimizer.NavOptimizerParams;
@@ -29,9 +29,9 @@ vector<Suggestion> rankNavFrontier(
       ? query.overrides->resolved(NavOptimizerParams{})
       : NavOptimizerParams{};
 
-  BufferIndex bufferIndex(query.lines);
+  BufferNavIndex bufferNavIndex(query.lines);
   NavExplorer explorer(query.lines, query.navContext, query.boundary,
-                          params, motionRange, bufferIndex, 0);
+                          params, motionRange, bufferNavIndex, 0);
 
   RunningEffort acceptedEffort(globalSequenceToKeys().tokenize(query.seq), config);
   const double acceptedCost = acceptedEffort.getEffort();

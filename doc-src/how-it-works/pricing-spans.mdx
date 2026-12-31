@@ -18,16 +18,24 @@ paragraph boundaries fall.
 
 ## Tiling
 
-A span's cost comes from one left-to-right pass over its characters:
+A span's cost comes from one left-to-right pass over its characters. Each
+position pushes every command it can start to the one place that command ends:
 
 ```
-best[r] = min over chunks [s, r) ending at r  of  best[s] + cost(chunk)
-          chunks: {k} chars · {k} words · {k} WORDS · {k} lines · {k} paragraphs · D · d0
+for r, left to right:
+  for each command from r, ending at q:
+    best[q] = min(best[q], best[r] + cost(command))
+
+commands: {k}x · {k}dw · {k}de · {k}dW · {k}dE · D · gJ · {k}dd · {k}dap
 ```
 
 Each chunk is one counted command, priced as its keystrokes plus the count
-penalty. A chunk can only end where its command would land: `{k}dw` at a word
-start, `{k}dd` at a line start, `D` at the end of a line.
+penalty, and it ends exactly where Vim's would: `{k}dw` at a word start on the
+same line, `D` at the end of the line, `gJ` after a line break.
+
+`{k}dd` and `{k}dap` take the cursor's whole line. They are offered only where
+the text typed so far ends a line (for `dap`, a paragraph), so nothing of the
+goal is deleted with them.
 
 <TilingWidget />
 

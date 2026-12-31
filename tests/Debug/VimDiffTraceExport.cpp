@@ -66,9 +66,10 @@ TEST(VimDiffTraceExport, ExportExample) {
   const FlatText initial(initialLines), goal(goalLines);
   ASSERT_NE(initial.text, goal.text);
   const Typing typing(goal, config);
-  TilingCost del(initial, options.moveDeleteScale, options.maxPrefixCount,
+  const BufferDeleteIndex index(BufferNavIndex(initialLines), initial.text);
+  TilingCost del(index, options.moveDeleteScale, options.maxPrefixCount,
                  TilingCost::Kind::Delete);
-  TilingCost move(initial, options.moveDeleteScale, options.maxPrefixCount,
+  TilingCost move(index, options.moveDeleteScale, options.maxPrefixCount,
                   TilingCost::Kind::Move);
 
   const Trace trace = VimDiff::trace(initialLines, goalLines, config, options);

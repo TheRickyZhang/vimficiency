@@ -8,7 +8,7 @@ import vf.Optimizer.CompositionOptimizer.CompositionNavParams;
 
 using namespace std;
 
-CompositionBufferIndexWindow buildCompositionBufferIndexWindow(
+CompositionBufferNavIndexWindow buildCompositionBufferNavIndexWindow(
     const Lines& lines, int navBeginLine, int navEndLine) {
   assert(navBeginLine >= 0);
   assert(navBeginLine < navEndLine);
@@ -17,8 +17,8 @@ CompositionBufferIndexWindow buildCompositionBufferIndexWindow(
   int indexBeginLine = max(0, navBeginLine - BUFFER_INDEX_CONTEXT_LINES);
   int indexEndLine = min(
       static_cast<int>(lines.size()), navEndLine + BUFFER_INDEX_CONTEXT_LINES);
-  return CompositionBufferIndexWindow{
-      BufferIndex(lines.getLineRange(indexBeginLine, indexEndLine)),
+  return CompositionBufferNavIndexWindow{
+      BufferNavIndex(lines.getLineRange(indexBeginLine, indexEndLine)),
       navBeginLine - indexBeginLine,
   };
 }
@@ -47,7 +47,7 @@ optional<CompositionRangeMotionSearch> buildCompositionRangeMotionSearch(
   NavBoundary subsetBoundary(subset, CursorPos(0, 0), subset.endPos(),
       beginLine > 0 || boundary.hasLinesAbove(),
       endLine <= lines.lastLine() || boundary.hasLinesBelow());
-  auto bufferIndexWindow = buildCompositionBufferIndexWindow(lines, beginLine, endLine);
+  auto bufferNavIndexWindow = buildCompositionBufferNavIndexWindow(lines, beginLine, endLine);
 
   return CompositionRangeMotionSearch{
       std::move(subset),
@@ -57,8 +57,8 @@ optional<CompositionRangeMotionSearch> buildCompositionRangeMotionSearch(
       localRangeEnd,
       motionRange,
       std::move(subsetBoundary),
-      std::move(bufferIndexWindow.index),
-      bufferIndexWindow.lineOffset,
+      std::move(bufferNavIndexWindow.index),
+      bufferNavIndexWindow.lineOffset,
   };
 }
 
@@ -79,7 +79,7 @@ LandingNavResult optimizeCompositionRangeMotion(
       "",
       search.subsetBoundary,
       navContext,
-      search.bufferIndex,
-      search.bufferIndexLineOffset,
+      search.bufferNavIndex,
+      search.bufferNavIndexLineOffset,
       control);
 }

@@ -1,21 +1,21 @@
-// tests/Unit/NavOptimizer/BufferIndexTest.cpp
+// tests/Unit/NavOptimizer/BufferNavIndexTest.cpp
 //
-// BufferIndex's word landings drive counted word-motion (Nw/Nb) candidates via
+// BufferNavIndex's word landings drive counted word-motion (Nw/Nb) candidates via
 // NavExplorer's getClosestInRange. A truly empty line is a word/WORD in Vim
 // (w/W and b/B stop on it), so it must appear as a WordBegin/BigWordBegin
 // landing; otherwise the count<->landing mapping diverges from where Nw lands.
 //
-// Run: ./build/tests/vimfy_unit_tests --gtest_filter="BufferIndexEmptyLine.*"
+// Run: ./build/tests/vimfy_unit_tests --gtest_filter="BufferNavIndexEmptyLine.*"
 
 #include <gtest/gtest.h>
 
 import std.compat;
-import vf.Optimizer.NavOptimizer.BufferIndex;
+import vf.Optimizer.NavOptimizer.BufferNavIndex;
 import vf.Types.Lines;
 import vf.Types.Pos;
 import vf.tests.Utils.NeovimOracle;
 
-class BufferIndexEmptyLine : public ::testing::Test {
+class BufferNavIndexEmptyLine : public ::testing::Test {
 protected:
   static std::unique_ptr<NeovimOracle> oracle;
   static void SetUpTestSuite() { oracle = std::make_unique<NeovimOracle>(); }
@@ -27,11 +27,11 @@ protected:
     return -1;
   }
 };
-std::unique_ptr<NeovimOracle> BufferIndexEmptyLine::oracle;
+std::unique_ptr<NeovimOracle> BufferNavIndexEmptyLine::oracle;
 
-TEST_F(BufferIndexEmptyLine, WordBeginCountsMatchOracleAcrossEmptyLine) {
+TEST_F(BufferNavIndexEmptyLine, WordBeginCountsMatchOracleAcrossEmptyLine) {
   Lines lines = {"a b c d", "", "e f"};
-  BufferIndex idx(lines);
+  BufferNavIndex idx(lines);
 
   // Ground truth from Neovim: where 4w / 5w land from (0,0). 4w stops on the
   // empty line; 5w reaches the next content line.
@@ -50,19 +50,19 @@ TEST_F(BufferIndexEmptyLine, WordBeginCountsMatchOracleAcrossEmptyLine) {
   EXPECT_EQ(countForPos(bigWordBegins, Pos(W4.row, W4.col)), 4);
 }
 
-TEST_F(BufferIndexEmptyLine, WordEndDoesNotLandOnEmptyLine) {
+TEST_F(BufferNavIndexEmptyLine, WordEndDoesNotLandOnEmptyLine) {
   // `e` has no word-end on an empty line, so WordEnd must NOT include it.
   Lines lines = {"a b c d", "", "e f"};
-  BufferIndex idx(lines);
+  BufferNavIndex idx(lines);
 
   auto wordEnds = idx.getClosestInRange<true>(
       LandingType::WordEnd, Pos(0, 0), Pos(0, 2), Pos(2, 2));
   EXPECT_EQ(countForPos(wordEnds, Pos(1, 0)), -1);
 }
 
-TEST(BufferIndexTest, SmallWordLandingsIncludePunctuationRuns) {
+TEST(BufferNavIndexTest, SmallWordLandingsIncludePunctuationRuns) {
   Lines lines = {"aa.,bb cc"};
-  BufferIndex idx(lines);
+  BufferNavIndex idx(lines);
 
   const auto& begins = idx.getPositions(LandingType::WordBegin);
   EXPECT_NE(std::find(begins.begin(), begins.end(), Pos(0, 2)), begins.end())

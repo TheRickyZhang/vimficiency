@@ -19,8 +19,9 @@ vector<Block> seal(const string& initialText, const string& goalText) {
   FlatText flatInitial(initial), flatGoal(goal);
   Typing typing(flatGoal, config);
   const CostOptions o;
-  TilingCost del(flatInitial, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Delete);
-  TilingCost move(flatInitial, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Move);
+  const BufferDeleteIndex index(BufferNavIndex(initial), flatInitial.text);
+  TilingCost del(index, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Delete);
+  TilingCost move(index, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Move);
   return sealMatchedRuns(flatInitial, flatGoal, typing, del, move, initial, goal);
 }
 

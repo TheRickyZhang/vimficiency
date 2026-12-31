@@ -86,7 +86,7 @@ std::expected<std::vector<ParsedMovement>, MovementParseError> parseMovements(st
  * {}, (), ;,
  */
 // Directly modifies the position and mode passed in. 
-// We may think of passing in BufferIndex to improve simulating certain count motions.
+// We may think of passing in BufferNavIndex to improve simulating certain count motions.
 // However, I am not sure if it is worth it, as count > 1 is called only in simulateMotion(). It is helpful to compare vs repeated applications as well.
 static void applyParsedMovementWithState(CursorPos& pos,
                        const ParsedMovement& parsedMotion,

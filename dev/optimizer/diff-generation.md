@@ -25,15 +25,19 @@ minimizing
 sum delCost(Di) + sum insCost(Ii) + sum moveCost(interior Ki) + REGION_PENALTY * regions
 ```
 
-Leading and trailing kept text are free in the model. Movement and deletion approximate command keystrokes plus a count penalty. Insertion uses per-key effort without bigrams. The region penalty represents the mental cost of making a separate edit. A change command can absorb insert entry. Two limitations matter when calibrating it: a linewise change can leave a trailing newline, and `cw` may leave trailing whitespace that `dw` would consume. [Planner cost model](../../src/Optimizer/DiffPlanner/PlannerCosts.cppm)
+Leading and trailing kept text are free in the model. Movement and deletion are chains of Vim commands typed left to right, each priced by its keystrokes plus a count penalty. Insertion uses per-key effort without bigrams. [Planner cost model](../../src/Optimizer/DiffPlanner/PlannerCosts.cppm)
+
+The region penalty represents the mental cost of making a separate edit. A delete chain absorbs insert entry when its last command has a `c` form that ends at the same place: `x`, `de`, `dE` and `D`. `dw`, `dd`, `dap` and `gJ` have none, so no change takes a line break.
 
 ### Out/in DP
 
-A cell records how much source has been consumed and goal text produced, in either Normal or Insert mode. Charging a region at the move leading to it (also at the first leading cell) dispenses with a separate region-start state. A deletion can land directly in Insert while typing its first goal byte, so waiving a change's entry cost requires no additional state. [DP transitions](../../src/Optimizer/DiffPlanner/VimDiff.cpp) · [Cost reconstruction tests](../../tests/Unit/DiffPlanner/VimDiffTest.cpp)
+A cell records how much source has been consumed and goal text produced, in either Normal or Insert mode. Charging a region at the move leading to it (also at the first leading cell) dispenses with a separate region-start state. A deletion can land directly in Insert while typing its first goal byte, so waiving a change's entry cost requires no additional state.
+
+The buffer at a cell is the goal text produced so far followed by the source from the cursor on. A linewise delete takes the cursor's whole line, so a cell offers `dd` only where that goal text ends a line and `dap` only where it ends a paragraph. A region can therefore type before it deletes, and the breakdown prices each delete chain at its own goal column. [DP transitions](../../src/Optimizer/DiffPlanner/VimDiff.cpp) · [Cost reconstruction tests](../../tests/Unit/DiffPlanner/VimDiffTest.cpp)
 
 ### Complexity
 
-For an `n × m` block, one `O(n·m)` scan finds the longest matching run at each source start. Producing a move-cost row costs `O(run·mxcnt)`, where `mxcnt` caps command counts. One multi-source deletion sweep per goal column costs `O(n·mxcnt)`; individual typing steps take constant time. Each move pull can still walk its matching diagonal. Off the Myers alignment, repeated text can make it long. A seal adds a crossing sweep per trailing-diagonal start, about `O(margin·core)`. The working grids cost two 16-byte candidates per cell, plus the move table. [Solver](../../src/Optimizer/DiffPlanner/VimDiff.cpp)
+For an `n × m` block, one `O(n·m)` scan finds the longest matching run at each source start. Producing a move-cost row costs `O(run·mxcnt)`, where `mxcnt` caps command counts. One multi-source deletion sweep per goal column costs `O(n·mxcnt)`: each position pushes every counted command it can start to that command's one end. Individual typing steps take constant time. Each move pull can still walk its matching diagonal. Off the Myers alignment, repeated text can make it long. A seal adds a crossing sweep per trailing-diagonal start, about `O(margin·core)`. The working grids cost two 16-byte candidates per cell, plus the move table. [Solver](../../src/Optimizer/DiffPlanner/VimDiff.cpp)
 
 Measured 2026-11-16 (Release, one machine) on the bench catalog, 31 captured
 slow-fire sessions, 385 git revision pairs and synthetic edits of real code:
@@ -73,7 +77,20 @@ size (`dev/decisions.md`).
 
 ### Tiled command-cost oracle (delete + movement)
 
-A partial line can end cheaply with `D`, `d0` or `$`. Omitting those alternatives made slicing a line cost more as its length grew and biased PlanRegret toward larger regions. Word runs are span-local so removing the middle of a long word need not cost one operation per character. This also underprices some prefix deletions that a real `de` cannot make. Counted movement keeps a gap between regions inexpensive enough to compete with retyping. The planner shares the downstream count cap so that it prices counts the search can actually emit. [Tiling costs](../../src/Optimizer/DiffPlanner/PlannerCosts.cppm) · [Cost cases](../../tests/Unit/DiffPlanner/PlannerCostsTest.cpp)
+Every command reaches where Vim's does. Word landings come from the navigation search's `BufferNavIndex`, so `w`, `e`, `W`, `E` and `}` mean the same in both. `BufferDeleteIndex` turns those landings into delete ends. [Tiling costs](../../src/Optimizer/DiffPlanner/PlannerCosts.cppm) · [Delete index](../../src/Optimizer/DiffPlanner/BufferDeleteIndex.cppm) · [Cost cases](../../tests/Unit/DiffPlanner/PlannerCostsTest.cpp)
+
+Deletes from the cursor:
+- `{k}x` inside the line
+- `{k}dw`/`{k}dW` to the k-th next word start on the line, or to the line's end when that word is its last and nothing blank trails it
+- `{k}de`/`{k}dE` through the k-th word end on the line
+- `D` to the line's end, and `gJ` on a line break
+- `{k}dd` and `{k}dap` where the goal text so far allows them; either takes the buffer's last line only when nothing is left above it
+- `j{k}dd` from a line break, the lines below the cursor's
+- `j{k}dap` from a line break above a blank line: the blank lines and the paragraph under them, k times, when the cursor's line holds text
+
+Word deletes stay on the cursor's line. Across a line break Vim's result depends on the text before the cursor, which `gJ` and `j{k}dd` avoid. Deleting the middle of a long word now costs one counted `x` per `mxcnt` characters.
+
+Moves are `{k}l`, `{k}w`/`W`, `{k}e`/`E`, `{k}j`, `{k}}` and `$`. `e`, `E` and `$` also reach the position after their landing, where an append starts. `j` reaches the same column or the line's start. The planner shares the downstream count cap so that it prices counts the search can actually emit.
 
 ### Sealing matched runs
 
@@ -81,21 +98,30 @@ A seal commits to preserving a core of a Myers-matched run. Parts of the run nea
 
 **Margins.** A boundary at depth `d` into a run retypes the `d` matched chars
 (they must reappear in the goal), costing `ins(d)`. It can save at most the
-per-edge structural slack plus the move over the slid-over chars (exact from an
-edge sweep; the right edge adds the cost of stopping that sweep's tiling
-early). The slack — `TilingCost::stopSlack`/`startSlack` — is the computed
-worst extra cost of ending/starting a delete tiling exactly at the edge
-instead of crossing it:
-- a counted chunk pays its split gap (read from the pen tables)
-- `{k}dd` the split gap plus a cover bound of the edge's partial line
-- `{k}dap` additionally a counted `dd` within the paragraph
-- `D`/`d0` the cover alone
+edge's delete slack plus the move over those chars, which is exact. The slack
+is `TilingCost::stopSlack` at a run's left edge and `startSlack` at its right:
+the most that ending a delete at the edge, or starting one there, costs over
+crossing it.
+
+Each side prices the lines beyond the edge plus the most expensive delete inside
+the edge's own line. Lines count as far as the nearest sealed core on that side,
+or the buffer's end (see *Gate*).
+
+The two pieces of a split are typed next to kept text, so their lines are
+priced with what stays legal there, not with the cheapest of `dd` and `dap`:
+- a `dd` chain from a line start, or a `j{k}dd` chain from mid-line, whichever
+  costs more above the edge
+- below a line start, one line is emptied with `D`: the buffer's last, since
+  `dd` there would also take the line break that ends the kept text, or the
+  line a delete stops at the end of
+- `dap` only below a kept blank line, never on the last paragraph, with a `dd`
+  chain for stopping inside a paragraph
+- a stop at a line start counts the `gJ` that a delete begun mid-line needs to
+  end there, and so does a start with lines below
 
 Retype grows ~one keystroke per char while the slack is fixed per edge, so the
-scan crosses over quickly. On wide lines the slack honestly grows with that
-line's cover cost (running through to the line end with `D` is genuinely
-tempting there), and the margin widens to match — no constant bounds it, which
-is why the old hand-picked `MATCH_MARGIN = 8` was unsound. The margin chars
+scan crosses over quickly. The slack grows with the edge's line: its most
+expensive partial delete is long on a wide line, or inside a long word. The margin chars
 stay in the adjacent block; the core between the margins is the seal.
 
 **Slid edges.** Myers reports a deletion as far right as it goes, so deleting a
@@ -107,8 +133,51 @@ run's diagonal also matches (`initial[a-1-k] == goal[b-1-k]`).
 **Gate.** Seal the core iff
 
 ```
-type(core) > move(core) + REGION_PENALTY + entry + <Esc> + stopSlack + startSlack
+type(core) > move(core) + REGION_PENALTY + entry + <Esc> + keepSlack(core)
+
+keepSlack = max(0, lines above + lines below - through) + stop + start
 ```
+
+`through` is the cheapest delete of the lines the core touches: a `dd` chain
+over them or a `dap` chain over their paragraphs. Blank lines leading into text
+count with that text, since `dap` from a blank line takes both. It is a credit, so it takes
+the cheapest where the two sides take the most expensive. `stop` and `start` are the
+partial-line terms of the two slacks. A delete through the core shares its
+linewise commands with the lines on either side, which is what the subtraction
+credits.
+
+No delete crosses a sealed core, so the lines above and below count only as
+far as the nearest sealed core on each side, or the buffer's end. That holds
+for the margins and for the gate. Every run starts out sealed whole.
+
+A run's margins and gate are decided from its sealed neighbours' cores. When
+its core shrinks or it fails the gate, those neighbours reach further, so they
+are decided again from scratch. Cores only shrink and seals only fail, so the
+pass ends.
+
+**Cores that lean on each other.** The neighbours' seals are assumed, not
+proven first, so one delete across several cores is never weighed. Sealing
+them is safe if this holds for any chain of cores that pass their gates with
+each other as limits:
+
+```
+sum(deletes around the cores) - sum(type - move - REGION_PENALTY - entry - <Esc>)
+    <= one delete across all of them
+```
+
+- it does not follow from the slacks: each core credits the crossing delete's
+  `through` in full, and over two or more cores the slacks alone fall up to
+  0.41 short
+- the gate still covers it in every buffer checked, because a core with enough
+  lines for a large credit also costs far more to retype
+- there is no proof of that last step, only exhaustive checks: every delete
+  range, cursor context and chain of cores on random buffers, with uniform and
+  qwerty key costs. The closest chain of two or more cores had 0.62 to spare
+  (2026-12-31)
+
+`PlannerCostsTest.OneDeleteAcrossSealedCoresNeverBeatsKeepingThem` runs this on
+small buffers, `SealWalkthrough.CoreGroups` on longer ones. It covers one
+delete across the cores, not several deletes that each end inside one.
 
 Keeping the core costs the move plus the extra region it creates. The full
 round trip stays the worst case under the change merge: the text

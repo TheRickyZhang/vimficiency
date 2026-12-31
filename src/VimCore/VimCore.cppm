@@ -12,7 +12,7 @@ export {
 
 // VimCore: Character classification, string helpers, position stepping,
 // and core word motion logic. Used by VimMotionUtils, VimEndpointUtils,
-// and BufferIndex.
+// and BufferNavIndex.
 //
 // Edit operations (deleteRange, insertText, etc.) are in VimEditUtils.h
 

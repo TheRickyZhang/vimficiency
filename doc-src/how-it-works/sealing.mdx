@@ -22,11 +22,11 @@ cutting through it means retyping it. A matched run with core `R` is sealed
 when
 
 ```
-type(R) > move(R) + penalty + cost(i) + cost(Esc) + slack_stop + slack_start
+type(R) > move(R) + penalty + cost(i) + cost(Esc) + slack_keep
 ```
 
 - a plan that deletes through `R` pays at least `type(R)` to put it back
-- a plan that moves over `R` pays `move(R)`, at most one extra region (its penalty and an insert-mode round trip), and the *slack* of stopping a delete tiling at the run's edge and starting another after it (a `{k}dd` cut mid-line, a `{k}dap` cut mid-paragraph)
+- a plan that moves over `R` pays `move(R)`, at most one extra region (its penalty and an insert-mode round trip), and the *slack* of deleting on both sides of the run instead of through it: the lines above and below it as far as the nearest sealed run, less one delete through its own lines, plus the partial line at each edge
 - every term is read from the cost tables, not hand-picked: retyping grows per character while the slack is bounded per edge, so edits may still reach a few characters *into* a run — those margins stay in the blocks
 
 What remains is a list of **blocks**, character-level sub-problems between

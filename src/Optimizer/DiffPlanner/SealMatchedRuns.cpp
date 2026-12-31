@@ -13,57 +13,33 @@ vector<Block> sealMatchedRuns(const FlatText& initial, const FlatText& goal, con
   const int N = (int)initial.text.size();
   const int M = (int)goal.text.size();
 
-  // Run chars are matched, so their retype cost is read off the goal prefix sums.
-  // Not monotone in d, so the whole half is scanned.
-  auto leftMargin = [&](int begin, int off, int dmax) {
-    if (begin == 0 || dmax <= 0) return 0;
-    vector<double> mv(dmax + 1, 0.0);
-    move.sweep(begin, begin + dmax, [&](int ri, double c) { mv[ri - begin] = c; });
-    const double slack = del.stopSlack(begin);
-    int margin = 0;
-    for (int d = 1; d <= dmax; d++)
-      if (typing.ins(begin + off, begin + off + d) <= slack + mv[d]) margin = d;
-    return margin;
+  struct Run {
+    int begin, end, off;
+    // Per depth into each edge: retyping that many chars, less moving over
+    // them. Run chars are matched, so retyping is read off the goal prefix sums.
+    vector<double> leftRetype, rightRetype;
+    int coreBegin, coreEnd;
   };
-  auto rightMargin = [&](int end, int off, int dmax) {
-    if (end == N || dmax <= 0) return 0;
-    vector<double> mv(dmax + 1, 0.0);
-    move.sweep(end - dmax, end, [&](int ri, double c) { mv[ri - (end - dmax)] = c; });
-    const double slack = del.startSlack(end);
-    int margin = 0;
-    for (int d = 1; d <= dmax; d++) {
-      const double mvSaving = mv[dmax] - mv[dmax - d] + move.stopSlack(end - d);
-      if (typing.ins(end + off - d, end + off) <= slack + mvSaving) margin = d;
-    }
-    return margin;
-  };
-
-  vector<Block> blocks;
-  Block cur{0, 0, 0, 0};
+  vector<Run> runs;
   int initialAt = 0, goalAt = 0;
   auto matchedRun = [&](int riEnd, int rjEnd, int slide) {
-    const int off = rjEnd - riEnd;
-    const int runEnd = riEnd - slide;
-    const int dmax = (runEnd - initialAt) / 2;
-    const int coreBegin = initialAt + leftMargin(initialAt, off, dmax);
-    const int coreEnd = runEnd - rightMargin(runEnd, off, dmax);
-    bool sealed = false;
-    if (coreBegin < coreEnd) {
-      // The full entry+<Esc> round trip stays the worst case despite the change
-      // merge: the text right of the core may be a pure insertion, which
-      // nothing merges with.
-      sealed = typing.ins(coreBegin + off, coreEnd + off) >
-               move.query(coreBegin, coreEnd) + REGION_PENALTY + typing.entry + typing.esc +
-                   del.stopSlack(coreBegin) + del.startSlack(coreEnd);
-    }
-    if (sealed) {
-      cur.aEnd = coreBegin;
-      cur.bEnd = coreBegin + off;
-      if (cur.n() > 0 || cur.m() > 0) blocks.push_back(cur);
-      cur = Block{coreEnd, coreEnd, coreEnd + off, coreEnd + off};
-    }
+    const int begin = initialAt, end = riEnd - slide, off = rjEnd - riEnd;
+    const int dmax = (end - begin) / 2;
     initialAt = riEnd;
     goalAt = rjEnd;
+    if (begin == end) return;
+    Run run{begin, end, off, {}, {}, begin, end};
+    if (begin > 0 && dmax > 0) {
+      run.leftRetype.assign(dmax + 1, 0.0);
+      move.sweep(begin, begin + dmax, [&](int ri, double c) { run.leftRetype[ri - begin] = -c; });
+      for (int d = 1; d <= dmax; d++) run.leftRetype[d] += typing.ins(begin + off, begin + off + d);
+    }
+    if (end < N && dmax > 0) {
+      run.rightRetype.assign(dmax + 1, 0.0);
+      move.sweepTo(end - dmax, end, [&](int ri, double c) { run.rightRetype[end - ri] = -c; });
+      for (int d = 1; d <= dmax; d++) run.rightRetype[d] += typing.ins(end + off - d, end + off);
+    }
+    runs.push_back(std::move(run));
   };
   for (const DiffState& diff : MyersDiff::calculate(initialLines, goalLines)) {
     const int diffInitialBegin = initial.lineStarts[diff.beginPos.line] + diff.beginPos.col;
@@ -81,6 +57,70 @@ vector<Block> sealMatchedRuns(const FlatText& initial, const FlatText& goal, con
     goalAt += (int)diff.insertedText.size();
   }
   matchedRun(N, M, 0);
+
+  // Not monotone in d, so the whole half is scanned.
+  const auto margin = [](const vector<double>& retype, double slack) {
+    int deepest = 0;
+    for (int d = 1; d < (int)retype.size(); d++)
+      if (retype[d] <= slack) deepest = d;
+    return deepest;
+  };
+
+  // Every run starts out sealed whole. A delete next to a run reaches no
+  // further than the nearest sealed core on that side, which bounds its margins
+  // and its gate. A core that shrinks or fails its gate widens its neighbours'
+  // reach, so they are decided again from scratch. Cores only shrink and seals
+  // only fail, so this ends.
+  const int count = (int)runs.size();
+  vector<int> above(count), below(count), recheck(count);
+  for (int k = 0; k < count; k++) {
+    above[k] = k - 1;
+    below[k] = k + 1;
+    recheck[k] = k;
+  }
+  vector<char> sealed(count, true);
+  while (!recheck.empty()) {
+    const int k = recheck.back();
+    recheck.pop_back();
+    if (!sealed[k]) continue;
+    Run& run = runs[k];
+    const int aMin = above[k] < 0 ? 0 : runs[above[k]].coreEnd;
+    const int zMax = below[k] == count ? N : runs[below[k]].coreBegin;
+    const int coreBegin = run.leftRetype.empty()
+        ? run.begin : run.begin + margin(run.leftRetype, del.stopSlack(run.begin, aMin));
+    const int coreEnd = run.rightRetype.empty()
+        ? run.end : run.end - margin(run.rightRetype, del.startSlack(run.end, zMax));
+    // The full entry+<Esc> round trip stays the worst case despite the change
+    // merge: the text right of the core may be a pure insertion, which
+    // nothing merges with.
+    const bool keeps =
+        coreBegin < coreEnd &&
+        typing.ins(coreBegin + run.off, coreEnd + run.off) >
+            move.query(coreBegin, coreEnd) + REGION_PENALTY + typing.entry + typing.esc +
+                del.keepSlack(coreBegin, coreEnd, aMin, zMax).total();
+    if (keeps && coreBegin == run.coreBegin && coreEnd == run.coreEnd) continue;
+    if (keeps) {
+      run.coreBegin = coreBegin;
+      run.coreEnd = coreEnd;
+    } else {
+      sealed[k] = false;
+      if (above[k] >= 0) below[above[k]] = below[k];
+      if (below[k] < count) above[below[k]] = above[k];
+    }
+    if (above[k] >= 0) recheck.push_back(above[k]);
+    if (below[k] < count) recheck.push_back(below[k]);
+  }
+
+  vector<Block> blocks;
+  Block cur{0, 0, 0, 0};
+  for (int k = 0; k < count; k++) {
+    if (!sealed[k]) continue;
+    const Run& run = runs[k];
+    cur.aEnd = run.coreBegin;
+    cur.bEnd = run.coreBegin + run.off;
+    if (cur.n() > 0 || cur.m() > 0) blocks.push_back(cur);
+    cur = Block{run.coreEnd, run.coreEnd, run.coreEnd + run.off, run.coreEnd + run.off};
+  }
   cur.aEnd = N;
   cur.bEnd = M;
   if (cur.n() > 0 || cur.m() > 0) blocks.push_back(cur);

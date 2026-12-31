@@ -9,7 +9,7 @@ import vf.Optimizer.NavOptimizer.NavHeuristic;
 import vf.Optimizer.NavOptimizer.NavExplorer;
 import vf.Optimizer.SearchFrontier;
 import vf.Optimizer.SearchStats;
-import vf.Optimizer.NavOptimizer.BufferIndex;
+import vf.Optimizer.NavOptimizer.BufferNavIndex;
 import vf.Types.Lines;
 import vf.Types.Pos;
 import vf.Utils.Debug;
@@ -41,7 +41,7 @@ LandingNavResult NavOptimizer::optimize(
     const NavBoundary& boundary,
     const NavContext& navContext,
     const SearchControl& control) {
-  BufferIndex localIndex(lines);
+  BufferNavIndex localIndex(lines);
   return optimize(lines, startPos, range, params, userSequence,
                   boundary, navContext, localIndex, 0, control);
 }
@@ -54,7 +54,7 @@ LandingNavResult NavOptimizer::optimize(
     string_view userSequence,
     const NavBoundary& boundary,
     const NavContext& navContext,
-    const BufferIndex& bufferIndex,
+    const BufferNavIndex& bufferNavIndex,
     int lineOffset,
     const SearchControl& control,
     std::span<const Pos> exactTargetColLandings) {
@@ -86,7 +86,7 @@ LandingNavResult NavOptimizer::optimize(
   const double maxEffort = userEffort * params.exploreFactor;
 
   NavExplorer explorer(lines, navContext, boundary, params,
-                       range, bufferIndex, lineOffset);
+                       range, bufferNavIndex, lineOffset);
 
   NavStateFactory states(config,
     NavHeuristic::StateScorer{

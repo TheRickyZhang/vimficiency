@@ -38,7 +38,7 @@ int main() {
 - Expanding search so that we include 1 before / after so that a/i possibly searches as well;
 - Would need to update both the optmizier AND the explorer identically
 - Probably would want to fully figure out how insert-mode deletions with <C-w>, <C-u> would work.
-- Review implementation of BufferIndex in optimizeToRange() (is it exploring correctly on lines / columns? Correct passed in from composition?)
+- Review implementation of BufferNavIndex in optimizeToRange() (is it exploring correctly on lines / columns? Correct passed in from composition?)
 - 9dedexC explored when C would suffice?
 - Improving the lua/C++ interaction semantics
 - Are param handling consistent?

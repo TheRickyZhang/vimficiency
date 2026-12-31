@@ -209,8 +209,8 @@ optimizeImpl(
       int endLine;
       CursorPos localPos;
       NavBoundary subsetBoundary;
-      BufferIndex bufferIndex;
-      int bufferIndexLineOffset;
+      BufferNavIndex bufferNavIndex;
+      int bufferNavIndexLineOffset;
     };
     auto [beginLine, endLine] = fromLines.minmaxBoundWithPadding(
         min(pos.line, targetBeginLine), max(pos.line + 1, targetEndLine + 1),
@@ -220,7 +220,7 @@ optimizeImpl(
     NavBoundary subsetBoundary(subset, CursorPos(0, 0), subset.endPos(),
         beginLine > 0 || boundary.hasLinesAbove(),
         endLine <= fromLines.lastLine() || boundary.hasLinesBelow());
-    auto bufferIndexWindow = buildCompositionBufferIndexWindow(
+    auto bufferNavIndexWindow = buildCompositionBufferNavIndexWindow(
         fromLines, beginLine, endLine);
     return Slice{
         std::move(subset),
@@ -228,8 +228,8 @@ optimizeImpl(
         endLine,
         localPos,
         std::move(subsetBoundary),
-        std::move(bufferIndexWindow.index),
-        bufferIndexWindow.lineOffset,
+        std::move(bufferNavIndexWindow.index),
+        bufferNavIndexWindow.lineOffset,
     };
   };
 
@@ -255,7 +255,7 @@ optimizeImpl(
     auto navResult = navOptimizer.optimize(
         slice.subset, slice.localPos, localInterval,
         navParams, "", slice.subsetBoundary, navigationContext,
-        slice.bufferIndex, slice.bufferIndexLineOffset, ctx.control, localExactLandings);
+        slice.bufferNavIndex, slice.bufferNavIndexLineOffset, ctx.control, localExactLandings);
     ctx.navNodesExplored += navResult.getStats().nodesExplored();
 
     for (const LandingResult& movResult : navResult.getResults()) {

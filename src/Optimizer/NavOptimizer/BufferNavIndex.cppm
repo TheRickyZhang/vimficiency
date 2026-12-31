@@ -1,7 +1,7 @@
 module;
 #include <cassert>
 
-export module vf.Optimizer.NavOptimizer.BufferIndex;
+export module vf.Optimizer.NavOptimizer.BufferNavIndex;
 
 import std.compat;
 export import vf.Types.Pos;
@@ -25,7 +25,7 @@ struct RepeatMovementResult {
   inline bool valid() const { return count > 1; }
 };
 
-class BufferIndex {
+class BufferNavIndex {
   // Future optimization: could merge all vectors into one contiguous array
   // with offset indices per type, improving cache locality
   std::array<std::vector<Pos>, static_cast<size_t>(LandingType::COUNT)> positions_;
@@ -40,9 +40,9 @@ class BufferIndex {
   }
 
 public:
-  BufferIndex() = default;
+  BufferNavIndex() = default;
 
-  BufferIndex(const Lines& buffer);
+  BufferNavIndex(const Lines& buffer);
 
   // Apply motion: count > 0 forward, count < 0 backward
   // Returns current if motion cannot complete

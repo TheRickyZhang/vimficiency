@@ -5,7 +5,7 @@ export module vf.Optimizer.NavOptimizer.NavExplorer;
 
 import std.compat;
 export import vf.Boundary.NavBoundary;
-export import vf.Optimizer.NavOptimizer.BufferIndex;
+export import vf.Optimizer.NavOptimizer.BufferNavIndex;
 export import vf.Optimizer.NavOptimizer.NavClassMask;
 export import vf.Optimizer.NavOptimizer.MovementToSpec;
 export import vf.Optimizer.CountPenalty;
@@ -50,7 +50,7 @@ public:
                  const NavBoundary& boundary,
                  const NavOptimizerParams& params,
                  const CharInterval& goalRange,
-                 const BufferIndex& bufferIndex,
+                 const BufferNavIndex& bufferNavIndex,
                  int lineOffset)
       : lines_(lines),
         navContext_(navContext),
@@ -58,7 +58,7 @@ public:
         boundary_(boundary),
         params_(params),
         goalRange_(goalRange),
-        bufferIndex_(bufferIndex),
+        bufferNavIndex_(bufferNavIndex),
         bufferLineOffset_(lineOffset) {}
 
   template<class OnStatic>
@@ -110,7 +110,7 @@ private:
   const NavBoundary& boundary_;
   const NavOptimizerParams& params_;
   const CharInterval& goalRange_;
-  const BufferIndex& bufferIndex_;
+  const BufferNavIndex& bufferNavIndex_;
   int bufferLineOffset_ = 0;
 
   inline DirectionalBoundary boundaryForDirection(bool forward) const {
@@ -252,7 +252,7 @@ private:
   };
 
   template<bool Forward, class OnCounted>
-  // Counted `)` / `(` cannot use BufferIndex alone: Neovim's sentence scan
+  // Counted `)` / `(` cannot use BufferNavIndex alone: Neovim's sentence scan
   // depends on the current scan state, not just the next indexed sentence start.
   void exploreExactCountedSentenceMotions(const NavState& base,
                                           OnCounted& onCounted) {
@@ -551,7 +551,7 @@ private:
       }
       return isValidLocalLandingPosition(localPos);
     };
-    auto results = bufferIndex_.getClosestInRange<Forward>(
+    auto results = bufferNavIndex_.getClosestInRange<Forward>(
         LT, globalPos, globalRangeFirst, globalRangeLast, isAllowedEndpoint);
     for (const auto& r : results) {
       if (!isValidPrefixCount(r.count)) continue;

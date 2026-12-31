@@ -61,4 +61,5 @@ anim/**/manim-env/
 anim/.cache/
 anim/out/
 __pycache__/
-/deck/
+/deck/*.pdf
+/deck/images/
