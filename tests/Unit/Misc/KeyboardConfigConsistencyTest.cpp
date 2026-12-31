@@ -32,7 +32,7 @@ TEST(KeyboardConfigConsistency, EveryKeyHandMatchesFinger) {
   for (const auto& layout : layouts) {
     for (int i = 0; i < KEY_COUNT; ++i) {
       const KeyInfo& ki = layout.cfg.keyInfo[i];
-      // The roll gate in bigramEffort keys on hand and then reads finger.
+      // The roll gate in bigramAdjustment keys on hand and then reads finger.
       EXPECT_EQ(ki.hand == Hand::None, ki.finger == Finger::None)
           << layout.name << " key index " << i;
       if (ki.hand == Hand::None) continue;

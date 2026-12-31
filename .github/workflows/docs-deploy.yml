@@ -25,4 +25,4 @@ jobs:
       - name: Build and verify docs site
         run: scripts/build-docs-site.sh
       - name: Publish to gh-pages
-        run: scripts/publish-docs.sh "${{ github.sha }}"
+        run: scripts/publish-pages.sh docs "${{ github.sha }}"

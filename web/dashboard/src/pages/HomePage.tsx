@@ -4,6 +4,7 @@ import { homeRoute, type OptimizerSlug } from '../router';
 import { benchmarkChanges, toNanoseconds, loadBenchmarkData, discoverCategories } from '../utils/data';
 import { fmtTime, ns, type Nanoseconds } from '../utils/format';
 import { TEST_SUITES, summarizeTestSuite, binaryTotalName } from '../utils/testSuites';
+import { formatRatio } from '../utils/vimgolf';
 import { ChangesSection } from '../components/ChangesSection';
 import { MultiLineChart, type ChartLine } from '../components/MultiLineChart';
 import type { BenchmarkData } from '../types/benchmark';
@@ -36,7 +37,7 @@ function summarizeOptimizer(data: BenchmarkData): { total: Nanoseconds; trend: n
 }
 
 export function HomePage() {
-  const { optimizers, coverage } = homeRoute.useLoaderData();
+  const { optimizers, coverage, vimGolf } = homeRoute.useLoaderData();
 
   const changes = optimizers.flatMap(({ slug, data }) => slug === 'tests' ? [] :
     benchmarkChanges(loadBenchmarkData(data)).map(c => ({ ...c, optimizer: slug })));
@@ -72,6 +73,18 @@ export function HomePage() {
           );
         })}
       </div>
+
+      <Link to="/vimgolf" className="card card-hover p-5 mt-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="font-bold text-[1.4rem] text-[#333] mb-1">VimGolf</div>
+          <MetaLine segments={vimGolf ? [
+            `${vimGolf.outcomes.Scored} of ${vimGolf.total} scored`,
+            vimGolf.median !== undefined ? `${formatRatio(vimGolf.median)} median vs. best` : null,
+            `${vimGolf.matched} matched best`,
+          ] : ['Comparison unavailable']} />
+        </div>
+        <span className="link-brand text-base">View challenges →</span>
+      </Link>
 
       {hasTests && (
         <div className="mt-10">

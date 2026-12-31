@@ -105,8 +105,8 @@ CompositionSearchContext::CompositionSearchContext(
   // Preserve the historical Myers processing-order heuristic. VimDiff is
   // intentionally forward-only, and forced partitions are taken literally.
   if (!forcedDiffs && params.diffAlgorithm == DiffAlgorithm::MyersDiff && !rawDiffs.empty()) {
-    double distToFirst = costToGoal(initialPos, rawDiffs.front().beginPos);
-    double distToLast = costToGoal(initialPos, rawDiffs.back().endPos);
+    double distToFirst = distance(initialLines, initialPos, rawDiffs.front().beginPos);
+    double distToLast = distance(initialLines, initialPos, rawDiffs.back().endPos);
     bool processForward = (distToFirst <= distToLast + 1.0);  // Slight bias toward forward
 
     if (!processForward) {
@@ -218,6 +218,7 @@ double CompositionSearchContext::heuristic(const CompositionState& s) const {
   double h = suffixEditCosts_[editsCompleted];
 
   CursorPos pos = s.getPos();
+  const Lines& lines = getLinesAfter(editsCompleted);
 
   if (editsCompleted < totalEdits()) {
     // Add distance to next edit region with asymmetric penalty
@@ -226,22 +227,22 @@ double CompositionSearchContext::heuristic(const CompositionState& s) const {
     if (nextEdit.beginPos == nextEdit.endPos) {
       // Pure insertion: only beginPos is valid entry point
       if (pos != nextEdit.beginPos) {
-        h += costToGoal(pos, nextEdit.beginPos);
+        h += distance(lines, pos, nextEdit.beginPos);
       }
     } else {
       // Regular edit: half-open range [beginPos, endPos)
       if (pos < nextEdit.beginPos) {
         // Undershooting: normal cost to reach the edit
-        h += costToGoal(pos, nextEdit.beginPos);
+        h += distance(lines, pos, nextEdit.beginPos);
       } else if (pos >= nextEdit.endPos) {
         // Overshooting: endPos is one past valid, add 1 to distance for penalty
-        h += params.overshootPenalty * (costToGoal(pos, nextEdit.endPos) + 1);
+        h += params.overshootPenalty * (distance(lines, pos, nextEdit.endPos) + 1);
       }
       // else: inside range [beginPos, endPos), distance = 0
     }
   } else {
     // Post-final-edit nav segment: distance to the user's goalPos.
-    if (pos != goalPos) h += costToGoal(pos, goalPos);
+    if (pos != goalPos) h += distance(lines, pos, goalPos);
   }
 
   return params.effortWeight * s.getEffort() + params.distanceWeight * h;

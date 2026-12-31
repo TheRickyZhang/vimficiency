@@ -6,6 +6,8 @@ import { loadBenchmarkData, discoverCategories, type TimePoint } from './utils/d
 import { exploreCategoryNames } from './utils/exploration';
 import { RootLayout } from './components/RootLayout';
 import { HomePage } from './pages/HomePage';
+import { VimGolfPage } from './pages/VimGolfPage';
+import { summarizeVimGolf, type VimGolfData } from './utils/vimgolf';
 import { OptimizerPage } from './pages/OptimizerPage';
 import { TestSuitePage } from './pages/TestSuitePage';
 import { ExplorePage } from './pages/ExplorePage';
@@ -31,7 +33,8 @@ async function fetchJson<T>(path: string): Promise<T | null> {
   try {
     const response = await fetch(`${base}${path}?_=${Date.now()}`);
     return response.ok ? await response.json() : null;
-  } catch {
+  } catch (error) {
+    console.error(`Failed to load ${path}`, error);
     return null;
   }
 }
@@ -40,18 +43,37 @@ function benchmarkSearch(search: Record<string, unknown>) {
   return { cat: (search.cat as string) || undefined, bench: (search.bench as string) || undefined };
 }
 
+async function fetchVimGolf() {
+  const data = await fetchJson<VimGolfData>('vimgolf/data.json');
+  if (!data) return null;
+  try {
+    return summarizeVimGolf(data);
+  } catch (error) {
+    console.error(error);
+    return null;
+  }
+}
+
+export const vimGolfRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'vimgolf',
+  loader: fetchVimGolf,
+  component: VimGolfPage,
+});
+
 export const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   loader: async () => {
-    const [results, coverage] = await Promise.all([
+    const [results, coverage, vimGolf] = await Promise.all([
       Promise.all(VALID_OPTIMIZERS.map(async slug => {
         const data = await fetchJson<BenchmarkData>(`${slug}/data.json`);
         return data && { slug, data };
       })),
       fetchJson<CoverageData>('tests/coverage.json'),
+      fetchVimGolf(),
     ]);
-    return { optimizers: results.filter(r => r !== null), coverage };
+    return { optimizers: results.filter(r => r !== null), coverage, vimGolf };
   },
   component: HomePage,
 });
@@ -205,6 +227,7 @@ export const chunkDetailRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   homeRoute,
+  vimGolfRoute,
   optimizerLayoutRoute.addChildren([optimizerIndexRoute, chunkDetailRoute, exploreRoute, testSuiteRoute]),
 ]);
 

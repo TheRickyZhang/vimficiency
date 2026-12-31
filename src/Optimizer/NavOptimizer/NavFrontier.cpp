@@ -36,8 +36,10 @@ vector<Suggestion> rankNavFrontier(
   RunningEffort acceptedEffort(globalSequenceToKeys().tokenize(query.seq), config);
   const double acceptedCost = acceptedEffort.getEffort();
 
+  const NavHeuristic::Distance distance(params.distanceShape, params.colWeight);
   NavStateFactory states(
-      config, NavHeuristic::StateScorer{motionRange, params.effortWeight, params.distanceWeight});
+      config, NavHeuristic::StateScorer{motionRange, query.lines, distance,
+                                        params.effortWeight, params.distanceWeight});
   NavState base = states.initial(query.cursor, acceptedEffort);
 
   auto sortValue = [&](const Suggestion& s) {
@@ -57,7 +59,7 @@ vector<Suggestion> rankNavFrontier(
     };
     updateSuggestionMetrics(
         suggestion, s.getEffort() - acceptedCost,
-        NavHeuristic::distanceToRange(motionRange, s.getPos()),
+        NavHeuristic::distanceToRange(distance, query.lines, motionRange, s.getPos()),
         params.effortWeight, params.distanceWeight);
 
     resultsByLanding.add(s.getPos().pos(), sortValue(suggestion), std::move(suggestion));

@@ -750,7 +750,7 @@
     table-of(
       (auto, auto, 1fr),
       [], head[Partition], head[Search adds],
-      [moves], keys("l", "w", "e", "W", "E", "j", "}", "$"), keys("h", "b", "ge", "k", "0", "^", "f", "t", "(", "{", "gg", "G", "<C-d>", "…"),
+      [moves], keys("l", "w", "e", "W", "E", "j", "}", "$"), keys("h", "b", "ge", "k", "0", "^", "f", ";", "(", "{", "gg", "G", "<C-d>", "…"),
       [edits], keys("x", "dw", "de", "dW", "dE", "dd", "D", "gJ", "dap"), keys("db", "d0", "diw", "daw", "d}", "ci\"", "r", ".", "…"),
       [cost], [keys + count penalty], [effort on your keyboard],
     ),
@@ -767,6 +767,74 @@
     )),
   )
   #v(1.3fr)
+]
+
+// The code is from Config::qwerty() and Config::colemakDh().
+#slide([Defining Effort])[
+  #set list(spacing: 0.75em)
+  #let main(body) = text(size: 20pt, fill: ink, body)
+  - "Efficient" varies by person and keyboard layout, so every cost is configurable
+  - I define effort as the physical work of typing plus the mental work of planning
+    - #main[*Keys:* score physical keys, not characters, so \$ is Shift + 4]
+    - #main[*Coordination:* avoid reusing a finger; prefer rolls and alternating hands]
+    - #main[*Planning:* counted motions pay a penalty, since you have to count ahead]
+  #v(1fr)
+  #let costs(..keys) = block(width: 100%, fill: panel, radius: 6pt, inset: (x: 12pt, y: 9pt), {
+    set text(size: 12pt, fill: paper)
+    set par(leading: 0.5em)
+    raw(keys.pos().map(((key, finger, cost)) => "set_key(Key::Key_" + key + ", Hand::Left, Finger::" + finger + ", " + cost + ");").join("\n"))
+  })
+  // Both screenshots at one scale, cropped to start at (x, y) pixels.
+  #let px = 0.272pt
+  #let layout-of(path, (width, height), (x, y), ..keys) = stack(
+    spacing: 7pt,
+    block(width: 100%, height: 502 * px, fill: rgb("#1e1d26"), radius: 6pt, clip: true, place(top + left, dx: 10pt - x * px, dy: -y * px, image(path, width: width * px, height: height * px))),
+    costs(..keys),
+  )
+  #cols(
+    gutter: 16pt,
+    layout-of("images/layout_qwerty.png", (1222, 558), (28, 54),
+      ("Q", "Lp", "2.4"), ("W", "Lr", "1.8"), ("E", "Lm", "1.4"), ("R", "Li", "1.4"), ("T", "Li", "1.8")),
+    layout-of("images/layout_colemak_dh.png", (1438, 612), (14, 47),
+      ("Q", "Lp", "2.2"), ("W", "Lr", "1.7"), ("F", "Lm", "1.3"), ("P", "Li", "1.3"), ("B", "Li", "1.6")),
+  )
+]
+
+// Efforts are QWERTY key costs without bigram weights.
+#slide([Combining Effort])[
+  - Search frequently combines sequences, so each join has to be cheap
+  - If we only score bigrams, each join adds just one new pair: an $O(1)$ monoid
+  #v(1fr)
+  #let key(body) = box(fill: rule-color, radius: 3pt, inset: (x: 5pt), outset: (y: 4pt), text(size: 13pt, raw(body)))
+  #let hot(body) = text(fill: accent, weight: "bold", body)
+  #let op(body) = text(size: 30pt, fill: soft, body)
+  #let card(name, keys: (), first, last, effort, extra: []) = box(width: 100%, fill: white, stroke: 1pt + soft, radius: 8pt, inset: (x: 14pt, y: 12pt), {
+    set text(size: 20pt)
+    let label(body) = text(size: 15pt, fill: soft, body)
+    grid(
+      columns: (74pt, 1fr),
+      rows: (44pt, 34pt, 34pt, 34pt, 30pt),
+      align: left + horizon,
+      grid.cell(colspan: 2, align: center + horizon, {
+        text(size: 24pt, weight: "semibold", raw(name))
+        if keys.len() > 0 { h(12pt) + keys.map(key).join(h(4pt)) }
+      }),
+      label[first key], first,
+      label[last key], last,
+      label[effort], effort,
+      [], extra,
+    )
+  })
+  #grid(
+    columns: (178pt, 1fr, 178pt, 1fr, 332pt),
+    align: center + horizon,
+    card("j}", keys: ("j", "Shift", "]"), raw("j"), hot(raw("]")), [4.7]),
+    op[+],
+    card("daw", keys: ("d", "a", "w"), hot(raw("d")), raw("w"), [4.1]),
+    op[=],
+    card("j}daw", raw("j"), raw("w"), [4.7 + 4.1], extra: [\+ #raw("bigramAdjustment(")#hot(raw("]"))#raw(", ")#hot(raw("d"))#raw(")")]),
+  )
+  #v(1.2fr)
 ]
 
 #slide([Navigation Search])[

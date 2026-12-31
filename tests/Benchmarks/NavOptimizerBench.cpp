@@ -43,6 +43,12 @@ static NavOptimizerParams rangeParamsB() {
 // =============================================================================
 
 static Config benchConfig = Config::uniform();
+
+static NavHeuristic::StateScorer scorer(const CharInterval& goalRange, const Lines& lines,
+                                        const NavOptimizerParams& params) {
+  return {goalRange, lines, NavHeuristic::Distance(params.distanceShape, params.colWeight),
+          params.effortWeight, params.distanceWeight};
+}
 using NavPriorityQueue =
     priority_queue<NavState, vector<NavState>, greater<NavState>>;
 
@@ -116,13 +122,9 @@ struct DispatchExploreCase {
   }
 
   static NavState makeInitialState(
-      CursorPos initialPos, const CharInterval& goalRange,
+      CursorPos initialPos, const CharInterval& goalRange, const Lines& lines,
       const NavOptimizerParams& params) {
-    auto scoreState = [&](CursorPos pos, double effort) {
-      double distance = NavHeuristic::distanceToRange(goalRange, pos);
-      return params.effortWeight * effort + params.distanceWeight * distance;
-    };
-    return NavStateFactory(benchConfig, scoreState).initial(initialPos);
+    return NavStateFactory(benchConfig, scorer(goalRange, lines, params)).initial(initialPos);
   }
 
   Lines lines;
@@ -152,7 +154,7 @@ struct DispatchExploreCase {
         boundary(lines, rangeBegin, rangeEnd, true, true),
         bufferNavIndex(lines),
         explorer(lines, navContext, boundary, params, goalRange, bufferNavIndex, 0),
-        state(makeInitialState(initialPos, goalRange, params)),
+        state(makeInitialState(initialPos, goalRange, lines, params)),
         bank(benchConfig) {}
 };
 
@@ -301,11 +303,7 @@ static void BM_MotionExploreDispatch(benchmark::State& state,
     auto isInGoalRange = [&](const NavState& s) {
       return c.goalRange.containsPos(s.getPos());
     };
-    auto scoreState = [&](CursorPos pos, double effort) {
-      double distance = NavHeuristic::distanceToRange(c.goalRange, pos);
-      return c.params.effortWeight * effort + c.params.distanceWeight * distance;
-    };
-    NavStateFactory states(benchConfig, scoreState);
+    NavStateFactory states(benchConfig, scorer(c.goalRange, c.lines, c.params));
 
     size_t emitted = 0;
     if constexpr (!UseFixedBuffer) {

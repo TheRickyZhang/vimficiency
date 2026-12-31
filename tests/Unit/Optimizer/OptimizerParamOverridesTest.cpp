@@ -2,6 +2,8 @@
 
 import std.compat;
 import vf.Optimizer.CompositionOptimizer.CompositionOptimizerParams;
+import vf.Optimizer.CompositionOptimizer.CompositionNavParams;
+import vf.Optimizer.NavOptimizer.NavHeuristic;
 import vf.Optimizer.NavOptimizer.NavOptimizerParams;
 import vf.Optimizer.OptimizerParamOverrides;
 import vf.Optimizer.TransformOptimizer.TransformOptimizerParams;
@@ -164,6 +166,19 @@ TEST(OptimizerParamOverrides, CompositionSpecificKeyAppliesOnlyToComposition) {
   // Nothing to assert on Nav directly; this is a "doesn't crash, doesn't
   // mis-set" sanity check.
   EXPECT_EQ(nav.maxResults, NavOptimizerParams{}.maxResults);
+}
+
+TEST(OptimizerParamOverrides, DistanceSettingsReachCompositionsNavigation) {
+  const auto overrides = parseGood(
+      "composition:distanceShape=3\n"
+      "composition:colWeight=0.5");
+  const NavOptimizerParams nav =
+      navParamsForCompositionMotion(overrides.resolved(CompositionOptimizerParams{}));
+  EXPECT_EQ(nav.distanceShape, DistanceShape::Linear);
+  EXPECT_DOUBLE_EQ(nav.colWeight, 0.5);
+
+  EXPECT_FALSE(OptimizerParamOverrides::parse("nav:distanceShape=4").has_value());
+  EXPECT_FALSE(OptimizerParamOverrides::parse("nav:distanceShape=-1").has_value());
 }
 
 TEST(OptimizerParamOverrides, CountPrefixSettersHonorBaseValidation) {

@@ -1,6 +1,6 @@
 // vimfy_golf: runs the optimizer on VimGolf challenges and compares its key
 // count with the site's best score. Reads the directory scripts/golf-fetch.sh
-// fills and writes a Markdown report to stdout.
+// fills and writes a Markdown report to stdout, with optional TSV and JSON files.
 //
 // One process per challenge, because a failed CHECK inside a search aborts.
 
@@ -76,6 +76,7 @@ struct Row {
 struct Options {
   fs::path dir;
   fs::path tsv;
+  fs::path jsonPath;
   string only;
   int jobs = max(1, static_cast<int>(thread::hardware_concurrency()));
   int deadlineMs = DEADLINE_MS;
@@ -334,6 +335,19 @@ double ratio(const Row& row) {
   return static_cast<double>(row.evaluated.keys) / row.bestScore;
 }
 
+constexpr pair<double, string_view> BANDS[] = {
+    {1.0, "Below best"}, {1.0, "Matched best"}, {1.25, "Over 1 to 1.25×"},
+    {1.5, "Over 1.25 to 1.5×"}, {2.0, "Over 1.5 to 2×"}, {5.0, "Over 2 to 5×"},
+    {10.0, "Over 5 to 10×"}, {numeric_limits<double>::infinity(), "Over 10×"},
+};
+
+size_t scoreBand(const Row& row) {
+  if (row.evaluated.keys < row.bestScore) return 0;
+  size_t band = 1;
+  while (ratio(row) > BANDS[band].first) band++;
+  return band;
+}
+
 string cell(string_view text) {
   string out;
   for (const char c : text) {
@@ -349,6 +363,26 @@ string cell(string_view text) {
     }
   }
   return out;
+}
+
+void writeJson(const vector<Row>& rows, const Options& options, optional<double> median) {
+  json challenges = json::array();
+  for (const Row& row : rows) {
+    const Evaluated& e = row.evaluated;
+    json entry = {{"id", row.id}, {"title", row.title}, {"outcome", name(e.outcome)}};
+    if (row.bestScore > 0) entry["best"] = row.bestScore;
+    if (e.outcome == Outcome::Scored) entry["keys"] = e.keys;
+    if (compared(row)) entry["band"] = scoreBand(row);
+    if (e.outcome == Outcome::NoResult || e.outcome == Outcome::Unsupported) entry["detail"] = e.detail;
+    challenges.push_back(std::move(entry));
+  }
+  json data = {{"deadlineMs", options.deadlineMs}, {"challenges", std::move(challenges)}};
+  for (const auto& band : BANDS) data["bands"].push_back(band.second);
+  if (median) data["median"] = *median;
+  ofstream out(options.jsonPath);
+  out << data << '\n';
+  out.close();
+  if (!out) throw runtime_error("cannot write " + options.jsonPath.string());
 }
 
 void writeReport(const vector<Row>& rows, const Options& options) {
@@ -370,20 +404,13 @@ void writeReport(const vector<Row>& rows, const Options& options) {
   }
   ranges::sort(scored, [](const Row* a, const Row* b) { return ratio(*a) > ratio(*b); });
 
+  optional<double> median;
   if (!scored.empty()) {
-    constexpr pair<double, string_view> BANDS[] = {
-        {1.0, "under the best score"}, {1.0, "equal to it"}, {1.25, "up to 1.25×"},
-        {1.5, "up to 1.5×"},           {2.0, "up to 2×"},    {5.0, "up to 5×"},
-        {10.0, "up to 10×"},           {numeric_limits<double>::infinity(), "over 10×"},
-    };
+    median = ratio(*scored[scored.size() / 2]);
     array<int, size(BANDS)> bands{};
-    for (const Row* row : scored) {
-      size_t band = row->evaluated.keys < row->bestScore ? 0 : 1;
-      while (band > 0 && ratio(*row) > BANDS[band].first) band++;
-      bands[band]++;
-    }
-    cout << "\nOver the " << scored.size() << " scored challenges, the median is "
-         << format("{:.2f}× the best score.\n\n", ratio(*scored[scored.size() / 2]))
+    for (const Row* row : scored) bands[scoreBand(*row)]++;
+    cout << "\nOver the " << scored.size() << " challenges with both scores, the median is "
+         << format("{:.2f}× the best score.\n\n", *median)
          << "| Optimizer keys against the best score | Challenges |\n|---|---:|\n";
     for (size_t i = 0; i < bands.size(); i++) {
       cout << "| " << BANDS[i].second << " | " << bands[i] << " |\n";
@@ -412,6 +439,7 @@ void writeReport(const vector<Row>& rows, const Options& options) {
     }
   }
   cout << "\n</details>\n";
+  if (!options.jsonPath.empty()) writeJson(rows, options, median);
 }
 
 void writeTsv(const vector<Row>& rows, const fs::path& path) {
@@ -437,13 +465,14 @@ Options parseOptions(int argc, char* argv[]) {
     if (arg == "--jobs") options.jobs = stoi(value());
     else if (arg == "--deadline-ms") options.deadlineMs = stoi(value());
     else if (arg == "--tsv") options.tsv = value();
+    else if (arg == "--json") options.jsonPath = value();
     else if (arg == "--only") options.only = value();
     else if (arg.starts_with("--") || !options.dir.empty()) throw runtime_error(format("unknown argument {}", arg));
     else options.dir = arg;
   }
   if (options.dir.empty() || options.jobs < 1 || options.deadlineMs < 1) {
     throw runtime_error(
-        "usage: vimfy_golf <dir> [--jobs N] [--deadline-ms N] [--tsv FILE] [--only ID]");
+        "usage: vimfy_golf <dir> [--jobs N] [--deadline-ms N] [--tsv FILE] [--json FILE] [--only ID]");
   }
   return options;
 }

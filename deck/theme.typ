@@ -101,7 +101,7 @@
         columns: (1fr, 1.4em),
         column-gutter: 1em,
         align: (left, right),
-        row-gutter: 0.5em,
+        row-gutter: 0.4em,
         ..g.slides.map(h => (
           link(h.location(), h.body),
           text(fill: soft, str(counter(page).at(h.location()).first())),
@@ -119,7 +119,7 @@
   grid(
     columns: (1fr, 1fr),
     column-gutter: 2cm,
-    ..(left, right).map(col => stack(spacing: 14pt, ..col.map(entry))),
+    ..(left, right).map(col => stack(spacing: 11pt, ..col.map(entry))),
   )
 })
 

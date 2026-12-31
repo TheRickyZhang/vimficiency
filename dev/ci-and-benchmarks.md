@@ -1,6 +1,6 @@
 # CI and the benchmark dashboard
 
-Hosted runners check correctness. Performance measurements come from a fixed self-hosted machine. For failures, start with the affected [correctness job](../.github/workflows/bench.yml), [release build](../.github/workflows/release.yml), [docs deployment](../.github/workflows/docs-deploy.yml) or [benchmark run](../.github/workflows/bench-main.yml).
+Hosted runners check correctness and publish the latest VimGolf comparison from `main`. The self-hosted machine measures performance and deploys the dashboard. For failures, start with the affected [CI job](../.github/workflows/bench.yml), [release build](../.github/workflows/release.yml), [docs deployment](../.github/workflows/docs-deploy.yml) or [benchmark run](../.github/workflows/bench-main.yml).
 
 ## Running benchmarks
 
@@ -47,4 +47,4 @@ If registration has expired, the local download and service can still be present
 
 ## Dashboard development
 
-From `web/dashboard/`, run `bun install --frozen-lockfile` and `bun run dev`. Use `bun run build` and `bun run preview` to inspect production output. The local route loaders expect datasets under `public/{edit,motion,composition,tests}/`. [Routes](../web/dashboard/src/router.ts) · [Ingestion](../scripts/bench-data.ts)
+From `web/dashboard/`, run `bun install --frozen-lockfile` and `bun run dev`. Use `bun run build` and `bun run preview` to inspect production output. The local route loaders expect datasets under `public/{edit,motion,composition,tests,vimgolf}/`. Use the CI artifact’s `vimgolf.json` as `public/vimgolf/data.json` for local previews. [Routes](../web/dashboard/src/router.ts) · [Ingestion](../scripts/bench-data.ts)

@@ -162,6 +162,8 @@ jobs:
     runs-on: ubuntu-latest
     container: gcc:16-trixie
     needs: dependency-lint
+    outputs:
+      vimgolf: ${{ steps.upload-golf.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
 
@@ -255,14 +257,15 @@ jobs:
           key: vimgolf-${{ steps.nightly-date.outputs.ymd }}
           restore-keys: vimgolf-
 
-      # Informative: the report sits folded in the job summary and never fails the job.
+      # Informative: keep the comparison separate from the correctness gate.
       - name: VimGolf comparison
+        id: golf
         continue-on-error: true
         timeout-minutes: 10
         run: |
           scripts/golf-fetch.sh "${HOME}/.cache/vimficiency-golf"
           ./build/tools/vimfy_golf "${HOME}/.cache/vimficiency-golf" \
-            --tsv build/vimgolf.tsv > build/vimgolf.md
+            --tsv build/vimgolf.tsv --json build/vimgolf.json > build/vimgolf.md
           {
             echo "<details><summary>VimGolf comparison</summary>"
             echo
@@ -271,9 +274,37 @@ jobs:
             echo "</details>"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Upload VimGolf sequences
+      - name: Upload VimGolf results
+        id: upload-golf
+        if: steps.golf.outcome == 'success'
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: vimgolf
-          path: build/vimgolf.tsv
+          if-no-files-found: error
+          path: |
+            build/vimgolf.tsv
+            build/vimgolf.json
+
+  publish-vimgolf:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.outputs.vimgolf != ''
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vimgolf
+          path: build
+      - name: Publish VimGolf comparison
+        run: |
+          mkdir -p build/vimgolf
+          jq -ce '
+            if (.challenges | length) == 0 then error("Empty VimGolf comparison") else . end
+            | . + {commit: env.GITHUB_SHA, generated: now * 1000 | floor,
+                   runUrl: "\(env.GITHUB_SERVER_URL)/\(env.GITHUB_REPOSITORY)/actions/runs/\(env.GITHUB_RUN_ID)"}
+          ' build/vimgolf.json > build/vimgolf/data.json
+          scripts/publish-pages.sh vimgolf "${{ github.sha }}"

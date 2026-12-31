@@ -51,6 +51,27 @@ function M.build(a, refresh_ui)
     end
   end
 
+  -- In the order of `DistanceShape` (NavHeuristic.cppm).
+  local DISTANCE_SHAPES = { "log2", "d^0.35", "sqrt", "linear" }
+  local function distance_shape(scope)
+    local get, set = opt_get(scope, "distanceShape"), opt_set(scope, "distanceShape")
+    return { kind = "setting",
+      label = "Distance shape",
+      value_kind = "enum", values = DISTANCE_SHAPES,
+      get = function() return DISTANCE_SHAPES[get() + 1] end,
+      set = function(name)
+        for i, shape in ipairs(DISTANCE_SHAPES) do
+          if shape == name then set(i - 1) end
+        end
+      end }
+  end
+  local function col_weight(scope)
+    return { kind = "setting",
+      label = "Column weight",
+      value_kind = "float", min = 0.0, max = 2.0, step = 0.05,
+      get = opt_get(scope, "colWeight"), set = opt_set(scope, "colWeight") }
+  end
+
   local entries = { { kind = "hint", text = "── Display & UI ──" } }
   for _, spec in ipairs(settings.VIEW_SETTINGS) do
     local key = spec.key
@@ -115,6 +136,8 @@ function M.build(a, refresh_ui)
       value_kind = "bool",
       get = opt_get("nav", "useDirectionalPruning"),
       set = opt_set("nav", "useDirectionalPruning") },
+    distance_shape("nav"),
+    col_weight("nav"),
 
     { kind = "separator" },
     { kind = "hint", text = "── Transform ──" },
@@ -122,8 +145,8 @@ function M.build(a, refresh_ui)
       label = "Per-start dedup",
       value_kind = "bool", get = edit_get, set = edit_set },
 
-    -- fMotionThreshold/useDirectionalPruning are physically separate
-    -- fields on Nav and Composition, not one shared knob.
+    -- fMotionThreshold through colWeight are physically separate fields on
+    -- Nav and Composition, not shared knobs.
     { kind = "separator" },
     { kind = "hint", text = "── Composition ──" },
     { kind = "setting",
@@ -136,6 +159,8 @@ function M.build(a, refresh_ui)
       value_kind = "bool",
       get = opt_get("composition", "useDirectionalPruning"),
       set = opt_set("composition", "useDirectionalPruning") },
+    distance_shape("composition"),
+    col_weight("composition"),
     { kind = "setting",
       label = "Overshoot penalty",
       value_kind = "float", min = 0.0, max = 10.0, step = 0.5,

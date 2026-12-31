@@ -126,13 +126,8 @@ struct CompositionSearchContext {
   // Heuristic and distance computation
   // ==========================================================================
 
-  // Concave per-axis distance, matching the NavOptimizer heuristic that
-  // actually executes these inter-edit legs (linear Manhattan overestimates
-  // nav effort because long-range motions cover many lines/cols per keystroke).
-  inline double costToGoal(const CursorPos& curr, const CursorPos& goal) const {
-    return NavHeuristic::fastSqrt(std::abs(goal.line - curr.line)) +
-           NavHeuristic::fastSqrt(std::abs(goal.col - curr.col));
-  }
+  // The estimate NavOptimizer uses, since it runs the legs between edits.
+  NavHeuristic::Distance distance{params.distanceShape, params.colWeight};
 
   // h(n) for A*: estimates remaining cost
   // Uses suffix sum of median edit costs + asymmetric distance to next edit region

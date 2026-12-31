@@ -19,6 +19,7 @@ export function RootLayout() {
   let breadcrumb: React.ReactNode = null;
   let title = 'Vimficiency Benchmarks';
 
+  let section = fullPath === '/vimgolf' ? 'VimGolf' : null;
   if (optimizerParam) {
     const testSuite = optimizerParam === 'tests'
       ? getTestSuite(isTestSuiteSlug(testSuiteParam) ? testSuiteParam : 'unit')
@@ -66,15 +67,18 @@ export function RootLayout() {
         </div>
       );
     } else {
-      title = `${label} — Vimficiency Benchmarks`;
-      breadcrumb = (
-        <div className="mb-6 text-base">
-          <Link to="/" className="link-brand">Vimficiency</Link>
-          <span className="text-[#999] mx-2">&#x203A;</span>
-          <span>{label}</span>
-        </div>
-      );
+      section = label;
     }
+  }
+  if (section) {
+    title = `${section} — Vimficiency Benchmarks`;
+    breadcrumb = (
+      <div className="mb-6 text-base">
+        <Link to="/" className="link-brand">Vimficiency</Link>
+        <span className="text-[#999] mx-2">&#x203A;</span>
+        <span>{section}</span>
+      </div>
+    );
   }
 
   document.title = title;

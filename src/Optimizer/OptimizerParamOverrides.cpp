@@ -4,6 +4,7 @@ module;
 module vf.Optimizer.OptimizerParamOverrides;
 
 import std.compat;
+import vf.Optimizer.NavOptimizer.NavHeuristic;
 import vf.Utils.ParseNumber;
 
 namespace {
@@ -23,6 +24,7 @@ bool inRange(std::string_view key, int value) {
   if (key == "minPrefixCount") return value >= CountPrefixLimits::MIN_PREFIX_COUNT;
   if (key == "maxPrefixCount") return value >= 0 && value <= CountPrefixLimits::MAX_PREFIX_COUNT;
   if (key == "diffAlgorithm") return value == 0 || value == 1;
+  if (key == "distanceShape") return value >= 0 && value < DistanceShape::COUNT;
   if (key == "maxResults" || key == "maxResultsPerEndPos" ||
       key == "maxResultsPerStartPos" || key == "transformMaxResultsPerStartPos") return value > 0;
   return value >= 0;

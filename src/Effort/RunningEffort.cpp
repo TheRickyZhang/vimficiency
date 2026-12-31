@@ -6,7 +6,7 @@ import vf.Keyboard.ToKeys.MovementToKeys;
 
 namespace {
 
-double bigramEffort(Key prev, Key next, const Config& model) {
+double bigramAdjustment(Key prev, Key next, const Config& model) {
   if (prev == Key::None) return 0.0;
 
   const KeyInfo& a = model.keyInfo[static_cast<uint8_t>(prev)];
@@ -47,7 +47,7 @@ double RunningEffort::append(const PhysicalKeys& keys, const Config& model) {
 
 void RunningEffort::appendSingle(Key key, const Config &model) {
   typing_effort += model.weights.key_weight * model.keyInfo[static_cast<uint8_t>(key)].base_cost;
-  typing_effort += bigramEffort(last_key, key, model);
+  typing_effort += bigramAdjustment(last_key, key, model);
 
   if (strokes == 0) first_key = key;
   last_key = key;
@@ -68,7 +68,7 @@ double RunningEffort::appendFrom(const RunningEffort& other, const Config& model
     return getEffort();
   }
 
-  typing_effort += other.typing_effort + bigramEffort(last_key, other.first_key, model);
+  typing_effort += other.typing_effort + bigramAdjustment(last_key, other.first_key, model);
   strokes       += other.strokes;
   penalty_      += other.penalty_;
   last_key       = other.last_key;

@@ -91,6 +91,8 @@ LandingNavResult NavOptimizer::optimize(
   NavStateFactory states(config,
     NavHeuristic::StateScorer{
                        range,
+                       lines,
+                       NavHeuristic::Distance(params.distanceShape, params.colWeight),
                        params.effortWeight,
                        params.distanceWeight
     }
