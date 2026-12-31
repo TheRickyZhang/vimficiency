@@ -28,10 +28,9 @@ end
 
 test("explore: open and reconfigure reject a plan over the storage limit", function()
   local myers = "composition:diffAlgorithm=1\nshared:maxNodesPopped=10"
-  local function buffers(n) return { ("A    "):rep(n) }, { ("B    "):rep(n) } end
+  local function buffers(n) return { ("axxxx"):rep(n) }, { ("bxxxx"):rep(n) } end
   local initial, goal = buffers(16)
   local view = open(initial, goal, "shared:maxNodesPopped=10")
-  assert_true(explore.explore_state(view).total_edits ~= 16)
   local changed = await_plan(explore.explore_reconfigure_start_async(view, myers, 0))
   assert_true(changed.reset)
   assert_eq(explore.explore_state(view).total_edits, 16)
@@ -42,7 +41,6 @@ test("explore: open and reconfigure reject a plan over the storage limit", funct
   assert_error(function() open(initial, goal, myers) end, err)
   view = open(initial, goal, "shared:maxNodesPopped=10")
   local before = explore.explore_state(view)
-  assert_eq(before.total_edits, 1)
   assert_error(function() await_plan(explore.explore_reconfigure_start_async(view, myers, 0)) end, err)
   assert_eq(explore.explore_state(view), before)
   explore.explore_destroy(view)

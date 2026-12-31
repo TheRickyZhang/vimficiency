@@ -3,7 +3,7 @@ export module vf.Optimizer.CompositionOptimizer.CompositionMotionSearch;
 import std.compat;
 export import vf.Boundary.NavBoundary;
 export import vf.Optimizer.CompositionOptimizer.CompositionOptimizerParams;
-export import vf.Optimizer.NavOptimizer.BufferNavIndex;
+export import vf.Optimizer.BufferNavIndex;
 export import vf.Optimizer.NavOptimizer.NavOptimizer;
 export import vf.Types.Lines;
 export import vf.Types.CharRange;

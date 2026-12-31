@@ -1,7 +1,7 @@
 module;
 #include <cassert>
 
-export module vf.Optimizer.NavOptimizer.BufferNavIndex;
+export module vf.Optimizer.BufferNavIndex;
 
 import std.compat;
 export import vf.Types.Pos;

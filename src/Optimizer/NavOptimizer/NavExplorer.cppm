@@ -5,7 +5,7 @@ export module vf.Optimizer.NavOptimizer.NavExplorer;
 
 import std.compat;
 export import vf.Boundary.NavBoundary;
-export import vf.Optimizer.NavOptimizer.BufferNavIndex;
+export import vf.Optimizer.BufferNavIndex;
 export import vf.Optimizer.NavOptimizer.NavClassMask;
 export import vf.Optimizer.NavOptimizer.MovementToSpec;
 export import vf.Optimizer.CountPenalty;

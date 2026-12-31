@@ -10,7 +10,7 @@
 #include <gtest/gtest.h>
 
 import std.compat;
-import vf.Optimizer.NavOptimizer.BufferNavIndex;
+import vf.Optimizer.BufferNavIndex;
 import vf.Types.Lines;
 import vf.Types.Pos;
 import vf.tests.Utils.NeovimOracle;

@@ -16,18 +16,18 @@ def line here
 
 _Edit costs: delete / insert / move_
 
-### Plan: cost 34
+### Plan: cost 36
 
 ```
-first old lin
+first old line
 ->
-abc line her
+abc line here
 ```
-`2 / 13 / 0`
+`2 / 14 / 0`
 
 ```
-second old lin
+second old line
 ->
-def line her
+def line here
 ```
-`2 / 13 / 2`
+`2 / 14 / 2`

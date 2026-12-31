@@ -16,7 +16,7 @@ the lazy cat
 
 _Edit costs: delete / insert / move_
 
-### Plan: cost 27
+### Plan: cost 26.75
 
 ```
 brown
@@ -42,4 +42,4 @@ dog
 ->
 cat
 ```
-`2 / 4 / 3`
+`2 / 4 / 2.75`

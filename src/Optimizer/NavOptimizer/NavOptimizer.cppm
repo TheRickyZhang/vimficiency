@@ -1,7 +1,7 @@
 export module vf.Optimizer.NavOptimizer.NavOptimizer;
 
 import std.compat;
-export import vf.Optimizer.NavOptimizer.BufferNavIndex;
+export import vf.Optimizer.BufferNavIndex;
 export import vf.Optimizer.LandingResult;
 export import vf.Boundary.NavBoundary;
 export import vf.Keyboard.Config;

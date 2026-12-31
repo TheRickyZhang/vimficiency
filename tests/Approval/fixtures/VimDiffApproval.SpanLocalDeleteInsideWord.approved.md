@@ -12,10 +12,10 @@ aa
 
 _Edit costs: delete / insert / move_
 
-### Plan: cost 3
+### Plan: cost 4.71875
 
 ```
 bbbbbbb
 ->
 ```
-`2 / 0 / 0`
+`3.71875 / 0 / 0`

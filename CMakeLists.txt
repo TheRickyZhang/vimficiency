@@ -190,6 +190,7 @@ if(VIMF_WASM)
     src/Keyboard/ToKeys/CountToKeys.cpp
     src/Keyboard/ToKeys/MovementToKeys.cpp
     src/Keyboard/ToKeys/SequenceToKeys.cpp
+    src/Optimizer/BufferNavIndex.cpp
     src/Optimizer/DiffPlanner/BufferDeleteIndex.cpp
     src/Optimizer/DiffPlanner/DiffState.cpp
     src/Optimizer/DiffPlanner/MyersDiff.cpp
@@ -199,6 +200,9 @@ if(VIMF_WASM)
     src/Types/CharInterval.cpp
     src/Utils/Debug.cpp
     src/VimCore/Upstream/VimChar.cpp
+    src/VimCore/VimCore.cpp
+    src/VimCore/VimEndpointUtils.cpp
+    src/VimCore/VimMotionUtils.cpp
   )
   target_sources(vimfy_planner_wasm PRIVATE
     FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src FILES
@@ -219,6 +223,7 @@ if(VIMF_WASM)
     src/Keyboard/ToKeys/CountToKeys.cppm
     src/Keyboard/ToKeys/MovementToKeys.cppm
     src/Keyboard/ToKeys/SequenceToKeys.cppm
+    src/Optimizer/BufferNavIndex.cppm
     src/Optimizer/CountPenalty.cppm
     src/Optimizer/DiffPlanner/BufferDeleteIndex.cppm
     src/Optimizer/DiffPlanner/DiffState.cppm
@@ -233,8 +238,12 @@ if(VIMF_WASM)
     src/Types/CharRange.cppm
     src/Types/CountPrefixLimits.cppm
     src/Types/CursorPos.cppm
+    src/Types/EdgeType.cppm
     src/Types/KeyNotation.cppm
+    src/Types/LandingType.cppm
     src/Types/LineCharRange.cppm
+    src/Types/LineEdgeType.cppm
+    src/Types/LineRange.cppm
     src/Types/Lines.cppm
     src/Types/NoChar.cppm
     src/Types/Pos.cppm
@@ -245,6 +254,9 @@ if(VIMF_WASM)
     src/Utils/PrettyText.cppm
     src/VimCore/CharMask.cppm
     src/VimCore/Upstream/VimChar.cppm
+    src/VimCore/VimCore.cppm
+    src/VimCore/VimEndpointUtils.cppm
+    src/VimCore/VimMotionUtils.cppm
   )
   vimfy_enable_modules(vimfy_planner_wasm)
   target_link_libraries(vimfy_planner_wasm PRIVATE utf8proc::utf8proc)

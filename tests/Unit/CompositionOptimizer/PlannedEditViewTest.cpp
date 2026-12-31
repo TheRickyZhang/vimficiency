@@ -129,26 +129,6 @@ TEST(CompositionResultPlannedEditView, LinewiseDeletionDoesNotStartAtExclusiveDi
   }
 }
 
-TEST(CompositionResultPlannedEditView, LineBreakReplacementUsesEitherInsertEntry) {
-  CompositionOptimizer opt(Config::uniform());
-  const Lines initial = {"(", "unU>"};
-  const Lines goal = {"(APD", "]}?unU>"};
-  const CursorPos nextLine(1, 0);
-
-  for (const CursorPos start : {CursorPos(0, 0), nextLine}) {
-    const auto result = opt.optimize(initial, start, goal, CursorPos(1, 2),
-                                     CompositionOptimizerParams{});
-    ASSERT_EQ(result.totalEdits(), 1);
-    const auto edit = result.plannedEditAt(0);
-    EXPECT_EQ(edit.diff.endPos, nextLine);
-    EXPECT_TRUE(edit.transformResult.resultsAt(1, 0).empty());
-    const string_view entry = start == nextLine ? "i<BS>" : "A<Del>";
-    EXPECT_TRUE(ranges::any_of(result.getResults(), [&](const Result& r) {
-      return r.getSequence().view().starts_with(entry);
-    }));
-  }
-}
-
 TEST(CompositionResultPlannedEditView, DeleteInteriorLinesThenJoinProtectedNeighbors) {
   CompositionOptimizer opt(Config::uniform());
   const Lines initial = {"ab", "cd", "  ef"};

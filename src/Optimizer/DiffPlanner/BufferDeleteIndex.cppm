@@ -1,7 +1,7 @@
 export module vf.Optimizer.DiffPlanner.BufferDeleteIndex;
 
 import std.compat;
-export import vf.Optimizer.NavOptimizer.BufferNavIndex;
+export import vf.Optimizer.BufferNavIndex;
 export import vf.Types.LandingType;
 
 export {
