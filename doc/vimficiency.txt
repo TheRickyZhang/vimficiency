@@ -1,4 +1,4 @@
-*vimficiency.txt*  *vimficiency*     For Neovim with CmdAtom    Last change: 2026 December 04
+*vimficiency.txt*  *vimficiency*     For Neovim with CmdAtom    Last change: 2026 December 31
 
 ==============================================================================
 Table of Contents                              *vimficiency-table-of-contents*
@@ -96,10 +96,10 @@ outlined here:
   ------------------------------------------------------------------------
 See the per-type pages for details:
 
-- 3. Mark — manual start, manual end.
-- 4. Watch — manual start, auto end.
-- 5. Recall — auto start, manual end.
-- 6. Suggest — auto start, auto end.
+- 1. Mark — manual start, manual end.
+- 1. Watch — manual start, auto end.
+- 1. Recall — auto start, manual end.
+- 1. Suggest — auto start, auto end.
 
 
 WHERE A SESSION LIVES
@@ -137,9 +137,9 @@ session manually.
 
 SEE ALSO
 
-- 7. Inspecting results — how to read the output and replay
+- 1. Inspecting results — how to read the output and replay
     the suggestions.
-- 8. Binding keys — bind `<Cmd>Vimfy start a<CR>` /
+- 1. Binding keys — bind `<Cmd>Vimfy start a<CR>` /
     `<Cmd>Vimfy finish a<CR>` so your session markers don’t need typing `:Vimfy ...`.
 
 
@@ -179,8 +179,8 @@ Suggest’s auto-start side does. Ask if you’d use them and we can extend.
 
 SEE ALSO
 
-- 8. Binding keys — bind `<Cmd>Vimfy watch a<CR>`.
-- 9. Configuration — full shape of the `watch` key in `setup{}`.
+- 1. Binding keys — bind `<Cmd>Vimfy watch a<CR>`.
+- 1. Configuration — full shape of the `watch` key in `setup{}`.
 
 
 ==============================================================================
@@ -282,9 +282,9 @@ makes it the handle to pin one by:
 
 SEE ALSO
 
-- 6. Suggest — surface results automatically
+- 1. Suggest — surface results automatically
     without calling `finish`.
-- 7. Inspecting results — what the output looks like
+- 1. Inspecting results — what the output looks like
     and how to replay it.
 
 
@@ -490,6 +490,19 @@ you later undid. A step advances each pane to its next available state.
 Opening an older v1 save shows a warning. Its user pane has one step between
 the two states that file contains. Suggestions still animate normally.
 
+Insert text of one or two characters appears literally. For longer inserts, a
+filled diamond (◆₁) marks shared insert text. A hollow diamond (◇₁)
+marks text exclusive to one compared sequence. The subscript identifies the
+text. View warns once if it contains more than 30 distinct insert labels. Press
+`I` to toggle the insert legend beneath each sequence. A marker such as ↶₁
+folds Insert-mode keys that returned the buffer and cursor to an earlier
+observed state. A single fold can cover a newline and backspace followed by a
+word and Ctrl-W. Older recordings and uninterrupted input bursts can still fold
+matching printable ASCII and backspaces. Press `C` to toggle the fold legend,
+which lists the keys behind each marker. Open legends stack beneath the
+sequence; scroll them with `<C-d>` and `<C-u>`. Surplus backspaces appear as
+⌫.
+
 Each replay pane keeps its header visible while you scroll the buffer or step
 through the sequence. The header shows:
 
@@ -628,9 +641,9 @@ Reopen Explore to start a plan with the new settings.
 
 SEARCH AND PERFORMANCE
 
-Finish, Recall, and Watch run the optimizer on Neovim’s main thread. Suggest
-and Explore’s opening search run on workers. These settings bound the work
-for both paths.
+Finish, Recall, and Watch run the optimizer on Neovim’s main thread. Suggest,
+Explore’s opening search, and Explore plan recalculation run on workers.
+These settings bound the work for both paths.
 
   ------------------------------------------------------------------------
   Field                Default                   Meaning
@@ -1174,7 +1187,7 @@ list cursor without leaving insert mode; `<CR>` opens the current entry;
 - `r` / `y` — on Pinned, renames/duplicates the file. On Active, renames
     the named alias / registers a duplicate finished record under a new
     alias. Only entries with a stable name alias are renameable this
-    way; for recall and auto-suggest results, pin first (`:Vimfy pin <alias> <filename>`) and then rename from the Pinned pane.
+    way; for recall and auto-suggest results, pin first (`:Vimfy pin   <alias> <filename>`) and then rename from the Pinned pane.
 
 **Blocked on in-progress sessions:** `<CR>`, `r`, `y` all refuse to run on a
 still-accumulating session. Finish it with `:Vimfy finish` (or let Watch’s
@@ -1571,11 +1584,21 @@ you want to show a colleague.
 - **Needs Neovim nightly (0.13-dev).** Capture runs off the `CmdAtom` event;
     `setup()` raises on older Neovim.
 - **Screen-line motions.** The optimizer can suggest Normal-mode `gj`, `gk`, and
-    counts in plain hard-wrapped windows. It uses the captured text widths,
-    including the space taken by the number gutter. Navigation supports printable
-    ASCII and fixed-width tab stops. Sessions that edit text with tabs, older
-    recordings without window geometry, and layouts with word wrapping, closed
-    folds, conceal, or inline virtual text use the other navigation motions.
+    counts. It uses the captured text widths, including the space taken by the
+    gutter. Navigation supports printable ASCII and fixed-width tab stops. The
+    other navigation motions are used for:
+    - sessions that edit text with tabs, and older recordings without window
+        geometry;
+    - text with tabs under `vartabstop`, or under `list` without `tab:` in
+        `listchars`;
+    - text with a line wider than one screen row in wrapped windows with
+        `linebreak`, `breakindent` or `showbreak`;
+    - closed folds or inline virtual text (such as LSP inlay hints) within 64
+        lines of the cursor;
+    - `virtualedit` with `all` or `onemore`;
+    - `wrap` with conceal that stays on in the cursor line (`concealcursor`
+        with `n`);
+    - `cpoptions` with `n` beside a `statuscolumn`.
     Screen-line operators and Visual selections are outside this support.
 - **Multi-buffer edits** aren’t supported within a single session. If you
     finish a session while a different buffer is focused, it is rejected. Transient
@@ -1735,10 +1758,10 @@ simplified; see 13. Limitations.
 WHY DIDN’T THE “BETTER” SEQUENCE ACTUALLY GET SUGGESTED?
 
 - The optimizer’s search budget truncated before reaching it.
-- The sequence uses a Lua callback or a screen-line motion whose layout the
-    recording could not capture.
-- Your `shiftwidth` is different from the one the optimizer is configured with,
-    so indent-aware motions score differently.
+- The sequence uses a Lua callback or a screen-line motion whose layout
+    the recording could not capture.
+- Your `shiftwidth` is different from the one the optimizer is configured
+    with, so indent-aware motions score differently.
 
 See 14. Troubleshooting.
 
