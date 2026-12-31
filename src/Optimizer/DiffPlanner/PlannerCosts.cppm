@@ -2,6 +2,7 @@ export module vf.Optimizer.DiffPlanner.PlannerCosts;
 
 import std.compat;
 export import vf.Keyboard.Config;
+export import vf.Optimizer.DiffPlanner.BufferDeleteIndex;
 export import vf.Optimizer.GlobalRuntimeOptions;
 export import vf.Types.Lines;
 
@@ -13,24 +14,23 @@ export {
 // dev/optimizer/diff-generation.md § Tiled command-cost oracle.
 
 
-
 namespace VimDiff {
 
 constexpr double INF = std::numeric_limits<double>::max() / 4.0;
 
-// Unit u is [starts[u], starts[u+1]); both lists end with N.
+// Line u is [lineStarts[u], lineStarts[u+1]); the list ends with N.
 struct FlatText {
   std::string text;
-  std::vector<int> lineStarts, paraStarts;
+  std::vector<int> lineStarts;
 
   explicit FlatText(const Lines& lines);
 };
 
 enum Level { CHAR, WORD, BIG_WORD, LINE, PARAGRAPH, LEVEL_COUNT };
-constexpr double MOVE_KEYS[LEVEL_COUNT] = {1, 1, 2, 1, 2};    // l, w, W, j, }
-constexpr double DELETE_KEYS[LEVEL_COUNT] = {1, 2, 3, 2, 3};  // x, dw, dW, dd, dap
+constexpr double MOVE_KEYS[LEVEL_COUNT] = {1, 1, 2, 1, 2};    // l, w/e, W/E, j, }
+constexpr double DELETE_KEYS[LEVEL_COUNT] = {1, 2, 3, 2, 3};  // x, dw/de, dW/dE, dd, dap
 constexpr double TO_LINE_END_KEYS = 2.0;                      // D, $
-constexpr double TO_LINE_START_KEYS = 2.0;                    // d0
+constexpr double JOIN_KEYS = 3.0;                             // gJ
 // Mental cost of each region.
 constexpr double REGION_PENALTY = 1.0;
 
@@ -40,10 +40,38 @@ double countPrefixCost(int k, double scale) {
   return (int)std::to_string(k).size() * scale + runtimeCountPenalty<C>({k, k});
 }
 
-// The command one tiling chunk stands for. The first five alias Level; the last
-// two are the uncounted line-edge commands (D/$ and d0).
+// The command one tiling chunk stands for. The first five alias Level.
+// The two linewise deletes that leave text before the cursor start from a line
+// break. CHUNK_LINES_BELOW is `j{k}dd`, the lines under the cursor's line.
+// CHUNK_PARAGRAPHS_BELOW is `j{k}dap` onto a blank line: `dap` there takes the
+// blank lines and the paragraph under them, k times.
 enum ChunkKind : int8_t { CHUNK_CHAR, CHUNK_WORD, CHUNK_BIG_WORD, CHUNK_LINE, CHUNK_PARAGRAPH,
-                          CHUNK_LINE_END, CHUNK_LINE_START };
+                          CHUNK_LINE_END, CHUNK_WORD_END, CHUNK_BIG_WORD_END, CHUNK_JOIN,
+                          CHUNK_LINES_BELOW, CHUNK_PARAGRAPHS_BELOW };
+
+// What the real buffer holds before the cursor: the goal text produced so far.
+// It decides which deletes reach only forward.
+struct Before {
+  bool lineStart = false;       // nothing on the cursor's line: dd
+  bool paragraphStart = false;  // and the line above is blank or absent: dap
+  bool bufferStart = false;     // nothing at all: a linewise delete may take the last line
+  bool textOnLine = false;      // non-blank text on the cursor's line: j{k}dap
+
+  bool operator==(const Before&) const = default;
+};
+inline constexpr Before BUFFER_START{true, true, true};
+
+// Entry j describes text[0, j).
+std::vector<Before> beforeEachPrefix(const std::string& text);
+
+// The terms of TilingCost::keepSlack.
+struct KeepSlack {
+  double above = 0.0, below = 0.0;  // most that a delete on each side pays for whole lines
+  double through = 0.0;             // cheapest dd or dap chain over the kept lines
+  double stop = 0.0, start = 0.0;   // most expensive delete in the partial line at each end
+
+  inline double total() const { return std::max(0.0, above + below - through) + stop + start; }
+};
 
 // Cheapest tiling reaching position `at`, the raw position it started from, and
 // the last chunk that got it there (`from` < 0 for a bare seed).
@@ -63,144 +91,237 @@ struct TilingChunk {
   double cost;
 };
 
-// Cheapest counted-command tiling of raw initial spans.
+// Cheapest chain of counted commands over raw initial spans. Each command has
+// Vim's own reach from the cursor, so a position pushes every command it can
+// start to that command's one end.
 class TilingCost {
 public:
   enum class Kind { Delete, Move };
 
-  TilingCost(const FlatText& initial, double scale, int mxcnt, Kind kind);
+  TilingCost(const BufferDeleteIndex& index, double scale, int mxcnt, Kind kind);
 
-  // Upper bound on tiling one line's segment [x,y).
-  double coverBound(int x, int y) const;
   double chainCost(Level level, int units) const;
-  // Worst extra cost to end a tiling at `edge` instead of crossing it.
-  double stopSlack(int edge) const;
-  double startSlack(int edge) const;
-  double query(int begin, int end);
+  // Delete only. Bound on the extra cost of deleting on both sides of the kept
+  // [c, e) instead of through it: lines above + lines below - the cheapest
+  // delete of the kept lines, floored at 0, plus the partial line at each end.
+  // No delete starts before aMin or ends after zMax: the sealed text nearest
+  // on each side, or the buffer's ends.
+  KeepSlack keepSlack(int c, int e, int aMin, int zMax);
+  // Its two sides: the most that ending a delete at c, or starting one at e,
+  // costs over crossing it.
+  double stopSlack(int c, int aMin);
+  double startSlack(int e, int zMax);
+  double query(int begin, int end, Before before = {});
+  // The cheapest tiling whose last command has a `c` form; INF without one.
+  double changeQuery(int begin, int end, Before before = {});
   // The chunks of the cheapest tiling of [begin, end), in order.
-  std::vector<TilingChunk> cover(int begin, int end);
+  std::vector<TilingChunk> cover(int begin, int end, Before before = {});
+  // Every single command that starts at p.
+  std::vector<TilingChunk> commandsFrom(int p, Before before = {});
 
   // Cheapest tiling from `begin` to every ri in (begin, end]: sink(ri, cost).
   template<class Sink>
-  void sweep(int begin, int end, Sink&& sink) {
+  void sweep(int begin, int end, Sink&& sink, Before before = {}) {
     sweep(
-        begin, end, [&](int ri) { return ri == begin ? 0.0 : INF; },
-        [&](int ri, const Arrival& a) { sink(ri, a.cost); });
+        begin, end, before, [&](int ri) { return ri == begin ? 0.0 : INF; },
+        [&](int ri, const Arrival& a, const Arrival&) { sink(ri, a.cost); });
+  }
+
+  // Cheapest tiling of [ri, end) for every ri in [begin, end): sink(ri, cost).
+  template<class Sink>
+  void sweepTo(int begin, int end, Sink&& sink, Before before = {}) {
+    reach_[end].cost = 0.0;
+    for (int ri = end - 1; ri >= begin; ri--) {
+      double best = INF;
+      each(ri, cursorsAt(ri), before, end, [&](int q, double add, ChunkKind, int, bool) {
+        best = std::min(best, add + reach_[q].cost);
+      });
+      reach_[ri].cost = best;
+      sink(ri, best);
+    }
   }
 
   // Multi-source: `seed(ri)` is the cost of a tiling starting at ri (INF for
-  // none). sink(ri, arrival) reports the cheapest arrival at each ri in
-  // (begin, end], excluding ri's own seed.
+  // none). sink(ri, arrival, change) reports the cheapest arrival at each ri in
+  // (begin, end], excluding ri's own seed; `change` is the cheapest whose last
+  // command has a `c` form ending at the same place.
   template<class Seed, class Sink>
-  void sweep(int begin, int end, Seed&& seed, Sink&& sink) {
+  void sweep(int begin, int end, Before before, Seed&& seed, Sink&& sink) {
     if (begin >= end) return;
-    auto at = [&](int ri) { return Arrival{.cost = seed(ri), .seed = ri, .at = ri}; };
-    reach_[begin] = at(begin);
-    Arrival lineMin = reach_[begin], paraMin = reach_[begin];  // where j/} may start
-    int lineStart = lineStartOf_[begin];
-    if (isWord_[begin]) wordStart_[wordStarts_[wordIdx_[begin]]] = {};
-    if (isBig_[begin]) bigStart_[bigStarts_[bigIdx_[begin]]] = {};
-    if (isWs_[begin]) wsStart_[wsRunStart_[begin]] = {};
-
-    Arrival e;
-    for (int ri = begin + 1; ri <= end; ri++) {
-      const int last = ri - 1;
-      if (isWord_[last]) lower(wordStart_[wordStarts_[wordIdx_[last]]], at(last));
-      if (isBig_[last]) lower(bigStart_[bigStarts_[bigIdx_[last]]], at(last));
-      if (isWs_[last]) lower(wsStart_[wsRunStart_[last]], at(last));
-      if (lineIdx_[ri] >= 0) {
-        lineMin_[lineIdx_[ri] - 1] = lineMin;
-        lineMin = {};
-        lineStart = ri;
+    for (int ri = begin; ri <= end; ri++) reach_[ri] = change_[ri] = Arrival{.at = ri};
+    Cursors cur = cursorsAt(begin);
+    for (int ri = begin; ri <= end; ri++) {
+      for (size_t type = 0; type < cur.size(); type++) {
+        const std::vector<int>& at = index_->landings(static_cast<LandingType>(type));
+        while (cur[type] < (int)at.size() && at[cur[type]] <= ri) cur[type]++;
       }
-      if (paraIdx_[ri] >= 0) {
-        paraMin_[paraIdx_[ri] - 1] = paraMin;
-        paraMin = {};
-      }
-      e = {.at = ri};
-      for (int k = 1; k <= mxcnt_ && ri - k >= begin; k++)
-        relax(e, reach_[ri - k], chunk_[CHAR], k);
-      relaxRuns(e, begin, ri, chunk_[WORD], isWord_, wordIdx_, wordStarts_, wordEnds_, wordStart_);
-      relaxRuns(e, begin, ri, chunk_[BIG_WORD], isBig_, bigIdx_, bigStarts_, bigEnds_, bigStart_);
-      relaxUnits(e, begin, ri, chunk_[LINE], lineIdx_, lineStarts_, lineMin_);
-      relaxUnits(e, begin, ri, chunk_[PARAGRAPH], paraIdx_, paraStarts_, paraMin_);
-      if (ri == N_ || isNewline_[ri]) relax(e, lineMin, toLineEnd_, 1);  // D / $
-      if (kind_ == Kind::Delete && lineStart >= begin && ri > lineStart)  // d0
-        relax(e, reach_[lineStart], toLineStart_, 1);
-      sink(ri, e);
-      reach_[ri] = e;
-      lower(reach_[ri], at(ri));
-      if (ri < N_) {
-        if (isWord_[ri] && wordStarts_[wordIdx_[ri]] == ri) wordStart_[ri] = reach_[ri];
-        if (isBig_[ri] && bigStarts_[bigIdx_[ri]] == ri) bigStart_[ri] = reach_[ri];
-        if (isWs_[ri] && wsRunStart_[ri] == ri) wsStart_[ri] = reach_[ri];
-      }
-      lower(lineMin, reach_[ri]);
-      lower(paraMin, reach_[ri]);
+      if (ri > begin) sink(ri, reach_[ri], change_[ri]);
+      Arrival base = reach_[ri];
+      const double own = seed(ri);
+      if (own < base.cost) base = Arrival{.cost = own, .seed = ri, .at = ri};
+      if (base.cost >= INF || ri == end) continue;
+      each(ri, cur, before, end, [&](int q, double add, ChunkKind kind, int k, bool hasChange) {
+        const Arrival next{base.cost + add, base.seed, q, ri, kind, (int8_t)k};
+        if (next.cost < reach_[q].cost) reach_[q] = next;
+        if (hasChange && next.cost < change_[q].cost) change_[q] = next;
+      });
     }
   }
 
 private:
   struct Chunk {
-    ChunkKind kind = CHUNK_CHAR;
     double base = 0.0;
-    double gap = 0.0;  // extra cost of splitting one {k}cmd in two
     std::vector<double> pen;
     inline double cost(int k) const { return base + pen[k]; }
   };
+  // Per LandingType, the index of the first landing after the cursor.
+  using Cursors = std::array<int, static_cast<size_t>(LandingType::COUNT)>;
 
-  // Extend `base` by one `{k}cmd` chunk into `acc`'s position.
-  static inline void relax(Arrival& acc, const Arrival& base, const Chunk& chunk, int k) {
-    relax(acc, base, chunk.cost(k), chunk.kind, k);
-  }
-  static inline void relax(Arrival& acc, const Arrival& base, double add, ChunkKind kind, int k) {
-    if (base.cost + add < acc.cost)
-      acc = {base.cost + add, base.seed, acc.at, base.at, kind, (int8_t)k};
-  }
-  // Take the cheaper arrival as is (aggregation over positions).
-  static inline void lower(Arrival& acc, const Arrival& base) {
-    if (base.cost < acc.cost) acc = base;
-  }
-
-  double maxChunkGap() const;
-  int lineOf(int ri) const;
-  int paraOf(int ri) const;
-  void buildBoundaries(const std::string& text);
+  Cursors cursorsAt(int p) const;
+  void buildLineCovers();
+  // The most a delete pays for whole lines next to kept text, wherever it
+  // starts or stops. `through` credits the cheapest of dd and dap; these two
+  // price what stays legal beside text: a `dd` chain from a line start, a
+  // `j{k}dd` chain from mid-line. Below a line start one line is emptied with
+  // `D`: the buffer's last, or the one the delete stops at the end of. `dap`
+  // counts only after a kept blank line.
+  double linesAbove(int c, int aMin) const;
+  double linesBelow(int e, bool afterBlankLine, int zMax) const;
+  // The first line a delete starting at e takes whole.
+  int firstLineAfter(int e) const;
+  // The most expensive delete that ends at c, starting on its line or at the
+  // line break above; and the most expensive that starts at e, ending on its line.
+  double costliestStop(int c);
+  double costliestStart(int e);
 
   template<CountClass Del, CountClass Mov>
   void buildChunk(Level level, double scale) {
     Chunk& c = chunk_[level];
-    c.kind = ChunkKind(level);
-    c.base =(kind_ == Kind::Delete ? DELETE_KEYS[level] : MOVE_KEYS[level]) * scale;
+    c.base = (kind_ == Kind::Delete ? DELETE_KEYS[level] : MOVE_KEYS[level]) * scale;
     c.pen.assign(mxcnt_ + 1, 0.0);
     for (int k = 2; k <= mxcnt_; k++)
       c.pen[k] = kind_ == Kind::Delete ? countPrefixCost<Del>(k, scale)
                                        : countPrefixCost<Mov>(k, scale);
   }
 
-  // de-shape (ri-1 in a run) or dw-shape (ri-1 trailing ws).
-  void relaxRuns(Arrival& e, int begin, int ri, const Chunk& chunk,
-                 const std::vector<char>& isClass, const std::vector<int>& idx,
-                 const std::vector<int>& starts, const std::vector<int>& ends,
-                 const std::vector<Arrival>& runStart) const;
-  void relaxUnits(Arrival& e, int begin, int ri, const Chunk& chunk,
-                  const std::vector<int>& idxAt, const std::vector<int>& starts,
-                  const std::vector<Arrival>& unitMin) const;
+  // fn(end, cost, kind, count, hasChange) for each command from ri ending by `limit`.
+  template<class Fn>
+  void each(int ri, const Cursors& cur, Before before, int limit, Fn&& fn) const {
+    if (kind_ == Kind::Delete) eachDelete(ri, cur, before, limit, fn);
+    else eachMove(ri, cur, limit, fn);
+  }
 
-  int N_;
+  template<class Fn>
+  void eachDelete(int ri, const Cursors& cur, Before before, int limit, Fn&& fn) const {
+    const BufferDeleteIndex& ix = *index_;
+    const int line = ix.lineOf(ri), lineEnd = ix.lineEnd(line), lines = ix.lineCount();
+    for (int k = 1; k <= mxcnt_ && ri + k <= std::min(lineEnd, limit); k++)
+      fn(ri + k, chunk_[CHAR].cost(k), CHUNK_CHAR, k, true);
+    if (ri < lineEnd) {
+      for (const bool big : {false, true}) {
+        const Chunk& chunk = chunk_[big ? BIG_WORD : WORD];
+        const int firstBegin =
+            cur[static_cast<size_t>(big ? LandingType::BigWordBegin : LandingType::WordBegin)];
+        for (int k = 1; k <= mxcnt_; k++) {
+          const int q = ix.nextWordStop(big, ri, firstBegin, k);
+          if (q < 0 || q > limit) break;
+          fn(q, chunk.cost(k), big ? CHUNK_BIG_WORD : CHUNK_WORD, k, false);
+        }
+        const int firstEnd =
+            cur[static_cast<size_t>(big ? LandingType::BigWordEnd : LandingType::WordEnd)];
+        for (int k = 1; k <= mxcnt_; k++) {
+          const int q = ix.wordEndStop(big, ri, firstEnd, k);
+          if (q < 0 || q > limit) break;
+          fn(q, chunk.cost(k), big ? CHUNK_BIG_WORD_END : CHUNK_WORD_END, k, true);
+        }
+      }
+      if (lineEnd <= limit) fn(lineEnd, toLineEnd_, CHUNK_LINE_END, 1, true);
+    } else if (ri < ix.size()) {
+      if (ri + 1 <= limit) fn(ri + 1, join_, CHUNK_JOIN, 1, false);
+      for (int k = 1; k <= mxcnt_ && line + k < lines; k++) {
+        const int q = ix.lineEnd(line + k);
+        if (q > limit) break;
+        fn(q, lineDown_ + chunk_[LINE].cost(k), CHUNK_LINES_BELOW, k, false);
+      }
+      // On a blank cursor line `dap` below would take that line too.
+      if (before.textOnLine && line + 1 < lines && ix.blankLine(line + 1)) {
+        const int paragraphs = (int)ix.paragraphLines().size() - 1;
+        const int paragraph = ix.paragraphOf(line + 1);
+        for (int k = 1; k <= mxcnt_ && paragraph + k < paragraphs; k++) {
+          const int q = ix.lineEnd(ix.paragraphTextEnd(paragraph + k) - 1);
+          if (q > limit) break;
+          fn(q, lineDown_ + chunk_[PARAGRAPH].cost(k), CHUNK_PARAGRAPHS_BELOW, k, false);
+        }
+      }
+    }
+    if (before.lineStart) {
+      for (int k = 1; k <= mxcnt_; k++) {
+        const int below = line + k;
+        if (below > lines || (below == lines && !before.bufferStart)) break;
+        const int q = below < lines ? ix.lineBegin(below) : ix.size();
+        if (q > limit) break;
+        if (q > ri) fn(q, chunk_[LINE].cost(k), CHUNK_LINE, k, false);
+      }
+    }
+    if (before.paragraphStart && ri == ix.lineBegin(line) && !ix.blankLine(line)) {
+      const std::vector<int>& starts = ix.paragraphLines();
+      const int paragraph = ix.paragraphOf(line);
+      for (int k = 1; k <= mxcnt_ && paragraph + k < (int)starts.size(); k++) {
+        const int below = starts[paragraph + k];
+        if (below == lines && !before.bufferStart) break;
+        const int q = below < lines ? ix.lineBegin(below) : ix.size();
+        if (q > limit) break;
+        fn(q, chunk_[PARAGRAPH].cost(k), CHUNK_PARAGRAPH, k, false);
+      }
+    }
+  }
+
+  // The cursor lands as Vim's does. `e`, `E` and `$` also reach the position
+  // after their landing (`a`), and `j` the line's start (a linewise command).
+  template<class Fn>
+  void eachMove(int ri, const Cursors& cur, int limit, Fn&& fn) const {
+    const BufferDeleteIndex& ix = *index_;
+    const int line = ix.lineOf(ri), lineEnd = ix.lineEnd(line);
+    for (int k = 1; k <= mxcnt_ && ri + k < lineEnd && ri + k <= limit; k++)
+      fn(ri + k, chunk_[CHAR].cost(k), CHUNK_CHAR, k, false);
+    const auto landings = [&](LandingType type, Level level, ChunkKind kind, bool append) {
+      const std::vector<int>& at = ix.landings(type);
+      int next = cur[static_cast<size_t>(type)];
+      for (int k = 1; k <= mxcnt_ && next < (int)at.size() && at[next] <= limit; k++, next++) {
+        fn(at[next], chunk_[level].cost(k), kind, k, false);
+        if (append && at[next] < limit) fn(at[next] + 1, chunk_[level].cost(k), kind, k, false);
+      }
+    };
+    landings(LandingType::WordBegin, WORD, CHUNK_WORD, false);
+    landings(LandingType::WordEnd, WORD, CHUNK_WORD_END, true);
+    landings(LandingType::BigWordBegin, BIG_WORD, CHUNK_BIG_WORD, false);
+    landings(LandingType::BigWordEnd, BIG_WORD, CHUNK_BIG_WORD_END, true);
+    landings(LandingType::Paragraph, PARAGRAPH, CHUNK_PARAGRAPH, false);
+    const int col = ri - ix.lineBegin(line);
+    for (int k = 1; k <= mxcnt_ && line + k < ix.lineCount(); k++) {
+      const int begin = ix.lineBegin(line + k);
+      if (begin > limit) break;
+      fn(begin, chunk_[LINE].cost(k), CHUNK_LINE, k, false);
+      const int q = begin + std::min(col, std::max(ix.lineEnd(line + k) - begin - 1, 0));
+      if (q > begin && q <= limit) fn(q, chunk_[LINE].cost(k), CHUNK_LINE, k, false);
+    }
+    if (ri < lineEnd) {
+      if (lineEnd - 1 > ri && lineEnd - 1 <= limit)
+        fn(lineEnd - 1, toLineEnd_, CHUNK_LINE_END, 1, false);
+      if (lineEnd <= limit) fn(lineEnd, toLineEnd_, CHUNK_LINE_END, 1, false);
+    }
+  }
+
+  const BufferDeleteIndex* index_;
   int mxcnt_;  // CostOptions::maxPrefixCount
   Kind kind_;
   std::array<Chunk, LEVEL_COUNT> chunk_;
-  Chunk toLineEnd_, toLineStart_;  // uncounted: pen = {0, 0}
-  std::vector<char> isWord_, isBig_, isWs_, isNewline_;
-  std::vector<int> lineStartOf_;
-  std::vector<int> wsRunStart_;
-  std::vector<int> wordStarts_, wordEnds_, bigStarts_, bigEnds_;
-  std::vector<int> wordIdx_, bigIdx_;
-  std::vector<int> lineStarts_, paraStarts_;
-  std::vector<int> lineIdx_, paraIdx_;
-  // Sweep scratch; run-start slots also hold sources inside the run (span-local rule).
-  std::vector<Arrival> reach_, wordStart_, bigStart_, wsStart_, lineMin_, paraMin_;
+  double toLineEnd_, join_, lineDown_;
+  std::vector<Arrival> reach_, change_;  // sweep scratch
+  // Slack tables: the cheapest dd chain over n lines, `j{k}dd` chain over n
+  // lines and dap chain over n paragraphs.
+  std::vector<double> lineChain_, linesBelowChain_, paragraphChain_;
+  std::vector<int> longestParagraphFrom_;
 };
 
 // Typing raw goal [begin,end) costs PS[end] - PS[begin]: per-key effort summed,

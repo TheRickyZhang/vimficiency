@@ -36,7 +36,8 @@ export interface GridResult extends PlanResult {
   path: PathCell[];
 }
 
-// kind indexes CHAR, WORD, BIG_WORD, LINE, PARAGRAPH, LINE_END, LINE_START.
+// kind indexes CHAR, WORD, BIG_WORD, LINE, PARAGRAPH, LINE_END, WORD_END, BIG_WORD_END, JOIN,
+// LINES_BELOW, PARAGRAPHS_BELOW.
 export interface Chunk { begin: number; end: number; kind: number; count: number; cost: number; label: string }
 
 export interface TilingResult { cost: number; charOnly: number; chunks: Chunk[] }

@@ -89,7 +89,7 @@ TEST_F(NavOptimizer_ManualTest, SentenceMotionLandingMatchesMovementReplay) {
 
 TEST_F(NavOptimizer_ManualTest, ClampedCellCanStillReachExactDesiredColumn) {
   const Lines lines = {"123456789", "a", "123456789"};
-  const BufferIndex index(lines);
+  const BufferNavIndex index(lines);
   const Pos cell(1, 0);
   const std::array exact{cell};
   NavOptimizer optimizer(Config::uniform());

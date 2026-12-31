@@ -72,7 +72,8 @@ TEST(DebugTest, DISABLED_JoinPartition) {
 TEST(DebugTest, DISABLED_MoveFromLineEnd) {
   const Lines initial({". b .cfcda.;", "  e.daba bf  b;", "bb,df", "", ", a e,daeccfa, {", "}"});
   const VimDiff::FlatText flat(initial);
-  VimDiff::TilingCost moveCost(flat, 1.0, CountPrefixLimits::DEFAULT_MAX_PREFIX_COUNT,
+  const VimDiff::BufferDeleteIndex index(BufferNavIndex(initial), flat.text);
+  VimDiff::TilingCost moveCost(index, 1.0, CountPrefixLimits::DEFAULT_MAX_PREFIX_COUNT,
                                VimDiff::TilingCost::Kind::Move);
   auto at = [&](int line, int col) {
     return DiffText::positionToFlatIndex(CursorPos{line, col}, initial);
@@ -138,9 +139,10 @@ TEST(DebugTest, DISABLED_SessionAPartition) {
          << " del=" << r.del << " ins=" << r.ins << "\n";
 
   const VimDiff::FlatText flatInitial(initial), flatGoal(goal);
-  VimDiff::TilingCost delCost(flatInitial, costOptions.moveDeleteScale, costOptions.maxPrefixCount,
+  const VimDiff::BufferDeleteIndex index(BufferNavIndex(initial), flatInitial.text);
+  VimDiff::TilingCost delCost(index, costOptions.moveDeleteScale, costOptions.maxPrefixCount,
                               VimDiff::TilingCost::Kind::Delete);
-  VimDiff::TilingCost moveCost(flatInitial, costOptions.moveDeleteScale, costOptions.maxPrefixCount,
+  VimDiff::TilingCost moveCost(index, costOptions.moveDeleteScale, costOptions.maxPrefixCount,
                                VimDiff::TilingCost::Kind::Move);
   const VimDiff::Typing typing(flatGoal, config);
   auto at = [&](const Lines& lines, int line, int col) {
@@ -418,9 +420,10 @@ TEST(DebugTest, DISABLED_NewlineReplacementPlan) {
 
   const VimDiff::CostOptions costOptions{};
   const VimDiff::FlatText flatInitial(initial), flatGoal(goal);
-  VimDiff::TilingCost delCost(flatInitial, costOptions.moveDeleteScale, costOptions.maxPrefixCount,
+  const VimDiff::BufferDeleteIndex index(BufferNavIndex(initial), flatInitial.text);
+  VimDiff::TilingCost delCost(index, costOptions.moveDeleteScale, costOptions.maxPrefixCount,
                               VimDiff::TilingCost::Kind::Delete);
-  VimDiff::TilingCost moveCost(flatInitial, costOptions.moveDeleteScale, costOptions.maxPrefixCount,
+  VimDiff::TilingCost moveCost(index, costOptions.moveDeleteScale, costOptions.maxPrefixCount,
                                VimDiff::TilingCost::Kind::Move);
   const VimDiff::Typing typing(flatGoal, config);
   auto at = [&](const Lines& lines, int line, int col) {

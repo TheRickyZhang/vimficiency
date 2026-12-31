@@ -1,7 +1,7 @@
 module;
 #include <assert.h>
 
-module vf.Optimizer.NavOptimizer.BufferIndex;
+module vf.Optimizer.NavOptimizer.BufferNavIndex;
 
 import std.compat;
 import vf.VimCore.VimCore;
@@ -9,7 +9,7 @@ import vf.VimCore.VimMotionUtils;
 
 using namespace VimCore;
 
-BufferIndex::BufferIndex(const Lines& buffer) {
+BufferNavIndex::BufferNavIndex(const Lines& buffer) {
   if (buffer.empty()) return;
 
   const auto indexParagraphs = [&](CursorPos pos, auto motion, std::vector<Pos>& stops) {
@@ -51,7 +51,7 @@ BufferIndex::BufferIndex(const Lines& buffer) {
 
 }
 
-Pos BufferIndex::apply(LandingType type, Pos current, int count) const {
+Pos BufferNavIndex::apply(LandingType type, Pos current, int count) const {
   if (count == 0) return current;
 
   const auto& positions = get(type, count > 0);
@@ -88,7 +88,7 @@ Pos BufferIndex::apply(LandingType type, Pos current, int count) const {
 */
 template<bool Forward>
 std::vector<RepeatMovementResult>
-BufferIndex::getClosestInRange(LandingType type, Pos currPos,
+BufferNavIndex::getClosestInRange(LandingType type, Pos currPos,
                                Pos rangeFirst, Pos rangeLast) const {
   return getClosestInRange<Forward>(
       type, currPos, rangeFirst, rangeLast, [](Pos) { return true; });
@@ -96,7 +96,7 @@ BufferIndex::getClosestInRange(LandingType type, Pos currPos,
 
 template<bool Forward>
 std::vector<RepeatMovementResult>
-BufferIndex::getClosestInRange(
+BufferNavIndex::getClosestInRange(
     LandingType type, Pos currPos, Pos rangeFirst, Pos rangeLast,
     const std::function<bool(Pos)>& isAllowedEndpoint) const {
   const auto& positions = get(type, Forward);
@@ -171,15 +171,15 @@ BufferIndex::getClosestInRange(
 }
 
 template std::vector<RepeatMovementResult>
-BufferIndex::getClosestInRange<true>(LandingType, Pos, Pos, Pos) const;
+BufferNavIndex::getClosestInRange<true>(LandingType, Pos, Pos, Pos) const;
 
 template std::vector<RepeatMovementResult>
-BufferIndex::getClosestInRange<false>(LandingType, Pos, Pos, Pos) const;
+BufferNavIndex::getClosestInRange<false>(LandingType, Pos, Pos, Pos) const;
 
 template std::vector<RepeatMovementResult>
-BufferIndex::getClosestInRange<true>(
+BufferNavIndex::getClosestInRange<true>(
     LandingType, Pos, Pos, Pos, const std::function<bool(Pos)>&) const;
 
 template std::vector<RepeatMovementResult>
-BufferIndex::getClosestInRange<false>(
+BufferNavIndex::getClosestInRange<false>(
     LandingType, Pos, Pos, Pos, const std::function<bool(Pos)>&) const;

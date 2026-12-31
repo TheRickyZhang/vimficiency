@@ -46,7 +46,7 @@ entries directly by index.)
 
 A count prefix like `8j` is cheaper than eight `j`s but not free. The
 penalty grows with count (concavely: each extra unit costs less than the last)
-and motion span. Per count-class overrides let
+and levels off at a count of 16. Per count-class overrides let
 you reshape this curve.
 
 ## Planned topics for this page

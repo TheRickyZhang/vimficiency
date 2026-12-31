@@ -37,9 +37,10 @@ Plan calculate(
     const Config& config,
     CostOptions options = {});
 
-// Per-region cost the planner weighed. `ins` is the insert phase: typed effort
-// plus the ending <Esc>, plus the entry key unless a deletion's change form
-// absorbs it, which one ending in a newline cannot (0 when nothing is typed). `move` is the
+// Per-region cost the planner weighed. `del` sums the region's delete chains,
+// each priced against the goal text produced when it runs. `ins` is the insert
+// phase: typed effort plus each <Esc>, plus each entry key that a deletion's
+// change form does not absorb (0 when nothing is typed). `move` is the
 // counted-motion traversal from the previous region's initial end to this
 // region's initial begin (0 for the first). `total` adds REGION_PENALTY per
 // region and equals the DP optimum exactly. Diagnostic surface —

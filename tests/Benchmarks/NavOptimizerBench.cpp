@@ -133,7 +133,7 @@ struct DispatchExploreCase {
   CursorPos rangeEnd;
   CharInterval goalRange;
   NavBoundary boundary;
-  BufferIndex bufferIndex;
+  BufferNavIndex bufferNavIndex;
   NavExplorer explorer;
   NavState state;
   EffortBank bank;
@@ -150,8 +150,8 @@ struct DispatchExploreCase {
         rangeEnd(computeRangeEnd(lines)),
         goalRange(CharInterval(CharRange(rangeBegin, rangeEnd), lines)),
         boundary(lines, rangeBegin, rangeEnd, true, true),
-        bufferIndex(lines),
-        explorer(lines, navContext, boundary, params, goalRange, bufferIndex, 0),
+        bufferNavIndex(lines),
+        explorer(lines, navContext, boundary, params, goalRange, bufferNavIndex, 0),
         state(makeInitialState(initialPos, goalRange, params)),
         bank(benchConfig) {}
 };

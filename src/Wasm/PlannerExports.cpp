@@ -24,8 +24,8 @@ constexpr long long WIDGET_CELLS = 4'000'000;
 
 constexpr const char* STEP_NAMES[] = {"LEADING", "MOVE", "CROSS", "DELETE",
                                       "CHANGE", "ENTER", "TYPE", "EXIT"};
-constexpr const char* DELETE_CMDS[] = {"x", "dw", "dW", "dd", "dap", "D", "d0"};
-constexpr const char* MOVE_CMDS[] = {"l", "w", "W", "j", "}", "$", "0"};
+constexpr const char* DELETE_CMDS[] = {"x", "dw", "dW", "dd", "dap", "D", "de", "dE", "gJ", "dd", "dap"};
+constexpr const char* MOVE_CMDS[] = {"l", "w", "W", "j", "}", "$", "e", "E", "", ""};
 
 class JsonOut {
 public:
@@ -263,13 +263,16 @@ EMSCRIPTEN_KEEPALIVE char* vf_tiling(const char* initial, int begin, int end, co
   if (begin < 0 || end > N || begin >= end) return error("span must satisfy 0 <= begin < end <= N");
   const bool isMove = kind && string_view(kind) == "move";
   const CostOptions o = optionsOf(scale, mxcnt);
-  const FlatText text(Lines::unflatten(a));
-  TilingCost cost(text, o.moveDeleteScale, o.maxPrefixCount,
+  const Lines lines = Lines::unflatten(a);
+  const BufferNavIndex landings(lines);
+  const BufferDeleteIndex index(landings, a);
+  TilingCost cost(index, o.moveDeleteScale, o.maxPrefixCount,
                   isMove ? TilingCost::Kind::Move : TilingCost::Kind::Delete);
-  const vector<TilingChunk> chunks = cost.cover(begin, end);
+  const Before before = beforeEachPrefix(a)[begin];
+  const vector<TilingChunk> chunks = cost.cover(begin, end, before);
   JsonOut j;
   j.beginObject();
-  j.key("cost"); j.num(cost.query(begin, end));
+  j.key("cost"); j.num(cost.query(begin, end, before));
   j.key("charOnly"); j.num(cost.chainCost(CHAR, end - begin));  // {k}x / {k}l chain for contrast
   j.key("chunks");
   j.beginArray();
@@ -281,7 +284,9 @@ EMSCRIPTEN_KEEPALIVE char* vf_tiling(const char* initial, int begin, int end, co
     j.key("kind"); j.integer(c.kind);
     j.key("count"); j.integer(c.count);
     j.key("cost"); j.num(c.cost);
-    j.key("label"); j.str((c.count > 1 ? to_string(c.count) : string()) + cmd);
+    j.key("label");
+    j.str((c.kind >= CHUNK_LINES_BELOW ? "j" : "") + (c.count > 1 ? to_string(c.count) : string()) +
+          cmd);
     j.endObject();
   }
   j.endArray();
@@ -298,8 +303,10 @@ EMSCRIPTEN_KEEPALIVE char* vf_seal(const char* initial, const char* goal, const 
   const Config config = layoutOf(layout);
   const FlatText initialText(initialLines), goalText(goalLines);
   const Typing typing(goalText, config);
-  TilingCost del(initialText, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Delete);
-  TilingCost move(initialText, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Move);
+  const BufferNavIndex landings(initialLines);
+  const BufferDeleteIndex index(landings, initialText.text);
+  TilingCost del(index, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Delete);
+  TilingCost move(index, o.moveDeleteScale, o.maxPrefixCount, TilingCost::Kind::Move);
   const vector<Block> blocks = initialText.text == goalText.text
       ? vector<Block>{}
       : sealMatchedRuns(initialText, goalText, typing, del, move, initialLines, goalLines);

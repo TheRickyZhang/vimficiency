@@ -172,7 +172,7 @@ vector<Case> referenceCases() {
        "$"},
       // MovementLine penalty: 6j beats jjjjjj by 0.55
       {"nav_counted_j", rows, rows, {0, 2}, {6, 2}, "jjjjjj"},
-      // BufferIndex counted w: 8w beats $bbbb and f;;
+      // BufferNavIndex counted w: 8w beats $bbbb and f;;
       {"nav_counted_w", {"ab ab ab ab ab ab ab ab ab ab ab ab", "x"},
        {"ab ab ab ab ab ab ab ab ab ab ab ab", "x"}, {0, 0}, {0, 24}, "wwwwwwww"},
       // nav exploreFactor: 7k's penalty puts it just under the cap of the user's unpenalized 7k

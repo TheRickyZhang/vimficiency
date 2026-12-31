@@ -53,11 +53,11 @@ the same for every plan and cannot change the ranking.
 
 A step advances `(i, j)` in one of three ways:
 
-| step   | commands                          | cost                                         | `(i, j) →`   |
-|--------|-----------------------------------|----------------------------------------------|--------------|
-| move   | `l` `w` `W` `j` `}` `$`           | counted-motion tiling                        | `(i+x, j+x)` |
-| delete | `x` `dw` `dW` `dd` `dap` `D` `d0` | counted-operator tiling                      | `(i+x, j)`   |
-| type   | typed text                        | insert-mode entry + per-key effort + `<Esc>` | `(i, j+y)`   |
+| step   | commands                                    | cost                                         | `(i, j) →`   |
+|--------|---------------------------------------------|----------------------------------------------|--------------|
+| move   | `l` `w` `e` `W` `E` `j` `}` `$`             | counted-motion tiling                        | `(i+x, j+x)` |
+| delete | `x` `dw` `de` `dW` `dE` `D` `gJ` `dd` `dap` | counted-operator tiling                      | `(i+x, j)`   |
+| type   | typed text                                  | insert-mode entry + per-key effort + `<Esc>` | `(i, j+y)`   |
 
 A delete followed directly by typing is the `c` form (`cw`, `cc`, `s`), which
 saves the entry key: in the widget, a region that both deletes and types pays

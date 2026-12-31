@@ -6,7 +6,7 @@ export module vf.tests.Unit.NavOptimizer.ManualTestHelpers;
 import std.compat;
 export import vf.Boundary.NavBoundary;
 export import vf.Keyboard.Config;
-export import vf.Optimizer.NavOptimizer.BufferIndex;
+export import vf.Optimizer.NavOptimizer.BufferNavIndex;
 export import vf.Optimizer.NavOptimizer.NavExplorer;
 export import vf.Optimizer.NavOptimizer.NavOptimizer;
 export import vf.Session.Snapshot;
@@ -78,7 +78,7 @@ protected:
           .withMinCountRepeat(2)
           .withMaxCountRepeat(8)) {
     Config config = Config::uniform();
-    BufferIndex index(lines);
+    BufferNavIndex index(lines);
     CharInterval goalRange(goal, goal);
     NavExplorer explorer(lines, navContext, boundary, params, goalRange, index, 0);
 
@@ -104,7 +104,7 @@ protected:
       const NavBoundary& boundary,
       NavOptimizerParams params = NavOptimizerParams{}) {
     Config config = Config::uniform();
-    BufferIndex index(lines);
+    BufferNavIndex index(lines);
     CharInterval goalRange(goal, goal);
     NavExplorer explorer(lines, navContext, boundary, params, goalRange, index, 0);
 

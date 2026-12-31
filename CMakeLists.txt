@@ -190,6 +190,7 @@ if(VIMF_WASM)
     src/Keyboard/ToKeys/CountToKeys.cpp
     src/Keyboard/ToKeys/MovementToKeys.cpp
     src/Keyboard/ToKeys/SequenceToKeys.cpp
+    src/Optimizer/DiffPlanner/BufferDeleteIndex.cpp
     src/Optimizer/DiffPlanner/DiffState.cpp
     src/Optimizer/DiffPlanner/MyersDiff.cpp
     src/Optimizer/DiffPlanner/PlannerCosts.cpp
@@ -219,6 +220,7 @@ if(VIMF_WASM)
     src/Keyboard/ToKeys/MovementToKeys.cppm
     src/Keyboard/ToKeys/SequenceToKeys.cppm
     src/Optimizer/CountPenalty.cppm
+    src/Optimizer/DiffPlanner/BufferDeleteIndex.cppm
     src/Optimizer/DiffPlanner/DiffState.cppm
     src/Optimizer/DiffPlanner/MyersDiff.cppm
     src/Optimizer/DiffPlanner/PlannerCosts.cppm

@@ -16,11 +16,11 @@ function f() {
 
 _Edit costs: delete / insert / move_
 
-### Plan: cost 14
+### Plan: cost 13.75
 
 ```
-i++;
+i++
 ->
-return 17;
+return 17
 ```
-`2 / 11 / 0`
+`2.75 / 10 / 0`
