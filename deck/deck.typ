@@ -725,7 +725,7 @@
 
 #group[Search]
 
-// States and sequences are the movement search's own, on the binary search example with uniform key costs.
+// Nodes and sequences are the movement search's own, on the binary search example with uniform key costs.
 #slide([Graph Search])[
   #v(1fr)
   #let head(body) = text(size: 14pt, fill: soft, body)
@@ -737,7 +737,7 @@
     stroke: (x, y) => if y > 0 { (top: 1pt + rule-color) },
     ..cells,
   ))
-  #let states(n) = text(weight: "semibold", fill: accent)[#n states]
+  #let nodes(n) = text(weight: "semibold", fill: accent)[#n nodes]
   #grid(
     columns: (1fr, 445pt),
     column-gutter: 28pt,
@@ -745,7 +745,7 @@
     align: horizon,
     [
       - Now that the diffs are fixed, we can afford to try many more commands
-      - A state is just the cursor and how many edits are done
+      - A node is just the cursor and how many edits are done
     ],
     table-of(
       (auto, auto, 1fr),
@@ -762,8 +762,8 @@
     grid.cell(inset: (top: 18pt), table-of(
       (1.2fr, 1fr, 1fr),
       head[move], head[Dijkstra], head[A\*, first answer],
-      [#raw("T") on line 1 \ to #raw("m") on line 5], [#states[915] \ #raw("b4j") #h(4pt) 4.03], [#states[4] \ #raw("b4j") #h(4pt) 4.03],
-      [#raw("f") on line 2 \ to #raw("m") on line 6], [#states[1,203] \ #raw("5jB") #h(4pt) 4.28], [#states[26] \ #raw("jWjjj") #h(4pt) 5.00],
+      [#raw("T") on line 1 \ to #raw("m") on line 5], [#nodes[915] \ #raw("b4j") #h(4pt) 4.03], [#nodes[4] \ #raw("b4j") #h(4pt) 4.03],
+      [#raw("f") on line 2 \ to #raw("m") on line 6], [#nodes[1,203] \ #raw("5jB") #h(4pt) 4.28], [#nodes[26] \ #raw("jWjjj") #h(4pt) 5.00],
     )),
   )
   #v(1.3fr)
@@ -950,8 +950,8 @@
   - Aim f within 3 columns of the target, even from another line
   - Neighbors can be rarer: #raw("f,w") gets to the int before r in 3 keys, but #raw("fi;;") takes 4
   - From another line, j or k carries the column over: #raw("fxj")
-  // QWERTY costs on 6,020 recorded moves: single f 20+ columns away took 11.6 to 14.0 states, 0.7% cheaper.
-  - Far jumps to rare characters help a little too, but explore 20% more states
+  // QWERTY costs on 6,020 recorded moves: single f 20+ columns away took 11.6 to 14.0 nodes, 0.7% cheaper.
+  - Far jumps to rare characters help a little too, but explore 20% more nodes
 ]
 
 // Landings are NavExplorer's regular motions with and without pruning.
@@ -980,7 +980,7 @@
     align: horizon,
     [
       - Only try motions that head toward the target
-      - Even without a heuristic, that saves about 45% of the states
+      - Even without a heuristic, that saves about 45% of the nodes
     ],
     stack(
       spacing: 10pt,
@@ -1006,54 +1006,88 @@
   #v(1.3fr)
 ]
 
-// 800 cursor moves sampled from recorded sessions, uniform key costs, first answer against an unpruned
-// Dijkstra (1,613 states per move). Each point is one distanceWeight; the ring is the default.
-// "Plain columns" is neither wrapped nor weighted; the other curves are both.
+// 1,640 recorded journal moves to another line, uniform key costs, first answer. Work is the geometric
+// mean of nodes explored over the nodes of the same move's search at weight 0, pruned alike. Each point
+// along a curve is one distanceWeight (0.3 to 2; linear 0.1 to 1.4); the stars are the default.
 #slide([Choosing a Heuristic])[
+  #show list: set text(size: 17.5pt)
   #v(1fr)
-  #let (W, H) = (400pt, 250pt)
-  #let x(s) = W * (calc.log(s) - calc.log(2.5)) / (calc.log(80) - calc.log(2.5))
-  #let y(c) = H * (1 - c / 17)
+  #let (W, H) = (308pt, 168pt)
+  #let (max-nodes, max-cost) = (15, 13)
+  #let x(s) = W * s / max-nodes
+  #let y(c) = H * (1 - c / max-cost)
   #let tick(body) = text(size: 12pt, fill: soft, body)
-  #let curve-of(color, pts, dash: none) = {
-    let p = pts.filter(q => q.at(0) <= 80 and q.at(1) <= 17)
-    place(curve(stroke: (paint: color, thickness: 2.2pt, dash: dash), curve.move((x(p.at(0).at(0)), y(p.at(0).at(1)))), ..p.slice(1).map(q => curve.line((x(q.at(0)), y(q.at(1)))))))
-  }
-  #let name(s, c, color, body) = place(dx: x(s), dy: y(c), text(size: 14pt, weight: "semibold", fill: color, body))
+  #let (light, dark) = (rgb("#dba663"), rgb("#4a2900"))
+  #let curve-of(color, pts, dash: none) = place(curve(
+    stroke: (paint: color, thickness: 2.2pt, dash: dash),
+    curve.move((x(pts.at(0).at(0)), y(pts.at(0).at(1)))),
+    ..pts.slice(1).map(q => curve.line((x(q.at(0)), y(q.at(1))))),
+  ))
+  #let star = box(width: 12pt, height: 12pt, polygon(fill: ink, stroke: 0.8pt + paper, ..range(10).map(i => {
+    let r = if calc.even(i) { 6.5pt } else { 2.8pt }
+    (6pt + r * calc.sin(i * 36deg), 6pt - r * calc.cos(i * 36deg))
+  })))
+  #let star-at(s, c) = place(dx: x(s) - 6pt, dy: y(c) - 6pt, star)
+  #let sample(color, dash, body) = box(baseline: -3pt, line(length: 22pt, stroke: (paint: color, thickness: 2.2pt, dash: dash))) + h(5pt) + body
+  // Dotted for moves of 1-5 lines, solid for 6 or more.
+  #let pair(color, near, far) = { curve-of(color, near, dash: "dotted"); curve-of(color, far) }
+  #let sqrt-curves = pair(accent, ((2.71, 13.02), (2.76, 11.66), (2.95, 8.17), (3.23, 7.25), (3.35, 6.62), (3.9, 4.93), (4.31, 4.27), (4.59, 4.04), (4.97, 3.56), (5.13, 2.97), (5.46, 2.64), (5.82, 2.25), (6.79, 1.79), (7.85, 1.16), (10.35, 0.85), (22.04, 0.08)), ((1.53, 13.68), (1.56, 12.19), (1.69, 9.16), (1.82, 8.26), (1.96, 6.88), (2.34, 5.52), (2.87, 3.73), (3.08, 3.22), (3.33, 2.81), (3.71, 2.34), (4.15, 1.65), (4.95, 1.44), (5.6, 1.2), (6.86, 0.77), (9.74, 0.44), (22.79, 0.09)))
+  #let chart(title, key, curves) = stack(
+    spacing: 7pt,
+    text(size: 15pt, weight: "semibold", title),
+    text(size: 12pt, key),
+    pad(left: 52pt, top: 4pt, box(width: W, height: H + 38pt, {
+      place(dx: -54pt, box(height: H, align(horizon, rotate(-90deg, reflow: true, tick[extra cost of the answer]))))
+      for c in (0, 5, 10) {
+        place(dy: y(c), line(length: W, stroke: 0.7pt + rule-color))
+        place(dx: -36pt, dy: y(c) - 7pt, box(width: 30pt, align(right, tick[#c%])))
+      }
+      for s in (0, 5, 10, 15) { place(dx: x(s) - 20pt, dy: H + 5pt, box(width: 40pt, align(center, tick[#s%]))) }
+      place(dy: H + 22pt, box(width: W, align(center, tick[nodes explored, as % of the full search])))
+      place(box(width: W, height: H + 2pt, clip: true, curves))
+      star-at(4.31, 4.27)
+      star-at(2.87, 3.73)
+      place(dx: W - 122pt, block(fill: paper, inset: 4pt, text(size: 12pt, grid(
+        columns: (22pt, auto),
+        column-gutter: 5pt,
+        row-gutter: 7pt,
+        align: (center + horizon, left + horizon),
+        line(length: 22pt, stroke: (paint: ink, thickness: 2.2pt, dash: "dotted")), [1–5 lines away],
+        line(length: 22pt, stroke: 2.2pt + ink), [6+ lines away],
+        box(width: 12pt, height: 0.7em, place(center + horizon, dy: 0.5pt, star)), [what we use],
+      ))))
+    })),
+  )
+  - One key can cross any distance, so the estimate should flatten out
+  - A weaker estimate finds better answers, but only by exploring more nodes
+  #v(1fr)
   #grid(
-    columns: (1fr, W + 40pt),
-    column-gutter: 30pt,
-    align: horizon,
-    [
-      - One key can cross any distance, so the estimate should flatten out
-      - A weaker estimate finds better answers, but only by exploring more
-      - So we compare shapes at the same amount of work
-      #v(14pt)
-      #align(center, text(size: 22pt, $h = sqrt("lines") + 3/4 sqrt("columns")$))
-    ],
-    stack(
-      spacing: 8pt,
-      tick[extra cost of the first answer],
-      pad(left: 40pt, box(width: W, height: H + 40pt, {
-        for c in (0, 5, 10, 15) {
-          place(dy: y(c), line(length: W, stroke: 0.7pt + rule-color))
-          place(dx: -40pt, dy: y(c) - 7pt, box(width: 32pt, align(right, tick[#c%])))
-        }
-        for s in (3, 5, 10, 20, 40, 80) { place(dx: x(s) - 20pt, dy: H + 6pt, box(width: 40pt, align(center, tick[#s]))) }
-        place(dy: H + 24pt, box(width: W, align(center, tick[states explored per move (exhaustive search: 1,600)])))
-        curve-of(skipped, ((3.63, 16.03), (4.75, 13.45), (4.74, 11.41), (8.44, 8.97), (31.5, 6.52), (41.26, 2.91), (86.26, 1.15), (187.11, 0.47)))
-        curve-of(accent, ((2.65, 15.5), (2.81, 13.63), (3.26, 10.21), (5.06, 7.1), (10.91, 5.3), (12.22, 4.11), (20.26, 3.4), (33.8, 2.84)), dash: "dashed")
-        curve-of(tried, ((2.59, 12.45), (2.77, 10.55), (3.43, 7.41), (4.67, 4.53), (9.07, 2.31), (17.65, 1.09), (38.89, 0.53), (71.22, 0.33)))
-        curve-of(accent, ((2.66, 12.41), (2.9, 10.12), (4.02, 6.71), (6.3, 3.92), (10.4, 2.01), (18.46, 1.15), (37.0, 0.72), (65.64, 0.44)))
-        place(dx: x(6.30) - 6pt, dy: y(3.92) - 6pt, circle(radius: 6pt, fill: paper, stroke: 2.5pt + accent))
-        name(9.5, 9.8, skipped)[linear]
-        name(12.1, 5.45, accent)[√, plain columns]
-        name(2.75, 2.7, accent)[√, final]
-        name(3.15, 5.2, tried)[log₂]
-      })),
+    columns: (1fr, 1fr),
+    column-gutter: 20pt,
+    chart(
+      [Heuristic shape],
+      [#sample(skipped, none)[linear] #h(12pt) #sample(accent, none)[√] #h(12pt) #sample(tried, none)[log₂]],
+      {
+        pair(skipped, ((2.66, 17.02), (3.22, 11.53), (3.49, 10.48), (4.37, 8.57), (5.48, 7.56), (6.43, 7.01), (7.29, 6.17), (8.73, 5.18), (9.95, 4.71), (11.47, 4.2), (12.88, 2.91), (13.82, 2.75), (15.88, 2.22), (17.68, 1.81)), ((1.55, 14.81), (1.67, 12.85), (1.84, 10.84), (2.15, 8.37), (2.64, 6.09), (3.82, 4.09), (4.65, 3.49), (6.53, 2.71), (8.04, 2.34), (10.71, 2.08), (13.02, 1.53), (15.31, 1.28), (20.12, 0.99), (24.75, 0.69)))
+        pair(tried, ((2.64, 12.83), (2.71, 12.22), (2.82, 9.21), (3, 8.43), (3.16, 6.52), (3.36, 5.36), (3.88, 3.65), (4.27, 3.21), (4.45, 2.83), (4.83, 2.52), (5.24, 1.37), (5.5, 0.98), (6.11, 0.82), (8.19, 0.55), (11.12, 0.08), (23.96, 0.02)), ((1.49, 14.12), (1.54, 12.43), (1.6, 10.71), (1.65, 10.23), (1.76, 8.6), (1.89, 7.16), (2.17, 5.56), (2.75, 4.28), (2.93, 3.74), (3.15, 2.88), (3.44, 2.46), (3.73, 1.94), (4.49, 1.3), (6.25, 0.7), (8.54, 0.39), (22.03, 0.03)))
+        sqrt-curves
+      },
+    ),
+    chart(
+      [Column weight, with √],
+      [#sample(light, none)[1/2] #h(12pt) #sample(accent, none)[3/4] #h(12pt) #sample(dark, none)[1]],
+      {
+        pair(light, ((2.8, 10.53), (2.93, 9.18), (3.32, 5), (3.57, 4.45), (3.78, 4.03), (4.48, 2.91), (5.26, 2.13), (5.57, 1.94), (5.95, 1.35), (6.37, 1.08), (6.86, 0.92), (7.38, 0.91), (8.71, 0.69), (10.84, 0.43), (14.87, 0.13), (30.99, 0.02)), ((1.55, 13.5), (1.62, 11.6), (1.79, 8.42), (1.89, 7.57), (2.08, 5.77), (2.51, 4.44), (3.13, 2.72), (3.4, 2.54), (3.71, 2.07), (4.3, 1.64), (4.81, 1.17), (5.85, 0.94), (6.67, 0.83), (8.54, 0.44), (12.27, 0.26), (27.36, 0)))
+        pair(dark, ((2.69, 14.28), (2.73, 13.39), (2.93, 9.79), (3.02, 9.23), (3.09, 8.79), (3.53, 7.61), (4.13, 6.5), (4.41, 6.28), (4.53, 5.61), (4.65, 4.92), (4.9, 4.33), (5.02, 4.18), (6.01, 3.16), (6.63, 2.37), (8.53, 1.5), (16.69, 0.31)), ((1.53, 13.91), (1.55, 12.44), (1.68, 9.71), (1.75, 9.1), (1.89, 7.39), (2.24, 6.18), (2.77, 4.42), (2.96, 4.09), (3.16, 3.59), (3.46, 3.12), (3.73, 2.4), (4.5, 2.09), (5.08, 1.67), (6.02, 1.17), (8.13, 0.69), (19.72, 0.13)))
+        sqrt-curves
+      },
     ),
   )
-  #v(1.3fr)
+  #v(-12pt)
+  #align(center, text(size: 14pt, fill: soft)[Each curve is one heuristic at different weights: A\* ranks nodes by effort so far + #text(fill: ink)[w] × h])
+  #v(1fr)
+  - We choose $h = sqrt("lines") + 3/4 sqrt("cols")$ as a good balance of nodes explored and solution quality
+  #v(1fr)
 ]
 
 // Costs are the search's own with uniform key costs; the estimate is sqrt(lines) + 3/4 sqrt(columns).
@@ -1104,7 +1138,7 @@
   #v(1.3fr)
 ]
 
-// Every start's answer from TransformOptimizer with uniform key costs: 21 states for all four.
+// Every start's answer from TransformOptimizer with uniform key costs: 21 nodes for all four.
 // "No moving" leaves out the h/j/k/l steps that bring the cursor back from protected text.
 #slide([Edit Search])[
   - The partition already kept the text worth keeping, so the rest must all go

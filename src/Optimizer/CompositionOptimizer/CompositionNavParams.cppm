@@ -8,7 +8,9 @@ export {
 
 inline NavOptimizerParams navParamsForCompositionMotion(
     const CompositionOptimizerParams& params) {
+  // The 0.9 default was tuned on moves alone, not on those between edits.
   return NavOptimizerParams{}
+      .withDistanceWeight(1.0)
       .withMinCountRepeat(params.minPrefixCount)
       .withMaxCountRepeat(params.maxPrefixCount)
       .withFMotionThreshold(params.fMotionThreshold)

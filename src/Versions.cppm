@@ -16,7 +16,7 @@ inline constexpr int ROLLUP_FORMAT = 2;
 // Bump when a session log record changes meaning; a newer log is an error.
 inline constexpr int SESSION_LOG_FORMAT = 2;
 // Bump the revision when scoring changes. Bit 30 separates legacy-profile history.
-inline constexpr int SCORING_VERSION = 18 | (VIMF_LEGACY_VIM << 30);
+inline constexpr int SCORING_VERSION = 19 | (VIMF_LEGACY_VIM << 30);
 
 // Recorded signatures of what each version above guards.
 inline constexpr std::string_view JOURNAL_SCHEMA = "961fed64b949312f";

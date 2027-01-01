@@ -4,9 +4,13 @@ Items are ordered by priority. Revisit a decision when its threshold is reached,
 
 ## 1. Stop blocking the Neovim main thread
 
-Keep work on the main thread below 0.2 s. Explore recommendations still search there. Lower `vim.g.vimficiency_explore_slow_ms` and measure Explore recommendations after accept, undo, redo and restore. If they block, evaluate a deadline or show the previous recommendations while a worker runs. Profile capture and history marks on large buffers too. [Explore state](../../lua/vimficiency/explore/state.lua)
+Keep work on the main thread below 0.2 s. Capture and history marks are unmeasured on large buffers. Completion means no FFI call reachable from a keymap, autocmd or timer runs a search or joins a worker on the main thread, except Explore's refresh.
 
-Do this next. Completion means no FFI call reachable from a keymap, autocmd or timer runs a search or joins a worker on the main thread. Diff calculation and individual Transform precomputes can still overrun a worker deadline between cancellation checks. [Search control tests](../../tests/Unit/CompositionOptimizer/SearchControlTest.cpp)
+Explore's refresh may search on the main thread but must stay under 100 ms. Its suggestions are what the user is waiting for, and a background search would briefly show those of the previous position. Explore warns when a refresh reaches the limit. [Explore state](../../lua/vimficiency/explore/state.lua) · [Warning](../../lua/vimficiency/explore/timing.lua)
+
+On 2026-12-31, 4,996 refreshes over 322 saved sessions took 1 ms at the median. The slowest took about 50 ms when rerun alone. Typing in Insert mode runs no search.
+
+Diff calculation and individual Transform precomputes can still overrun a worker deadline between cancellation checks. [Search control tests](../../tests/Unit/CompositionOptimizer/SearchControlTest.cpp)
 
 ## 2. Replace optimizer parameter X-macros with C++26 reflection
 

@@ -4,6 +4,51 @@ Vimficiency TODO and open topics, highest priority first.
 when done. Counts come from 3,296 recorded edits on QWERTY (2026-12-31).
 
 
+== To review: the speed and freeze work in 4c844efe (2026-12-31)
+
+Delete this section once read. View with: git show 4c844efe -- <file>
+
+What it does: Finish, Recall and Watch search in the background, and the
+optimizer does less copying. Answers, costs and states explored are identical on
+the 4,000 vimfy_quality problems. Edits: about 27% fewer instructions, 81% fewer
+allocations. The CI, CMake and bench-local-run.sh changes in the same commit are
+separate work.
+
+Background search. Read first: it changes what users see.
+- session/init.lua, finish_active: starts the search and returns; the session is
+  stored and announced when the result arrives.
+- session/store.lua, begin_finish: stops capturing at once, so keys typed during
+  the search are not recorded. Removing the session cancels the search.
+- session/compute.lua: the blocking version is gone.
+- tests/lua/session/finish.lua shows each case: slow, cancelled, failed, recall,
+  watch.
+
+Optimizer speed, most worth reading first:
+- SearchFrontier.cppm, TransformTransitionDispatcher.cppm: a state's key and cost
+  are checked before the state is built. Most are rejected, so most copies go.
+- TransformTransitionDispatcher.cppm, TrialEdits: trial edits reuse two buffers.
+- MyersDiff.cpp, Trace: each round saves only the band the traceback reads.
+- PlannerCosts.cppm, SpanCommands: delete commands are priced once per block and
+  reused for every goal column.
+- SealMatchedRuns.cpp: tries the seal test with a free move before pricing it.
+- Lines.cppm, hashLines: hashes 8 bytes at a time, not 1.
+
+Where a mistake would hide:
+- popBest moves out of priority_queue::top() through a const_cast. Safe only while
+  the ordering reads nothing that a move empties, such as a string.
+- After admit() returns true the caller must push the state, or the count of
+  pending states for that start is wrong.
+- hashLines stands in for the text, as before, so a collision would merge two
+  different buffers.
+
+Choices made without asking; say if you disagree:
+- Quitting Neovim during a search loses that result.
+- A recall being finished survives an unreplayable command in its buffer.
+- analyze_ms is now the search alone. For suggestions it used to include the wait
+  for a poll, so new values run slightly lower.
+- The blocking FFI call vf_analyze stays, but only tests use it now.
+
+
 == P1. Users get no answer, or wait for it
 
 1. Edits with no answer at all. 18 recorded edits get nothing even without the
@@ -20,8 +65,8 @@ when done. Counts come from 3,296 recorded edits on QWERTY (2026-12-31).
      huge edits.
    - Tightening the seal gate needs a dominance proof.
 
-3. Measure Explore's refresh. Why: it still searches on the main thread, so a
-   slow one freezes Neovim. [arch: Stop blocking the Neovim main thread]
+3. Profile capture and history marks on large buffers. Why: the one main-thread
+   cost not yet measured. [arch: Stop blocking the Neovim main thread]
 
 
 == P2. Better answers, and safety
@@ -52,8 +97,8 @@ when done. Counts come from 3,296 recorded edits on QWERTY (2026-12-31).
 10. Edit replay turns 2r<CR> into newline bytes inside one line. Also decide where
     this reference belongs, now that Explore uses Neovim snapshots.
 11. Legacy build: <C-d> on the last line and <C-u> on the first should fail, not
-    move. NavOptimizer_ManualTest.
-    UnicodeHorizontalResultsReplayAtTheGoalByteColumn fails because of it.
+    move. Its Lua run also fails the real-split replay test in ffi_analyze.lua:
+    the legacy model has startofline on, the Neovim replaying it has it off.
 12. Share Transform search states across starts. [arch: Share Transform states]
 13. Replace composition's up-to-8 nav searches per pop with one range search.
 14. Decide whether MyersDiff stays selectable (diffAlgorithm = 1). Sealing needs
