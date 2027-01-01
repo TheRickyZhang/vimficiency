@@ -266,6 +266,7 @@ test("ffi.analyze: the physical key cost bounds mapped sequences", function()
   local lines = { "abcdefghijklmnopqrstuvwxyz" }
   local results, user_cost = ffi_lib.analyze(request(lines, lines, {
     end_col = 12, user_seq = string.rep("l", 12), user_typed = "a",
+    optimizer_overrides = "nav:exploreFactor=2",
   }), 20)
   assert_true(#results > 0)
   for _, result in ipairs(results) do assert_true(result.cost <= 2 * user_cost) end

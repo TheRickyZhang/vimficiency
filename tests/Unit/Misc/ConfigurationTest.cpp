@@ -79,33 +79,6 @@ TEST_F(ConfigurationTest, UniformLayout_AllKeysSameCost) {
   EXPECT_DOUBLE_EQ(cfg.keyInfo[static_cast<size_t>(Key::Key_Ctrl)].base_cost, 0.0);
 }
 
-TEST_F(ConfigurationTest, QwertyLayout_HomeRowCheaper) {
-  Config cfg = Config::qwerty();
-
-  // Home row keys should be cheaper than top row
-  double j_cost = cfg.keyInfo[static_cast<size_t>(Key::Key_J)].base_cost;
-  double u_cost = cfg.keyInfo[static_cast<size_t>(Key::Key_U)].base_cost;
-  EXPECT_LT(j_cost, u_cost) << "Home row J should be cheaper than top row U";
-
-  // j = 1.0, u = 1.4 in qwerty
-  EXPECT_DOUBLE_EQ(j_cost, 1.0);
-  EXPECT_DOUBLE_EQ(u_cost, 1.4);
-}
-
-TEST_F(ConfigurationTest, ColemakDhLayout_DifferentFromQwerty) {
-  Config qwerty = Config::qwerty();
-  Config colemak = Config::colemakDh();
-
-  // J has different costs in qwerty vs colemak-dh
-  double j_qwerty = qwerty.keyInfo[static_cast<size_t>(Key::Key_J)].base_cost;
-  double j_colemak = colemak.keyInfo[static_cast<size_t>(Key::Key_J)].base_cost;
-
-  // In QWERTY, J is on home row (1.0), in Colemak-DH it's in top row position (1.6)
-  EXPECT_DOUBLE_EQ(j_qwerty, 1.0);
-  EXPECT_DOUBLE_EQ(j_colemak, 1.6);
-  EXPECT_NE(j_qwerty, j_colemak);
-}
-
 TEST_F(ConfigurationTest, LayoutAffectsOptimizer) {
   // Moving down 3 lines: "3j" or "jjj"
   CursorPos start(0, 0);

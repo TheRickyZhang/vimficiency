@@ -24,7 +24,7 @@ TEST_F(NavOptimizer_ManualTest, CheaperCompletionCanUseAMoreExpensiveFirstMotion
     EXPECT_EQ(replay.lines, lines);
     EXPECT_EQ(Pos(replay.row, replay.col), goal.pos());
   }
-  auto params = NavOptimizerParams::dijkstra(2).withMaxResultsPerEndPos(2);
+  auto params = NavOptimizerParams::dijkstra(2).withMaxResultsPerEndPos(2).withExploreFactor(2);
   const auto results = NavOptimizer(config).optimize(lines, {0, 0}, goal, params, "wl").getResults();
   ASSERT_EQ(results.size(), 2u);
   EXPECT_EQ(results[0].getSequence().str(), "wl");

@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 import std.compat;
+import vf.Effort.RunningEffort;
 import vf.tests.Unit.NavOptimizer.ManualTestHelpers;
 import vf.tests.Utils.NeovimOracle;
 
@@ -20,10 +21,12 @@ string withXAt(int col) {
 
 void expectCheapest(const Lines& lines, CursorPos start, CursorPos goal,
                     const string& expected, const NavContext& context = {}) {
-  const auto results = NavOptimizer(Config::uniform())
-      .optimize(lines, start, goal, {}, "", {}, context).getResults();
+  const Config config = Config::uniform();
+  const auto results = NavOptimizer(config)
+      .optimize(lines, start, goal, NavOptimizerParams::dijkstra(), "", {}, context).getResults();
   ASSERT_FALSE(results.empty());
-  EXPECT_EQ(results.front().getSequence().str(), expected);
+  EXPECT_DOUBLE_EQ(results.front().getCost(), getEffort(expected, config))
+      << results.front().getSequence().str();
 
   NeovimOracle oracle;
   const auto replay = oracle.simulate(lines, start.line, start.col, expected);

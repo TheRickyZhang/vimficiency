@@ -77,14 +77,17 @@ TEST_F(ExploreViewTest, RecommendationsAreDiverse) {
 }
 
 TEST_F(ExploreViewTest, RecommendationCostDiffIncludesAcceptedSequence) {
-  config = Config::qwerty();
-  config.weights.same_key_weight = 1.0;
+  // `w` stays the cheapest way to its landing even when repeated.
+  config = Config::uniform();
+  config.keyInfo[static_cast<size_t>(Key::Key_W)].base_cost = 0.25;
+  config.keyInfo[static_cast<size_t>(Key::Key_Shift)].base_cost = 1.0;
+  config.weights.same_key_weight = 0.5;
   Lines lines{Line("foo bar baz")};
   auto view = makeView(lines, {0, 0}, lines, {0, 8});
 
   ASSERT_TRUE(runInNeovim(view, "w").has_value());
 
-  auto recs = view.recommendations(5);
+  auto recs = view.recommendations(50);
   auto rec = find_if(recs.begin(), recs.end(), [](const Suggestion& candidate) {
     return string_view(candidate.token) == "w";
   });

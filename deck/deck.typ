@@ -762,8 +762,8 @@
     grid.cell(inset: (top: 18pt), table-of(
       (1.2fr, 1fr, 1fr),
       head[move], head[Dijkstra], head[A\*, first answer],
-      [#raw("T") on line 1 \ to #raw("m") on line 5], [#nodes[915] \ #raw("b4j") #h(4pt) 4.03], [#nodes[4] \ #raw("b4j") #h(4pt) 4.03],
-      [#raw("f") on line 2 \ to #raw("m") on line 6], [#nodes[1,203] \ #raw("5jB") #h(4pt) 4.28], [#nodes[26] \ #raw("jWjjj") #h(4pt) 5.00],
+      [#raw("T") on line 1 \ to #raw("m") on line 5], [#nodes[915] \ #raw("b4j") #h(4pt) 4.03], [#nodes[12] \ #raw("b4j") #h(4pt) 4.03],
+      [#raw("f") on line 2 \ to #raw("m") on line 6], [#nodes[1,203] \ #raw("5jB") #h(4pt) 4.28], [#nodes[111] \ #raw("jWjjj") #h(4pt) 5.00],
     )),
   )
   #v(1.3fr)
@@ -879,30 +879,31 @@
   #let target = 26
   #let size = 29pt
   #let regular = context {
+    let size = 22pt
     let char = measure(text(size: size, raw("m"))).width
     let x(c) = pad-x + (c + 0.5) * char
     // Rows 0 to 2 of the program, the fold, then its last row.
-    let y(r) = (7pt, 61pt, 115pt, 144pt, 173pt).at(r)
-    let code(body, fill: paper) = box(height: 28pt, align(horizon, text(size: size, fill: fill, raw(body))))
-    box(width: 100%, height: y(4) + 35pt, fill: panel, radius: 6pt, {
-      for (r, c) in ((0, 0), (0, 19), (1, 0), (1, 22), (1, 34), (2, 15), (4, 0)) { mark-cell(pad-x + c * char, y(r), char, 28pt, tried) }
-      mark-cell(pad-x + 19 * char, y(1), char, 28pt, paper)
+    let y(r) = (6pt, 47pt, 88pt, 110pt, 132pt).at(r)
+    let code(body, fill: paper) = box(height: 22pt, align(horizon, text(size: size, fill: fill, raw(body))))
+    box(width: 100%, height: y(4) + 28pt, fill: panel, radius: 6pt, {
+      for (r, c) in ((0, 0), (0, 19), (1, 0), (1, 22), (1, 34), (2, 15), (4, 0)) { mark-cell(pad-x + c * char, y(r), char, 22pt, tried) }
+      mark-cell(pad-x + 19 * char, y(1), char, 22pt, paper)
       for (r, line) in search-program.slice(0, 3).enumerate() { place(dx: pad-x, dy: y(r), code(line)) }
       place(dx: pad-x + 2 * char, dy: y(3), code("⋮", fill: light-grey))
       place(dx: pad-x, dy: y(4), code(search-program.last()))
       place(dx: pad-x + 19 * char, dy: y(1), code("l", fill: ink))
-      let (up, down) = (y(1) - 1pt, y(1) + 29pt)
-      let (above, below) = (y(0) + 29pt, y(2) - 1pt)
-      let hop(from, ctrl, to, label, key) = { jump(from, ctrl, to, light-blue); label-at(..label, light-blue, key, size: 15pt) }
-      hop((x(19), up), (x(19), up - 5pt), (x(19), above), (x(18.3), up - 16pt), "k")
+      let (up, down) = (y(1) - 1pt, y(1) + 23pt)
+      let (above, below) = (y(0) + 23pt, y(2) - 1pt)
+      let hop(from, ctrl, to, label, key) = { jump(from, ctrl, to, light-blue); label-at(..label, light-blue, key, size: 13pt) }
+      hop((x(19), up), (x(19), up - 5pt), (x(19), above), (x(18.3), up - 9pt), "k")
       hop((x(19) + 4pt, up), (x(20.7), up - 30pt), (x(22), up), (x(20.7), up - 15pt), "W")
-      hop((x(19) - 6pt, up), (x(10), up - 16pt), (x(0) + 3pt, above), (x(9.7), up - 14pt), "{")
-      hop((x(19) - 6pt, down), (x(9.5), down + 24pt), (x(0), down), (x(9.5), down + 12pt), "0")
-      hop((x(19) + 4pt, down), (x(26.5), down + 24pt), (x(34), down), (x(26.5), down + 12pt), "$")
-      hop((x(19), down), (x(17.5), down + 9pt), (x(15) + 3pt, below), (x(18.3), down + 13pt), "j")
-      let end = y(4) + 14pt
+      hop((x(19) - 6pt, up), (x(10), up - 16pt), (x(0) + 3pt, above), (x(9.7), up - 12pt), "{")
+      hop((x(19) - 6pt, down), (x(9.5), down + 20pt), (x(0), down), (x(9.5), down + 10pt), "0")
+      hop((x(19) + 4pt, down), (x(26.5), down + 20pt), (x(34), down), (x(26.5), down + 10pt), "$")
+      hop((x(19), down), (x(17.5), down + 9pt), (x(15) + 3pt, below), (x(18.3), down + 11pt), "j")
+      let end = y(4) + 11pt
       jump((x(19) + 2pt, down), start: (x(20), end), (x(13), end), (x(0.5) + 2pt, end), light-blue)
-      label-at(x(14.8), end - 12pt, light-blue, "}", size: 15pt)
+      label-at(x(14.8), end - 7pt, light-blue, "}", size: 13pt)
     })
   }
   // cells holds the highlighted columns; arrows draws the jumps, given each column's center.
@@ -918,26 +919,39 @@
       arrows(x)
     })
   }
-  #let kind(name, body) = stack(spacing: 9pt, text(size: 18pt, weight: "semibold", fill: accent, name), text(size: 17pt, body))
+  #let kind(name, body) = stack(spacing: 8pt, text(size: 18pt, weight: "semibold", fill: accent, name), text(size: 15pt, body))
   #grid(
     columns: (1fr, 490pt),
     column-gutter: 24pt,
     row-gutter: 9pt,
     align: horizon,
-    kind[Regular][Press it once and see where it lands],
+    kind[Regular][
+      - Directly compute the new position
+      - Push it to the priority queue
+    ],
     regular,
-    kind[f and ;][Aim within 3 columns, then count earlier matches],
-    strip((6, 11), 38pt, 6pt, x => {
-      let y = 37pt
+    // One cell beside both strips, so the longer text grows up into the row above instead of stretching them.
+    grid.cell(rowspan: 2, place(bottom, stack(
+      spacing: 15pt,
+      kind[f/F and ;][
+        - From any line, aim within 3 columns of the target's column
+        - Rescan the line to get the semicolon count
+      ],
+      kind[Counted][
+        - Find the closest counts to the left and right of the target using the buffer index
+        - Covers #text(size: 17pt, raw("w b e ge W B E gE { }"))
+      ],
+    ))),
+    strip((6, 11), 47pt, 14pt, x => {
+      let y = 46pt
       for (a, b, key, color) in ((0, 6, "fr", light-blue), (6, 11, ";", light-blue), (11, target, ";", light-accent)) {
         jump((x(a) + 2pt, y), ((x(a) + x(b)) / 2, y - 40pt), (x(b) - 2pt, y), color)
         label-at((x(a) + x(b)) / 2, y - 21pt, color, key)
       }
     }),
-    kind[Counted][Search directly for counts that land closest to the target],
-    strip((24, 27), 44pt, 8pt, x => {
-      for c in (2, 17, 20) { mark-cell(x(c) - 6pt, 69pt, 12pt, 2pt, tried) }
-      let y = 43pt
+    strip((24, 27), 53pt, 16pt, x => {
+      for c in (2, 17, 20) { mark-cell(x(c) - 6pt, 78pt, 12pt, 2pt, tried) }
+      let y = 52pt
       for (c, shift, bend, key) in ((24, 3pt, 18pt, "4E"), (27, -3pt, 43pt, "5E")) {
         jump((x(0) + shift, y), start: (x(0) + shift, y - bend), (x(c), y - bend), (x(c), y), light-blue)
         label-at(x(c / 2), y - bend * 0.75, light-blue, key, size: 15pt)
@@ -945,72 +959,13 @@
     }),
   )
   #v(1fr)
-  #pagebreak()
-  #text(size: 22pt, weight: "semibold", fill: accent)[f and ;]
-  - Aim f within 3 columns of the target, even from another line
-  - Neighbors can be rarer: #raw("f,w") gets to the int before r in 3 keys, but #raw("fi;;") takes 4
-  - From another line, j or k carries the column over: #raw("fxj")
-  // QWERTY costs on 6,020 recorded moves: single f 20+ columns away took 11.6 to 14.0 nodes, 0.7% cheaper.
-  - Far jumps to rare characters help a little too, but explore 20% more nodes
-]
-
-// Landings are NavExplorer's regular motions with and without pruning.
-#slide([Directional Pruning])[
-  #v(1fr)
-  #let row = 24pt
-  #let code(body, fill: paper) = text(size: 15.5pt, fill: fill, raw(body))
-  // (row, column, color) of every marked cell, then the keys that land on each row.
-  #let cells = (
-    ((0, 0), skipped), ((0, 4), skipped), ((1, 0), skipped), ((1, 2), skipped), ((1, 3), skipped),
-    ((1, 5), tried), ((1, 13), tried), ((1, 14), tried), ((1, 17), tried), ((1, 19), tried), ((1, 34), tried),
-    ((2, 4), tried), ((11, 0), tried),
-    ((5, 10), accent),
-  )
-  #let keys = (
-    ((), ("k", "gg", "<C-u>", "{", "(")),
-    (("l", "e", "w", "E", "W", "$"), ("h", "ge", "b", "0")),
-    (("j",), ()), ((), ()), ((), ()),
-    ((), ()), ((), ()), ((), ()), ((), ()), ((), ()), ((), ()),
-    (("}", ")", "G", "<C-d>"), ()),
-  )
-  #let swatch(color, body) = box(baseline: 1pt, rect(width: 11pt, height: 11pt, radius: 2pt, fill: color)) + h(5pt) + body
-  #grid(
-    columns: (1fr, 490pt),
-    column-gutter: 24pt,
-    align: horizon,
-    [
-      - Only try motions that head toward the target
-      - Even without a heuristic, that saves about 45% of the nodes
-    ],
-    stack(
-      spacing: 10pt,
-      context {
-        let char = measure(code("m")).width
-        box(width: 100%, height: row * search-program.len() + 16pt, fill: panel, radius: 6pt, {
-          for ((r, c), color) in cells {
-            place(dx: 12pt + c * char, dy: 8pt + r * row + 2pt, rect(width: char, height: row - 4pt, radius: 2pt, fill: color))
-          }
-          place(dx: 12pt + 4 * char, dy: 8pt + row + 2pt, rect(width: char, height: row - 4pt, radius: 2pt, fill: paper))
-          for (r, line) in search-program.enumerate() {
-            place(dx: 12pt, dy: 8pt + r * row, box(height: row, align(horizon, code(line))))
-            let (on, off) = keys.at(r)
-            let shown = on.map(k => code(k, fill: rgb("#8fb6dc"))) + off.map(k => code(k, fill: rgb("#9aa1a9")))
-            place(dx: 12pt + 36.5 * char, dy: 8pt + r * row, box(height: row, align(horizon, shown.join(h(6pt)))))
-          }
-          place(dx: 12pt + 4 * char, dy: 8pt + row, box(height: row, align(horizon, code("f", fill: ink))))
-        })
-      },
-      text(size: 14pt, fill: soft, [#box(baseline: 1pt, rect(width: 11pt, height: 11pt, radius: 2pt, fill: white, stroke: 1pt + soft)) #h(1pt) cursor #h(14pt) #swatch(accent)[target] #h(14pt) #swatch(tried)[tried] #h(14pt) #swatch(skipped)[skipped]]),
-    ),
-  )
-  #v(1.3fr)
 ]
 
 // 1,640 recorded journal moves to another line, uniform key costs, first answer. Work is the geometric
 // mean of nodes explored over the nodes of the same move's search at weight 0, pruned alike. Each point
-// along a curve is one distanceWeight (0.3 to 2; linear 0.1 to 1.4); the stars are the default.
+// along a curve is one distanceWeight (0.35 to 3; linear 0.1 to 2); the stars are the default.
 #slide([Choosing a Heuristic])[
-  #show list: set text(size: 17.5pt)
+  #show list: set text(size: 17pt)
   #v(1fr)
   #let (W, H) = (308pt, 168pt)
   #let (max-nodes, max-cost) = (15, 13)
@@ -1031,7 +986,7 @@
   #let sample(color, dash, body) = box(baseline: -3pt, line(length: 22pt, stroke: (paint: color, thickness: 2.2pt, dash: dash))) + h(5pt) + body
   // Dotted for moves of 1-5 lines, solid for 6 or more.
   #let pair(color, near, far) = { curve-of(color, near, dash: "dotted"); curve-of(color, far) }
-  #let sqrt-curves = pair(accent, ((2.71, 13.02), (2.76, 11.66), (2.95, 8.17), (3.23, 7.25), (3.35, 6.62), (3.9, 4.93), (4.31, 4.27), (4.59, 4.04), (4.97, 3.56), (5.13, 2.97), (5.46, 2.64), (5.82, 2.25), (6.79, 1.79), (7.85, 1.16), (10.35, 0.85), (22.04, 0.08)), ((1.53, 13.68), (1.56, 12.19), (1.69, 9.16), (1.82, 8.26), (1.96, 6.88), (2.34, 5.52), (2.87, 3.73), (3.08, 3.22), (3.33, 2.81), (3.71, 2.34), (4.15, 1.65), (4.95, 1.44), (5.6, 1.2), (6.86, 0.77), (9.74, 0.44), (22.79, 0.09)))
+  #let sqrt-curves = pair(accent, ((2.58, 15.94), (2.8, 10.53), (2.93, 9.18), (3.32, 5), (3.57, 4.45), (3.78, 4.03), (4.48, 2.91), (5.26, 2.13), (5.57, 1.94), (5.95, 1.35), (6.37, 1.08), (6.86, 0.92), (7.38, 0.91), (8.71, 0.69), (10.84, 0.43), (14.87, 0.13), (25.28, 0.04)), ((1.47, 18.24), (1.55, 13.5), (1.62, 11.6), (1.79, 8.42), (1.89, 7.57), (2.08, 5.77), (2.51, 4.44), (3.13, 2.72), (3.4, 2.54), (3.71, 2.07), (4.3, 1.64), (4.81, 1.17), (5.85, 0.94), (6.67, 0.83), (8.54, 0.44), (12.27, 0.26), (22.15, 0.06)))
   #let chart(title, key, curves) = stack(
     spacing: 7pt,
     text(size: 15pt, weight: "semibold", title),
@@ -1045,8 +1000,8 @@
       for s in (0, 5, 10, 15) { place(dx: x(s) - 20pt, dy: H + 5pt, box(width: 40pt, align(center, tick[#s%]))) }
       place(dy: H + 22pt, box(width: W, align(center, tick[nodes explored, as % of the full search])))
       place(box(width: W, height: H + 2pt, clip: true, curves))
-      star-at(4.31, 4.27)
-      star-at(2.87, 3.73)
+      star-at(5.95, 1.35)
+      star-at(3.71, 2.07)
       place(dx: W - 122pt, block(fill: paper, inset: 4pt, text(size: 12pt, grid(
         columns: (22pt, auto),
         column-gutter: 5pt,
@@ -1068,17 +1023,17 @@
       [Heuristic shape],
       [#sample(skipped, none)[linear] #h(12pt) #sample(accent, none)[√] #h(12pt) #sample(tried, none)[log₂]],
       {
-        pair(skipped, ((2.66, 17.02), (3.22, 11.53), (3.49, 10.48), (4.37, 8.57), (5.48, 7.56), (6.43, 7.01), (7.29, 6.17), (8.73, 5.18), (9.95, 4.71), (11.47, 4.2), (12.88, 2.91), (13.82, 2.75), (15.88, 2.22), (17.68, 1.81)), ((1.55, 14.81), (1.67, 12.85), (1.84, 10.84), (2.15, 8.37), (2.64, 6.09), (3.82, 4.09), (4.65, 3.49), (6.53, 2.71), (8.04, 2.34), (10.71, 2.08), (13.02, 1.53), (15.31, 1.28), (20.12, 0.99), (24.75, 0.69)))
-        pair(tried, ((2.64, 12.83), (2.71, 12.22), (2.82, 9.21), (3, 8.43), (3.16, 6.52), (3.36, 5.36), (3.88, 3.65), (4.27, 3.21), (4.45, 2.83), (4.83, 2.52), (5.24, 1.37), (5.5, 0.98), (6.11, 0.82), (8.19, 0.55), (11.12, 0.08), (23.96, 0.02)), ((1.49, 14.12), (1.54, 12.43), (1.6, 10.71), (1.65, 10.23), (1.76, 8.6), (1.89, 7.16), (2.17, 5.56), (2.75, 4.28), (2.93, 3.74), (3.15, 2.88), (3.44, 2.46), (3.73, 1.94), (4.49, 1.3), (6.25, 0.7), (8.54, 0.39), (22.03, 0.03)))
+        pair(skipped, ((2.74, 15.86), (2.82, 14.62), (3.35, 10.27), (3.78, 8.66), (4.8, 7.11), (5.99, 6.12), (7.25, 4.92), (8.1, 4.42), (10.42, 3.74), (11.65, 2.79), (13.11, 2.51), (14.85, 2.06), (16.55, 1.81), (19.07, 1.34), (21.21, 1.11)), ((1.52, 16.4), (1.59, 14.13), (1.7, 12.29), (1.89, 10.21), (2.25, 7.75), (2.73, 5.2), (4.02, 3.42), (5.13, 2.87), (7.32, 2.06), (9.11, 1.85), (12.41, 1.57), (14.99, 1.2), (17.95, 0.95), (23.35, 0.58), (29.12, 0.42)))
+        pair(tried, ((2.54, 15.36), (2.75, 10.36), (2.87, 9.2), (3.09, 5.88), (3.24, 5.04), (3.61, 3.04), (3.95, 2.17), (4.88, 1.51), (5.57, 1.07), (5.98, 0.89), (6.61, 0.67), (7.26, 0.26), (7.96, 0.22), (8.89, 0.09), (12.16, 0.07), (15.91, 0.02), (27.28, 0.02)), ((1.46, 18.96), (1.52, 14.13), (1.59, 12), (1.67, 10.19), (1.71, 9.65), (1.86, 7.69), (2.02, 6.03), (2.36, 4.63), (3.01, 3.49), (3.27, 2.8), (3.54, 2.21), (3.93, 1.9), (4.5, 1.54), (5.26, 0.81), (7.66, 0.42), (10.64, 0.25), (20.87, 0.03)))
         sqrt-curves
       },
     ),
     chart(
       [Column weight, with √],
-      [#sample(light, none)[1/2] #h(12pt) #sample(accent, none)[3/4] #h(12pt) #sample(dark, none)[1]],
+      [#sample(light, none)[1/4] #h(12pt) #sample(accent, none)[1/2] #h(12pt) #sample(dark, none)[3/4]],
       {
-        pair(light, ((2.8, 10.53), (2.93, 9.18), (3.32, 5), (3.57, 4.45), (3.78, 4.03), (4.48, 2.91), (5.26, 2.13), (5.57, 1.94), (5.95, 1.35), (6.37, 1.08), (6.86, 0.92), (7.38, 0.91), (8.71, 0.69), (10.84, 0.43), (14.87, 0.13), (30.99, 0.02)), ((1.55, 13.5), (1.62, 11.6), (1.79, 8.42), (1.89, 7.57), (2.08, 5.77), (2.51, 4.44), (3.13, 2.72), (3.4, 2.54), (3.71, 2.07), (4.3, 1.64), (4.81, 1.17), (5.85, 0.94), (6.67, 0.83), (8.54, 0.44), (12.27, 0.26), (27.36, 0)))
-        pair(dark, ((2.69, 14.28), (2.73, 13.39), (2.93, 9.79), (3.02, 9.23), (3.09, 8.79), (3.53, 7.61), (4.13, 6.5), (4.41, 6.28), (4.53, 5.61), (4.65, 4.92), (4.9, 4.33), (5.02, 4.18), (6.01, 3.16), (6.63, 2.37), (8.53, 1.5), (16.69, 0.31)), ((1.53, 13.91), (1.55, 12.44), (1.68, 9.71), (1.75, 9.1), (1.89, 7.39), (2.24, 6.18), (2.77, 4.42), (2.96, 4.09), (3.16, 3.59), (3.46, 3.12), (3.73, 2.4), (4.5, 2.09), (5.08, 1.67), (6.02, 1.17), (8.13, 0.69), (19.72, 0.13)))
+        pair(light, ((2.76, 13.16), (2.96, 11.46), (3.37, 7.48), (3.75, 5.64), (4.3, 3.67), (4.77, 2.03), (5.19, 1.61), (5.79, 1.31), (6.98, 0.64), (8.37, 0.48), (9.96, 0.14), (11.92, 0.09), (15.17, 0.06), (18.7, 0.04), (24.61, 0.02)), ((1.5, 17.94), (1.56, 14.59), (1.68, 12.26), (1.77, 10.45), (1.91, 8.89), (2.04, 7.13), (2.2, 6.4), (2.49, 5), (3.05, 3.65), (3.91, 2.07), (4.98, 1.57), (6.53, 0.68), (8.71, 0.48), (11.69, 0.29), (16.59, 0.15)))
+        pair(dark, ((2.71, 13.02), (2.76, 11.66), (2.95, 8.17), (3.23, 7.25), (3.35, 6.62), (3.9, 4.93), (4.31, 4.27), (4.59, 4.04), (4.97, 3.56), (5.13, 2.97), (5.46, 2.64), (5.82, 2.25), (6.79, 1.79), (7.85, 1.16), (10.35, 0.85), (17.73, 0.17)), ((1.53, 13.68), (1.56, 12.19), (1.69, 9.16), (1.82, 8.26), (1.96, 6.88), (2.34, 5.52), (2.87, 3.73), (3.08, 3.22), (3.33, 2.81), (3.71, 2.34), (4.15, 1.65), (4.95, 1.44), (5.6, 1.2), (6.86, 0.77), (9.74, 0.44), (18.83, 0.15)))
         sqrt-curves
       },
     ),
@@ -1086,11 +1041,11 @@
   #v(-12pt)
   #align(center, text(size: 14pt, fill: soft)[Each curve is one heuristic at different weights: A\* ranks nodes by effort so far + #text(fill: ink)[w] × h])
   #v(1fr)
-  - We choose $h = sqrt("lines") + 3/4 sqrt("cols")$ as a good balance of nodes explored and solution quality
+  - We choose $h = sqrt("lines") + 1/2 sqrt("cols")$, $w = 0.9$: a good balance of nodes explored and solution quality
   #v(1fr)
 ]
 
-// Costs are the search's own with uniform key costs; the estimate is sqrt(lines) + 3/4 sqrt(columns).
+// Costs are the search's own with uniform key costs; the estimate is 0.9 * (sqrt(lines) + 1/2 sqrt(columns)).
 #slide([Wrapping the Columns])[
   #v(1fr)
   #let row = 21pt
@@ -1129,9 +1084,9 @@
         inset: (x, y) => (left: if x == 0 { 0pt } else { 14pt }, y: 6pt),
         align: (x, y) => (if x == 0 { left } else { right }) + horizon,
         stroke: (x, y) => if y > 0 { (top: 1pt + rule-color) },
-        head[after #raw("}")], head[columns away], head[1 + estimate], head[beats #raw("9j") at 4.09?],
-        [straight], [10], [1 + 3.37 = 4.37], [no],
-        [wrapped], [1], [1 + 1.75 = 2.75], text(fill: accent, weight: "semibold")[yes],
+        head[after #raw("}")], head[columns away], head[estimate], head[actual, #raw("b")],
+        [straight], [10], [2.32], [1],
+        [wrapped], [1], text(fill: accent, weight: "semibold")[1.35], [1],
       )),
     ),
   )

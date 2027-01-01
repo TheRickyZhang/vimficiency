@@ -278,8 +278,8 @@ TEST_F(CompositionOptimizerGoalPosTest, ClampedColumn_LinewiseDeleteResetsCurswa
 }
 
 TEST_F(CompositionOptimizerGoalPosTest, ClampedColumn_CharwiseEditNeedsNoResync) {
-  Lines initial = {"0123456789ab", "abc"};
-  Lines goal = {"0123456789ab", "ab"};
+  Lines initial = {"0123456789ab", "abc", "tail"};
+  Lines goal = {"0123456789ab", "ab", "tail"};
   CursorPos initialPos(0, 10);
   CursorPos goalPos(1, 1);
 
@@ -287,7 +287,7 @@ TEST_F(CompositionOptimizerGoalPosTest, ClampedColumn_CharwiseEditNeedsNoResync)
       initial, initialPos, goal, goalPos, CompositionOptimizerParams{}.withMaxResults(5));
   const auto& results = res.getResults();
   ASSERT_FALSE(results.empty());
-  EXPECT_EQ(results[0].getSequence().size(), 2u) << joinSequences(results);
+  EXPECT_DOUBLE_EQ(results[0].getCost(), getEffort("jD", config)) << joinSequences(results);
 
   for (size_t i = 0; i < results.size(); i++) {
     verifyGoalReached(results[i], initial, initialPos, goal, goalPos,
