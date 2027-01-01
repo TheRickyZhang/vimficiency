@@ -1,8 +1,8 @@
 {
-  "generated": 1798757749110,
+  "generated": 1798766750895,
   "binaries": {
     "Property": {
-      "totalCases": 46,
+      "totalCases": 50,
       "failures": 0,
       "suites": [
         {
@@ -128,11 +128,35 @@
           ]
         },
         {
+          "name": "VerifyCountedRanges",
+          "failures": 0,
+          "cases": [
+            {
+              "name": "CountedRangesMatchOracle",
+              "passed": true
+            },
+            {
+              "name": "CountedMotionsMatchOracle",
+              "passed": true
+            }
+          ]
+        },
+        {
           "name": "VerifyDotRepeat",
           "failures": 0,
           "cases": [
             {
               "name": "DotRepeatMatchesOracle",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "VerifyInsertKeys",
+          "failures": 0,
+          "cases": [
+            {
+              "name": "InsertKeysMatchOracle",
               "passed": true
             }
           ]
@@ -161,6 +185,16 @@
             },
             {
               "name": "MultiJoinMatchesOracle",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "name": "VerifyLineOperators",
+          "failures": 0,
+          "cases": [
+            {
+              "name": "LineOperatorsMatchOracle",
               "passed": true
             }
           ]
