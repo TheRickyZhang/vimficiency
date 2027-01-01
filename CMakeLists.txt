@@ -290,6 +290,7 @@ FetchContent_Declare(
     fast_float
     GIT_REPOSITORY https://github.com/fastfloat/fast_float.git
     GIT_TAG        v8.0.0
+    GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(fast_float)
 
@@ -478,6 +479,7 @@ FetchContent_Declare(
     lua_protobuf
     GIT_REPOSITORY https://github.com/starwing/lua-protobuf.git
     GIT_TAG        0.6.0
+    GIT_SHALLOW    TRUE
     SOURCE_SUBDIR  _none
 )
 FetchContent_Declare(

@@ -182,7 +182,7 @@ void enumerateLineBreakReplacements(const DiffState& diff, const Lines& lines, c
   const auto typed = buildTypedCommands(inserted, "", diff.boundary.prefix(), diff.boundary.suffix(), options);
   const auto goal = typedCommandsExitCursor(diff.beginPos, inserted, diff.boundary.suffix(), options);
   const int breaks = diff.endPos.line - diff.beginPos.line;
-  auto emit = [&](int lineOffset, int endCol, std::string entry) {
+  auto emit = [&](int lineOffset, int endCol, const std::string& entry) {
     auto collapse = buildCollapseSequence(breaks + 1, lineOffset);
     const int line = diff.beginPos.line + lineOffset;
     cb(Insertion{line, 0, endCol, entry, entry + collapse.seq.str() + typed.seq.str(),

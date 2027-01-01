@@ -13,15 +13,13 @@ local session_store = require("vimficiency.session.store")
 ---@class (exact) VF.SessionCompute
 ---@field capture_end_state               fun(active: VF.Session.Active): VF.BufferState
 ---@field completed_end_state             fun(active: VF.Session.Active): VF.Session.CompletedEndState?
----@field compute_result_for_active       fun(active: VF.Session.Active, end_state: VF.BufferState): VF.Session.Result?, string?
----@field compute_result_for_active_async fun(active: VF.Session.Active, end_state: VF.BufferState, deadline_ms: integer, on_done: fun(result: VF.Session.Result|nil)): VF.Async.PollHandle?
+---@field compute_result_for_active_async fun(active: VF.Session.Active, end_state: VF.BufferState, deadline_ms: integer, on_done: fun(result: VF.Session.Result?, reason: string?)): VF.Async.PollHandle?
 ---@field manual_should_evict             fun(session: VF.Session.Active, cursor_row: integer, now_ns: integer): string|nil
 local M = {}
 
 -- Diagnostic probe for a slow optimizer run. On any analyze over the threshold,
--- dump the exact slice for offline replay and surface the timing. analyze_ms is
--- a main-thread stall on the sync (explicit-finish) path, but worker wall-time
--- on the async (auto_suggest) path. Tune/disable via vim.g.vimficiency_slow_fire_ms.
+-- dump the exact slice for offline replay and surface the timing. Tune/disable
+-- via vim.g.vimficiency_slow_fire_ms.
 local SLOW_FIRE_DEFAULT_MS = 500
 
 local function slow_fire_threshold_ms()
@@ -110,8 +108,8 @@ function M.completed_end_state(active)
   end
 end
 
--- Marshal both snapshots and the keystroke stream into the bundle consumed by
--- both the sync and async analyze paths. C++ cuts them to the search region.
+-- Marshal both snapshots and the keystroke stream into the bundle the search
+-- consumes. C++ cuts them to the search region.
 ---@param active VF.Session.Active
 ---@param end_state VF.BufferState|VF.Session.CompletedEndState
 ---@return table? input, string? reason
@@ -173,9 +171,8 @@ end
 
 ---@param input table
 ---@param analyze VF.Optimizer.AnalyzeResult
----@param analyze_ms number
 ---@return VF.Session.Result
-local function build_result(input, analyze, analyze_ms)
+local function build_result(input, analyze)
   local active = input.active
   local results = analyze.results
 
@@ -241,61 +238,38 @@ local function build_result(input, analyze, analyze_ms)
     commands = input.commands,
     key_count = #input.commands,
     finished_wall_epoch = os.time(),
-    analyze_ms = analyze_ms,
+    analyze_ms = analyze.analyze_ms,
   }
-  if analyze_ms >= slow_fire_threshold_ms() then
+  if analyze.analyze_ms >= slow_fire_threshold_ms() then
     log_slow_fire(active, result)
   end
   return result
 end
 
+--- Searches on a C++ worker thread, so the main thread never blocks on it. The
+--- session is read before this returns. `on_done` runs on the main thread once the
+--- worker finishes, or immediately for an oversized region. A worker error reports
+--- nil and raises from the poll tick.
 ---@param active VF.Session.Active
 ---@param end_state VF.BufferState
----@return VF.Session.Result? result, string? reason
-function M.compute_result_for_active(active, end_state)
-  local input, reason = build_analyze_input(active, end_state)
-  if not input then return nil, reason end
-
-  -- Timestamp and call analyze()
-  local analyze_t0 = vim.uv.hrtime()
-  local results, user_cost, dbg, diffs, unbeaten =
-    ffi_optimizer.analyze(input.request, input.results_calculated)
-  local analyze_ms = (vim.uv.hrtime() - analyze_t0) / 1e6
-
-  -- Save to corresponding file name, preserve cost, results, and debug info
-  return build_result(input,
-    { results = results, user_cost = user_cost, dbg = dbg, diffs = diffs, unbeaten = unbeaten },
-    analyze_ms)
-end
-
--- Async variant for auto_suggest: the analyze search runs on a C++ worker thread
--- so the main thread never blocks on it. `on_done(result)` is invoked on the
--- main thread once the worker finishes, or immediately for an oversized region.
--- Worker errors report nil and raise from the poll tick.
----@param active VF.Session.Active
----@param end_state VF.BufferState
----@param deadline_ms integer
----@param on_done fun(result: VF.Session.Result|nil)
+---@param deadline_ms integer  0 searches to the optimizer's own limits
+---@param on_done fun(result: VF.Session.Result?, reason: string?)
 ---@return VF.Async.PollHandle?
 function M.compute_result_for_active_async(active, end_state, deadline_ms, on_done)
-  local input = build_analyze_input(active, end_state)
+  local input, reason = build_analyze_input(active, end_state)
   if not input then
-    on_done(nil)
+    on_done(nil, reason)
     return
   end
 
-  local analyze_t0 = vim.uv.hrtime()
   local job_id = ffi_optimizer.analyze_start_async(
     input.request, input.results_calculated, deadline_ms)
 
   return poller.start(
     function() return ffi_optimizer.analyze_poll(job_id) end,
     function() ffi_optimizer.analyze_cancel(job_id) end,
-    function(payload)
-      local analyze_ms = (vim.uv.hrtime() - analyze_t0) / 1e6
-      on_done(build_result(input, payload, analyze_ms))
-    end,
-    function() on_done(nil) end)
+    function(payload) on_done(build_result(input, payload)) end,
+    function() on_done(nil, "the search failed") end)
 end
 
 ---@param session VF.Session.Active

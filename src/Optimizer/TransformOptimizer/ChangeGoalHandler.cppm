@@ -137,7 +137,7 @@ private:
   GoalStates emitEditGoal(const TransformEditorState& postCompletionState,
                           const TransformState& base,
                           const SequenceBinding& sourceCmd,
-                          const KeyedSequence& goalCompletionCmd,
+                          KeyedSequence goalCompletionCmd,
                           const TypedGoalVariants& typedVariants,
                           const TransformEditorState* repeatLanding);
 

@@ -38,7 +38,9 @@ void setSpan(vf::search::Span* out, const CursorPos& begin,
 // Synchronous run of the full analyze entry point.
 Proto runAnalyze(const SearchInputs& in, int resultsCalculated,
                  const Config& config, const SearchControl& control) {
+  const auto start = chrono::steady_clock::now();
   const AnalyzeOutput analyzed = analyze(in, resultsCalculated, config, control);
+  const chrono::duration<double, milli> elapsed = chrono::steady_clock::now() - start;
 
   // The worker thread's debug stream is thread-local, so it has to travel in
   // the result.
@@ -55,6 +57,7 @@ Proto runAnalyze(const SearchInputs& in, int resultsCalculated,
   }
   msg.set_user_cost(analyzed.userCost);
   msg.set_unbeaten(analyzed.unbeaten);
+  msg.set_analyze_ms(elapsed.count());
   // Both spans share begin (the common prefix is identical in both buffers).
   for (const DiffState& d : analyzed.diffs) {
     vf::search::DiffRegion* region = msg.add_diffs();

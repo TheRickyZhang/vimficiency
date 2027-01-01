@@ -93,11 +93,16 @@ vector<Block> sealMatchedRuns(const FlatText& initial, const FlatText& goal, con
     // The full entry+<Esc> round trip stays the worst case despite the change
     // merge: the text right of the core may be a pure insertion, which
     // nothing merges with.
-    const bool keeps =
-        coreBegin < coreEnd &&
-        typing.ins(coreBegin + run.off, coreEnd + run.off) >
-            move.query(coreBegin, coreEnd) + REGION_PENALTY + typing.entry + typing.esc +
-                del.keepSlack(coreBegin, coreEnd, aMin, zMax).total();
+    bool keeps = false;
+    if (coreBegin < coreEnd) {
+      const double slack = del.keepSlack(coreBegin, coreEnd, aMin, zMax).total();
+      const auto keepsAtMoveCost = [&](double moveCost) {
+        return typing.ins(coreBegin + run.off, coreEnd + run.off) >
+               moveCost + REGION_PENALTY + typing.entry + typing.esc + slack;
+      };
+      // Pricing the move sweeps the whole core, so a free move is tried first.
+      keeps = keepsAtMoveCost(0.0) && keepsAtMoveCost(move.query(coreBegin, coreEnd));
+    }
     if (keeps && coreBegin == run.coreBegin && coreEnd == run.coreEnd) continue;
     if (keeps) {
       run.coreBegin = coreBegin;

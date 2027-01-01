@@ -120,7 +120,7 @@ LandingNavResult NavOptimizer::optimize(
 
   while (!pq.empty() && totalPops < params.maxNodesPopped) {
     if (control.cancelledOrPastDeadline(totalPops)) break;
-    NavState s = pq.top(); pq.pop();
+    NavState s = Search::popBest(pq);
     totalPops++;
 
     CursorPos pos = s.getPos();
@@ -143,7 +143,7 @@ LandingNavResult NavOptimizer::optimize(
     }
 
     stats.incrementNodesExplored();
-    debug("\"" + s.getSequence().str() + "\"", s.getCost());
+    debug(s.getSequence().view(), s.getCost());
     stats.maybeRecordExploredState(pos.line, pos.col, s.getEffort(), s.getSequence().str());
 
     auto onStatic = [&](KSId motionId, const KeyedSequence& ks, CursorPos endpoint) {
@@ -174,7 +174,7 @@ LandingNavResult NavOptimizer::optimize(
   if constexpr (DEBUG_ENABLED) {
     debug("---costMap---");
     map<NavStateKey, double> tempMap(costMap.begin(), costMap.end());
-    for (auto [state, cost] : tempMap) {
+    for (const auto& [state, cost] : tempMap) {
       debug(state.pos, state.targetCol, cost);
     }
   }

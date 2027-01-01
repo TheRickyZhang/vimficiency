@@ -122,6 +122,7 @@ end
 ---@field dbg string
 ---@field diffs VF.Diff.Region[]   # The planner's regions the search ran against; empty for pure navigation
 ---@field unbeaten boolean         # `results` is empty because no modeled sequence comes close to the user's keys
+---@field analyze_ms number        # Wall time of the search itself, without the wait for a poll
 
 --- Kicks off `analyze` on a C++ worker thread and returns a job id immediately.
 --- `deadline_ms` 0 = run to natural caps. Poll with `analyze_poll` until it

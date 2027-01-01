@@ -5,6 +5,7 @@ local config = require("vimficiency.config")
 local compute = require("vimficiency.session.compute")
 local atom_stream = require("vimficiency.capture.atom_stream")
 local end_trigger = require("vimficiency.capture.end_trigger")
+local poller = require("vimficiency.async.poller")
 local result_view = require("vimficiency.session.result_view")
 local session_store = require("vimficiency.session.store")
 local capture_state = require("vimficiency.capture.state")
@@ -104,25 +105,27 @@ function M.start(alias)
   notify_started("started", alias, session_store.store_named(alias, active))
 end
 
---- Compute, store, and announce the result for an active record. The record's
---- kind is already decided (mark/watch at start, recall from the ring)
+--- Compute, store, and announce the result for an active record, without
+--- blocking on the search. The record's kind is already decided (mark/watch at
+--- start, recall from the ring)
 ---@param active VF.Session.Active
 ---@param alias string
 ---@param end_state VF.BufferState
 local function finish_active(active, alias, end_state)
-  local result, reason = compute.compute_result_for_active(active, end_state)
-  if not result then
-    session_store.remove(active.id)
-    vim.notify("vimfy dropped [" .. alias .. "]: " .. reason, vim.log.levels.WARN)
-    return
-  end
-  session_store.convert_to_finished(active.id, result)
+  local search = compute.compute_result_for_active_async(active, end_state, 0, function(result, reason)
+    if not result then
+      session_store.remove(active.id)
+      vim.notify("vimfy dropped [" .. alias .. "]: " .. reason, vim.log.levels.WARN)
+      return
+    end
+    session_store.convert_to_finished(active.id, result)
 
-  local message = result_view.format_message("vimfy finished [" .. alias .. "]", result)
-  if result.analyze_ms then
-    message = message .. string.format("\n  optimizer: %.0f ms", result.analyze_ms)
+    vim.notify(result_view.format_message("vimfy finished [" .. alias .. "]", result) ..
+      string.format("\n  optimizer: %.0f ms", result.analyze_ms), vim.log.levels.INFO)
+  end)
+  if search then
+    session_store.begin_finish(active, function() poller.cancel(search) end)
   end
-  vim.notify(message, vim.log.levels.INFO)
 end
 
 local function arm_watch(alias, active)
@@ -153,7 +156,7 @@ function M.rearm_watches()
   for _, alias in ipairs(session_store.list_aliases()) do
     if alias_mod.is_named(alias) then
       local active = session_store.get_active(alias)
-      if active and active.kind == "watch" then
+      if active and active.kind == "watch" and not active.cancel_finish then
         if active.watch_disarm then active.watch_disarm() end
         active.watch_disarm = nil
         if not arm_watch(alias, active) then
@@ -185,6 +188,9 @@ function M.finish(alias)
   if not active then
     error("Session '" .. alias .. "' not found or already finished.", 0)
   end
+  if active.cancel_finish then
+    error("Session '" .. alias .. "' is already finishing.", 0)
+  end
   finish_active(active, alias, compute.capture_end_state(active))
 end
 
@@ -199,6 +205,9 @@ function M.recall(alias)
     end
     error("No recall session found within '" .. alias .. "'. " ..
       "Try a larger window or indexing by key count (e.g. 'recall 20').", 0)
+  end
+  if active.cancel_finish then
+    error("Recall '" .. alias .. "' is already finishing.", 0)
   end
   finish_active(active, alias, compute.capture_end_state(active))
 end

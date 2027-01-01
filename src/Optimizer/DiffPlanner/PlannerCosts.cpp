@@ -2,7 +2,7 @@ module vf.Optimizer.DiffPlanner.PlannerCosts;
 
 import std.compat;
 import vf.Effort.RunningEffort;
-import vf.Keyboard.KeyedSequence;
+import vf.Keyboard.ToKeys.CharToKeys;
 import vf.VimCore.CharMask;
 
 using namespace std;
@@ -177,6 +177,32 @@ vector<TilingChunk> TilingCost::cover(int begin, int end, Before before) {
   return chunks;
 }
 
+SpanCommands TilingCost::commandsWithin(int begin, int end, Before before) {
+  SpanCommands span{.begin = begin};
+  span.first.reserve(end - begin + 1);
+  // The cheapest command so far from the current position, per landing. A later
+  // one that costs as much can never replace it in a sweep.
+  for (int ri = begin; ri <= end; ri++) reach_[ri].from = change_[ri].from = -1;
+  Cursors cur = cursorsAt(begin);
+  for (int ri = begin; ri < end; ri++) {
+    span.first.push_back(span.commands.size());
+    advance(cur, ri);
+    each(ri, cur, before, end, [&](int q, double cost, ChunkKind, int, bool hasChange) {
+      const auto improves = [&](Arrival& best) {
+        if (best.from == ri && best.cost <= cost) return false;
+        best.from = ri;
+        best.cost = cost;
+        return true;
+      };
+      const bool reaches = improves(reach_[q]);
+      const bool changes = hasChange && improves(change_[q]);
+      if (reaches || changes) span.commands.push_back({cost, q, hasChange});
+    });
+  }
+  span.first.push_back(span.commands.size());
+  return span;
+}
+
 vector<TilingChunk> TilingCost::commandsFrom(int p, Before before) {
   vector<TilingChunk> commands;
   each(p, cursorsAt(p), before, index_->size(), [&](int q, double cost, ChunkKind kind, int k, bool) {
@@ -189,9 +215,9 @@ Typing::Typing(const FlatText& goal, const Config& config)
     : PS(goal.text.size() + 1, 0.0),
       entry(getEffort("i", config)), esc(getEffort("<Esc>", config)) {
   for (int rj = 0; rj < (int)goal.text.size(); rj++) {
-    KeyedSequence one;
-    one.append(string_view(goal.text).substr(rj, 1));
-    PS[rj + 1] = PS[rj] + RunningEffort(one.keys, config).getEffort();
+    const auto keys = CHAR_TO_KEYS.find(goal.text[rj]);
+    PS[rj + 1] = PS[rj];
+    if (keys != CHAR_TO_KEYS.end()) PS[rj + 1] += RunningEffort(keys->second, config).getEffort();
   }
 }
 

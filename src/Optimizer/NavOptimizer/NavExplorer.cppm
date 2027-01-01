@@ -525,6 +525,7 @@ private:
       if (charIt == CHAR_TO_KEYS.end()) continue;
 
       KeyedSequence fMotion;
+      fMotion.keys.reserve(2 + cnt);
       fMotion.append(firstMotion);
       fMotion.append(c);
       fMotion.append(repeatMotion, cnt);

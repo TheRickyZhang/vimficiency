@@ -136,6 +136,12 @@ struct TransformTraceSink {
 };
 inline TransformTraceSink transformTraceSink;
 
+// Storage for the trial edits of one search. Most are rejected, so they are
+// applied to these instead of to fresh copies of the buffer.
+struct TrialEdits {
+  TransformEditorState afterDeletion, afterChangeDeletion;
+};
+
 template<bool PureDeletion, GoalHandlerCore ModePolicy>
   requires (PureDeletion || ChangeGoalEmitter<ModePolicy>)
 struct TransformTransitionDispatcher {
@@ -156,11 +162,17 @@ struct TransformTransitionDispatcher {
   // Cheapest complete solution queued so far per start; empty sequence = none.
   std::vector<Result>& cheapestQueuedGoalByStart;
   int maxEqualArrivals;
+  TrialEdits& trial;
 
-  void emitState(TransformState&& state) {
+  bool admit(const TransformStateKey& key, double cost) {
     stats.incrementMotionsEmitted();
-    Search::enqueueImprovedTransformState(
-        std::move(state), pq, costMap, pendingByStart, startActive, maxEqualArrivals);
+    return Search::admitImprovedTransformState(
+        key, cost, costMap, pendingByStart, startActive, maxEqualArrivals);
+  }
+
+  void emitGoalState(TransformState&& goal) {
+    noteQueuedGoal(goal);
+    if (admit(goal.getKey(), goal.getCost())) pq.push(std::move(goal));
   }
 
   // deleteLineRangeAndUpdatePos lands at min(curswant, lastCol) under nostartofline.
@@ -180,24 +192,33 @@ struct TransformTransitionDispatcher {
     bool isDot = !last.empty() &&
                  last.count == sourceCmd.count &&
                  last.base == sourceCmd.base.seq.view();
+    const RunningEffort& effort = isDot ? bank[KSId::Period] : sourceCmd.effort;
+    if (!admit(next.getKey(baseState.getStartIndex()),
+               states.costAfter(baseState, effort, hCost))) {
+      return;
+    }
     if (isDot) {
-      emitState(states.afterCommand(
-          baseState, std::move(next), ".", bank[KSId::Period], hCost, entryCurswant));
+      pq.push(states.afterCommand(
+          baseState, std::move(next), ".", effort, hCost, entryCurswant));
     } else {
-      emitState(states.afterEditCommand(
+      pq.push(states.afterEditCommand(
           baseState, std::move(next), sourceCmd.count, sourceCmd.base.seq.view(),
-          sourceCmd.effort, hCost, entryCurswant));
+          effort, hCost, entryCurswant));
     }
   }
 
   void moveByMotion(const CursorPos& newPos, const SequenceBinding& motionCmd,
                     EntryCurswant entryCurswant) {
     assert(motionCmd.count == 0 && "Boundary motions should not carry counts");
-    TransformEditorState next = TransformSimulator::withPos(
-        baseState.getEditorState(), newPos);
-    emitState(states.afterCommand(
-        baseState, std::move(next), motionCmd.base.seq.view(), motionCmd.effort,
-        heuristic(baseState.getLines()), entryCurswant));
+    const TransformEditorState& editor = baseState.getEditorState();
+    const double hCost = heuristic(baseState.getLines());
+    if (!admit(editor.getKey(baseState.getStartIndex(), newPos),
+               states.costAfter(baseState, motionCmd.effort, hCost))) {
+      return;
+    }
+    pq.push(states.afterCommand(
+        baseState, TransformSimulator::withPos(editor, newPos), motionCmd.base.seq.view(),
+        motionCmd.effort, hCost, entryCurswant));
   }
 
   void emitChangeGoalForResolved(const TransformEditorState& afterDeletion,
@@ -231,32 +252,42 @@ struct TransformTransitionDispatcher {
       }
     }
     EntryCurswant entryCurswant = entryCurswantOf(deleteEffect);
-    std::optional<TransformEditorState> afterDeletion;
+    TransformEditorState& afterDeletion = trial.afterDeletion;
     bool deleteReachedGoal = false;
+    bool changeCanReachGoal = true;
     if (action.deleteEffectValid) {
+      afterDeletion = baseState.getEditorState();
       afterDeletion = TransformSimulator::afterResolvedDeletion(
-          baseState.getEditorState(), deleteEffect, lineDeleteContext(transformBoundary));
-      deleteReachedGoal = finishTransition(*afterDeletion, sourceCmd, entryCurswant);
+          std::move(afterDeletion), deleteEffect, lineDeleteContext(transformBoundary));
+      if constexpr (!PureDeletion) {
+        // Without an effect of its own, the change leaves the same lines.
+        if (!action.changeEffect) {
+          changeCanReachGoal = mode.isGoalReached(afterDeletion.getLines());
+        }
+      }
+      deleteReachedGoal = finishTransition(afterDeletion, sourceCmd, entryCurswant);
     }
     if constexpr (PureDeletion) {
       if (!deleteReachedGoal) return;
-      continueWithEdit(std::move(*afterDeletion), sourceCmd, 0.0, entryCurswant);
+      continueWithEdit(std::move(afterDeletion), sourceCmd, 0.0, entryCurswant);
     } else {
+      if (!changeCanReachGoal) return;
       const VimCore::ResolvedDeleteRange& changeEffect =
           action.effectForChange();
       if (action.changeEffectValid) {
-        TransformEditorState afterChangeDeletion =
-            TransformSimulator::afterResolvedChangeDeletion(
-                baseState.getEditorState(), changeEffect, lineDeleteContext(transformBoundary));
+        TransformEditorState& afterChangeDeletion = trial.afterChangeDeletion;
+        afterChangeDeletion = baseState.getEditorState();
+        afterChangeDeletion = TransformSimulator::afterResolvedChangeDeletion(
+            std::move(afterChangeDeletion), changeEffect, lineDeleteContext(transformBoundary));
         if (canEmitGoalFrom(afterChangeDeletion)) {
           emitChangeGoalForResolved(afterChangeDeletion, changeEffect, sourceCmd,
-                                    deleteReachedGoal ? &*afterDeletion : nullptr);
+                                    deleteReachedGoal ? &afterDeletion : nullptr);
           return;
         }
       }
       if (action.changeEffect) return;
       if (!deleteReachedGoal) return;
-      emitChangeGoalForResolved(*afterDeletion, deleteEffect, sourceCmd, &*afterDeletion);
+      emitChangeGoalForResolved(afterDeletion, deleteEffect, sourceCmd, &afterDeletion);
     }
   }
 
@@ -300,12 +331,8 @@ struct TransformTransitionDispatcher {
 
 private:
   void emitGoalStates(GoalStates&& goals) {
-    noteQueuedGoal(goals.primary);
-    emitState(std::move(goals.primary));
-    if (goals.dotVariant) {
-      noteQueuedGoal(*goals.dotVariant);
-      emitState(std::move(*goals.dotVariant));
-    }
+    emitGoalState(std::move(goals.primary));
+    if (goals.dotVariant) emitGoalState(std::move(*goals.dotVariant));
   }
 
   void noteQueuedGoal(const TransformState& goal) {

@@ -109,11 +109,11 @@ void relax(Cand& cell, double cost, int moves, Step step, int pi, int pj) {
 
 // One sweep down column j pushes every delete command from each out[pi, j]:
 // a chain lands in out[i, j] and, when its last command has a `c` form, as a
-// CHANGE in in[i, j+1]. `before` is the goal text produced by column j.
+// CHANGE in in[i, j+1]. `deletes` are those open after column j's goal text.
 void relaxDeletes(Tables& t, const Block& b, const BlockCosts& costs, TilingCost& del,
-                  Before before, int j) {
+                  const SpanCommands& deletes, int j) {
   del.sweep(
-      b.aBegin, b.aEnd, before, [&](int ri) { return t.out[ri - b.aBegin, j].cost; },
+      deletes, [&](int ri) { return t.out[ri - b.aBegin, j].cost; },
       [&](int ri, const Arrival& a, const Arrival& change) {
         const int i = ri - b.aBegin;
         if (a.cost < INF) {
@@ -136,6 +136,12 @@ vector<Tables> solveVimDiff(const vector<Block>& blocks, const vector<BlockCosts
     const Block& b = blocks[k];
     const BlockCosts& c = costs[k];
     Tables t(b.n(), b.m());
+    vector<pair<Before, SpanCommands>> deletesAfter;  // a handful of distinct keys
+    const auto deletesFor = [&](Before key) -> const SpanCommands& {
+      const auto known = ranges::find(deletesAfter, key, &pair<Before, SpanCommands>::first);
+      if (known != deletesAfter.end()) return known->second;
+      return deletesAfter.emplace_back(key, del.commandsWithin(b.aBegin, b.aEnd, key)).second;
+    };
     for (int j = 0; j <= b.m(); j++) {
       for (int i = 0; i <= b.n(); i++) {
         Cand& in = t.in[i, j];
@@ -165,7 +171,7 @@ vector<Tables> solveVimDiff(const vector<Block>& blocks, const vector<BlockCosts
         }
         relax(out, in.cost + typing.esc, in.moves, EXIT, i, j);
       }
-      relaxDeletes(t, b, c, del, before[b.bBegin + j], j);
+      relaxDeletes(t, b, c, del, deletesFor(before[b.bBegin + j]), j);
     }
     tables.push_back(std::move(t));
   }

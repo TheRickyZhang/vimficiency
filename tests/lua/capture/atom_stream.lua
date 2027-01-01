@@ -16,8 +16,10 @@ local script = debug.getinfo(1, "S").source:sub(2)
 local this_dir = script:match("(.*/)")
 local plugin_root = this_dir .. "../../.."
 vim.opt.rtp:prepend(plugin_root)
+package.path = this_dir .. "../?.lua;" .. package.path
 
 local atom_stream = require("vimficiency.capture.atom_stream")
+local h = require("_helpers")
 
 --------------------------------------------------------------------------------
 -- Minimal harness (standalone; the shared runner globals aren't present here).
@@ -478,7 +480,7 @@ local function run_cases()
     eq(#store.captured_atoms(recall), 2, "recall inside a burst includes both commands")
     eq(recall.start_state.col, 0, "start before the burst")
     local active = assert(store.get_active("observed"))
-    local result = assert(compute.compute_result_for_active(active, compute.capture_end_state(active)))
+    local result = assert(h.compute_result(active, compute.capture_end_state(active)))
     local recording = assert(result.recording)
     eq(#recording.steps, 6, "one frame per delivered burst")
     eq(recording.steps[2].keys, "Vd", "record visual delete directly")

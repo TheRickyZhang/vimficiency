@@ -72,7 +72,7 @@ test("capture_end_state: different-buffer still hard-rejects", function()
   pcall(vim.api.nvim_buf_delete, buf_b, { force = true })
 end)
 
-test("compute_result_for_active: includes capture key debug", function()
+test("compute_result_for_active_async: includes capture key debug", function()
   local buf = h.new_buf({ "cout << i+1 << endl;" })
   local win = vim.api.nvim_get_current_win()
   vim.api.nvim_win_set_cursor(win, { 1, 8 })
@@ -87,15 +87,17 @@ test("compute_result_for_active: includes capture key debug", function()
 
   local result
   h.with_patch({
-    { ffi_optimizer, "analyze", function()
-      return {}, 9.0, "", {}
+    { ffi_optimizer, "analyze_start_async", function() return 1 end },
+    { ffi_optimizer, "analyze_poll", function()
+      return { results = {}, user_cost = 9.0, dbg = "", diffs = {}, unbeaten = false, analyze_ms = 4.0 }
     end },
   }, function()
     local end_state = assert(compute.capture_end_state(active))
-    result = assert(compute.compute_result_for_active(active, end_state))
+    result = assert(h.compute_result(active, end_state))
   end)
 
   assert_eq(result.user_cost, 9.0, "the analyze stub must be the one compute calls")
+  assert_eq(result.analyze_ms, 4.0, "the time is the worker's own, not the wait for a poll")
   assert_eq(result.query, { nav_only = false, query_size = #"cout << i+1 << endl;" })
   assert_eq(result.user_seq, "cwW2<Esc>dl")
   assert_eq(result.commands, {
@@ -120,13 +122,13 @@ test("compute_result_for_active_async: a failed poll reports nil and surfaces th
     { vim, "notify", function(msg, level) notices[#notices + 1] = { msg = msg, level = level } end },
   }, function()
     local end_state = compute.capture_end_state(active)
-    compute.compute_result_for_active_async(active, end_state, 0, function(result)
-      done[#done + 1] = { result = result }
+    compute.compute_result_for_active_async(active, end_state, 0, function(result, reason)
+      done[#done + 1] = { result = result, reason = reason }
     end)
     assert_true(vim.wait(1000, function() return #notices > 0 end, 5), "error was not surfaced")
   end)
 
-  assert_eq(vim.inspect(done), vim.inspect({ { result = nil } }))
+  assert_eq(vim.inspect(done), vim.inspect({ { reason = "the search failed" } }))
   assert_eq(vim.inspect(notices), vim.inspect({ { msg = "boom", level = vim.log.levels.ERROR } }))
 
   pcall(vim.api.nvim_buf_delete, buf, { force = true })

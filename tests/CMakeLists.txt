@@ -4,36 +4,40 @@ FetchContent_Declare(
   googletest
   GIT_REPOSITORY https://github.com/google/googletest.git
   GIT_TAG        v1.17.0
+  GIT_SHALLOW    TRUE
 )
 
 FetchContent_Declare(
   msgpack-c
-  GIT_REPOSITORY https://github.com/msgpack/msgpack-c.git
-  GIT_TAG        cpp-7.0.0
+  URL https://github.com/msgpack/msgpack-c/releases/download/cpp-7.0.0/msgpack-cxx-7.0.0.tar.gz
+  URL_HASH SHA256=7504b7af7e7b9002ce529d4f941e1b7fb1fb435768780ce7da4abaac79bb156f
 )
 
 FetchContent_Declare(
   googlebenchmark
   GIT_REPOSITORY https://github.com/google/benchmark.git
   GIT_TAG        v1.9.1
+  GIT_SHALLOW    TRUE
 )
 
 FetchContent_Declare(
   nlohmann_json
-  GIT_REPOSITORY https://github.com/nlohmann/json.git
-  GIT_TAG        v3.11.3
+  URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+  URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
 )
 
 FetchContent_Declare(
   ApprovalTests
   GIT_REPOSITORY https://github.com/approvals/ApprovalTests.cpp.git
   GIT_TAG        v.10.13.0
+  GIT_SHALLOW    TRUE
 )
 
 FetchContent_Declare(
   fuzztest
   GIT_REPOSITORY https://github.com/google/fuzztest.git
   GIT_TAG        2026-02-19
+  GIT_SHALLOW    TRUE
   # Defuse FuzzTest's unit-mode watchdog: its 1s poll-sleep + blocking join
   # costs ~1s per test at teardown (see tests/patches/fuzztest-watchdog.patch).
   # Idempotent reverse-check skips re-apply; pinned to the GIT_TAG above.

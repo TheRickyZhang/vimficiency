@@ -225,7 +225,7 @@ test("stats.log: the score is independent of how many suggestions are saved", fu
     local best
     for _, saved in ipairs({ 5, 0 }) do
       h.with_patch({ { config, "RESULTS_SAVED", saved } }, function()
-        local result = assert(compute.compute_result_for_active(active, compute.capture_end_state(active)))
+        local result = assert(h.compute_result(active, compute.capture_end_state(active)))
         if saved == 0 then
           assert_eq(#result.optimal_results, 0)
         else

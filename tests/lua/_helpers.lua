@@ -199,6 +199,18 @@ function M.silence_notify(fn)
   }, fn)
 end
 
+--- The result of `active`, waiting for the worker.
+---@param active table
+---@param end_state table
+---@return table? result, string? reason
+function M.compute_result(active, end_state)
+  local done, result, reason = false, nil, nil
+  require("vimficiency.session.compute").compute_result_for_active_async(active, end_state, 0,
+    function(value, why) done, result, reason = true, value, why end)
+  assert(vim.wait(10000, function() return done end, 5), "the search did not finish")
+  return result, reason
+end
+
 --- Seed a recall record in the store. `backdate_s` backdates
 --- `started_mono_ns` so `Ns` queries can resolve the record deterministically.
 ---@param opts { buf?: integer, lines?: string[], id?: string, backdate_s?: number }|nil

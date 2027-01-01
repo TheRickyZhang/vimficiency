@@ -4,7 +4,7 @@ Items are ordered by priority. Revisit a decision when its threshold is reached,
 
 ## 1. Stop blocking the Neovim main thread
 
-Keep work on the main thread below 0.2 s. Finish, Recall and Watch's idle finish still use synchronous analysis. Route them through the asynchronous compute path used by auto-suggest. Lower `vim.g.vimficiency_explore_slow_ms` and measure Explore recommendations after accept, undo, redo and restore. If they block, evaluate a deadline or show the previous recommendations while a worker runs. Profile capture and history marks on large buffers too. [Session finish](../../lua/vimficiency/session/init.lua) · [Explore state](../../lua/vimficiency/explore/state.lua)
+Keep work on the main thread below 0.2 s. Explore recommendations still search there. Lower `vim.g.vimficiency_explore_slow_ms` and measure Explore recommendations after accept, undo, redo and restore. If they block, evaluate a deadline or show the previous recommendations while a worker runs. Profile capture and history marks on large buffers too. [Explore state](../../lua/vimficiency/explore/state.lua)
 
 Do this next. Completion means no FFI call reachable from a keymap, autocmd or timer runs a search or joins a worker on the main thread. Diff calculation and individual Transform precomputes can still overrun a worker deadline between cancellation checks. [Search control tests](../../tests/Unit/CompositionOptimizer/SearchControlTest.cpp)
 

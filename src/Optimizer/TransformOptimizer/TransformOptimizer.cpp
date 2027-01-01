@@ -110,7 +110,7 @@ struct PureDeletionGoalCapture<true> {
 
 template<bool PureDeletion>
 TransformResult TransformOptimizer::optimizeImpl(const Lines &initialLines, const Lines &goalLines,
-                                       TransformBoundary transformBoundary, TransformOptimizerParams params,
+                                       const TransformBoundary& transformBoundary, TransformOptimizerParams params,
                                        int bufferBeginLine, int bufferBeginCol,
                                        CursorPos goalPos) {
   assert(!initialLines.empty() && "empty startlines should be handled in compositionEditor by i, a, o, O");
@@ -225,12 +225,14 @@ TransformResult TransformOptimizer::optimizeImpl(const Lines &initialLines, cons
   };
 
   using DispatchType = TransformTransitionDispatcher<PureDeletion, ModeType>;
+  TrialEdits trial{TransformEditorState(effectiveLines, CursorPos(0, 0)),
+                   TransformEditorState(effectiveLines, CursorPos(0, 0))};
 
   while (!pq.empty() &&
          terminalStarts < totalPositions &&
          resultsFound < params.maxResults &&
          totalPops < params.maxNodesPopped) {
-    TransformState s = pq.top(); pq.pop();
+    TransformState s = Search::popBest(pq);
     totalPops++;
     int activeStart = s.getStartIndex();
     assert(pendingByStart[activeStart] > 0 && "pendingByStart underflow");
@@ -278,7 +280,7 @@ TransformResult TransformOptimizer::optimizeImpl(const Lines &initialLines, cons
         Result result = s.hasLastEdit()
             ? Result(Sequence(s.getSeq()), s.getRunningEffort())
             : mode.resultFromClearedGoal(s);
-        recordResult(s, result, false);
+        recordResult(s, std::move(result), false);
       }
       ::maybeMarkStartExhausted(pendingByStart, startActive, terminalStarts, activeStart);
       continue;
@@ -303,7 +305,8 @@ TransformResult TransformOptimizer::optimizeImpl(const Lines &initialLines, cons
       const Result& queued = cheapestQueuedGoalByStart[activeStart];
       const bool queuedWins =
           !queued.getSequence().empty() && queued.getCost() < completion.getCost();
-      commitResult(activeStart, queuedWins ? queued : std::move(completion));
+      if (queuedWins) completion = queued;
+      commitResult(activeStart, std::move(completion));
       ::maybeMarkStartExhausted(pendingByStart, startActive, terminalStarts, activeStart);
       continue;
     }
@@ -314,7 +317,7 @@ TransformResult TransformOptimizer::optimizeImpl(const Lines &initialLines, cons
         transformBoundary, states,   heuristic,
         leftColOffset, rightColOffset, explorer.maxLinewiseDeleteCount(lines),
         cheapestQueuedGoalByStart,
-        params.maxResultsPerStartPos};
+        params.maxResultsPerStartPos, trial};
 
     auto onDeletion = [&](const ResolvedEditAction& action,
                           const SequenceBinding& cmd) {
@@ -418,9 +421,9 @@ TransformResult TransformOptimizer::optimizeImpl(const Lines &initialLines, cons
 }
 // Explicit template instantiations
 template TransformResult TransformOptimizer::optimizeImpl<false>(
-    const Lines&, const Lines&, TransformBoundary, TransformOptimizerParams, int, int, CursorPos);
+    const Lines&, const Lines&, const TransformBoundary&, TransformOptimizerParams, int, int, CursorPos);
 template TransformResult TransformOptimizer::optimizeImpl<true>(
-    const Lines&, const Lines&, TransformBoundary, TransformOptimizerParams, int, int, CursorPos);
+    const Lines&, const Lines&, const TransformBoundary&, TransformOptimizerParams, int, int, CursorPos);
 
 // =============================================================================
 // Public dispatchers
@@ -429,7 +432,7 @@ template TransformResult TransformOptimizer::optimizeImpl<true>(
 TransformResult
 TransformOptimizer::optimizeTransform(
     const Lines &initialLines, const Lines &goalLines,
-    TransformBoundary transformBoundary, TransformOptimizerParams params,
+    const TransformBoundary& transformBoundary, TransformOptimizerParams params,
     int bufferBeginLine, int bufferBeginCol, CursorPos goalPos) {
   assert(initialLines != goalLines);
   assert(!initialLines.empty());
@@ -443,7 +446,7 @@ TransformOptimizer::optimizeTransform(
 
 TransformResult TransformOptimizer::optimizePureDeletion(
     const Lines& initialLines,
-    TransformBoundary transformBoundary,
+    const TransformBoundary& transformBoundary,
   TransformOptimizerParams params,
   int bufferBeginLine,
   int bufferBeginCol,

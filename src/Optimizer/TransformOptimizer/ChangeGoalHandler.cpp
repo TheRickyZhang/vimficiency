@@ -24,11 +24,10 @@ int firstDotBeforeDotContextReset(
   return -1;
 }
 
-vector<const TransformPathStep*> collectPath(
-    shared_ptr<const TransformPathStep> tail) {
+vector<const TransformPathStep*> collectPath(const TransformPathStep* tail) {
   vector<const TransformPathStep*> path;
-  for (auto node = std::move(tail); node; node = node->prev) {
-    path.push_back(node.get());
+  for (const TransformPathStep* node = tail; node; node = node->prev.get()) {
+    path.push_back(node);
   }
   reverse(path.begin(), path.end());
   return path;
@@ -266,12 +265,12 @@ SuffixValue ChangeGoalHandler::buildSuffixValueForNextIndex(
 }
 
 void ChangeGoalHandler::cacheSuffixesOfGoal(const TransformState& goal) {
-  const shared_ptr<const TransformPathStep> goalStep = goal.getPathTail();
+  const TransformPathStep* goalStep = goal.getPathTail().get();
   // A state already on the cleared shell is a goal no completion produced.
   if (!goalStep || !goalStep->goalCompletion) return;
   const GoalCompletion& completion = *goalStep->goalCompletion;
 
-  vector<const TransformPathStep*> path = collectPath(goalStep->prev);
+  vector<const TransformPathStep*> path = collectPath(goalStep->prev.get());
   // Suffix cache is populated only from completed Normal-mode goal paths.
   // The path-step chain's initial state is the search start (no preceding
   // command), which is always Normal.
@@ -333,34 +332,33 @@ void ChangeGoalHandler::cacheSuffixesOfGoal(const TransformState& goal) {
 GoalStates ChangeGoalHandler::emitEditGoal(
     const TransformEditorState& postCompletionState, const TransformState& base,
     const SequenceBinding& sourceCmd,
-    const KeyedSequence& goalCompletionCmd,
+    KeyedSequence goalCompletionCmd,
     const TypedGoalVariants& typedVariants,
     const TransformEditorState* repeatLanding) {
   double completionPenalty = sourceCmd.effort.getPenalty();
 
   debug("emitEditGoal:",
-        "sourceBase='" + string(sourceCmd.base.seq.view()) + "'",
-        "sourceCount=" + to_string(sourceCmd.count),
-        "goalCompletion='" + goalCompletionCmd.seq.str() + "'",
-        "typed='" + typedVariants.normalTyped.sequence.seq.str() + "'",
-        "baseSeq='" + base.getSeq() + "'",
-        "postPos=(" + to_string(postCompletionState.getPos().line) + "," +
-            to_string(postCompletionState.getPos().col) + ")");
+        "sourceBase:", sourceCmd.base.seq.view(),
+        "sourceCount:", sourceCmd.count,
+        "goalCompletion:", goalCompletionCmd.seq.view(),
+        "typed:", typedVariants.normalTyped.sequence.seq.view(),
+        "baseSeq:", base.getSeq(),
+        "postPos:", postCompletionState.getPos());
 
   RunningEffort normalEffort = mergeGoalSuffixEffort(
       goalCompletionCmd, typedVariants.normalTyped.effort, completionPenalty, config);
-  KeyedSequence normalSeq = goalCompletionCmd;
-  normalSeq += typedVariants.normalTyped.sequence;
+  Sequence normalSeq = goalCompletionCmd.seq;
+  normalSeq.append(typedVariants.normalTyped.sequence.seq.view());
 
-  debug("emitEditGoal: fullNormalSeq='" + normalSeq.seq.str() + "'");
+  debug("emitEditGoal: fullNormalSeq:", normalSeq.view());
 
   auto completion = make_shared<const GoalCompletion>(GoalCompletion{
-      goalCompletionCmd, completionPenalty, typedVariants.normalTyped.sequence,
+      std::move(goalCompletionCmd), completionPenalty, typedVariants.normalTyped.sequence,
       typedVariants.normalTyped.effort});
 
   TransformStateFactory states(config, effortWeight);
   TransformState normalState = states.afterGoalCommand(
-      base, postCompletionState, normalSeq.seq.view(), normalEffort,
+      base, postCompletionState, normalSeq.view(), normalEffort,
       DotRepeat{string(sourceCmd.base.seq.view()), sourceCmd.count},
       EntryCurswant::Ignored, completion);
 
@@ -371,7 +369,7 @@ GoalStates ChangeGoalHandler::emitEditGoal(
     enterAndCollapseClearedShell(dotSeq, repeatLanding->getLines(), repeatLanding->getPos());
     RunningEffort dotPrefixEffort(dotSeq.keys, config);
     RunningEffort dotEffort = RunningEffort::merge(dotPrefixEffort, typedVariants.dotTyped.effort, config);
-    dotSeq += typedVariants.dotTyped.sequence;
+    dotSeq.seq.append(typedVariants.dotTyped.sequence.seq.view());
 
     result.dotVariant = states.afterGoalCommand(
         base, *repeatLanding, dotSeq.seq.view(), dotEffort, base.getLastEdit(),
@@ -400,7 +398,7 @@ GoalStates ChangeGoalHandler::onDeletionGoal(
     const SequenceBinding& sourceCmd, const TransformEditorState* repeatLanding) {
   KeyedSequence prefix = buildChangePrefix(sourceCmd, afterDel.getLines(), afterDel.getPos());
   TypedGoalVariants typedVariants{{typed, typedEffort}, {typed, typedEffort}};
-  return emitEditGoal(afterDel, base, sourceCmd, prefix, typedVariants, repeatLanding);
+  return emitEditGoal(afterDel, base, sourceCmd, std::move(prefix), typedVariants, repeatLanding);
 }
 
 GoalStates ChangeGoalHandler::onLinewiseGoal(
@@ -421,7 +419,7 @@ GoalStates ChangeGoalHandler::onLinewiseGoal(
   const auto& suffixTyped = useAfterIndent ? typedAfterIndent : typed;
   const auto& suffixEffort = useAfterIndent ? afterIndentEffort : typedEffort;
   TypedGoalVariants typedVariants{{suffixTyped, suffixEffort}, {typed, typedEffort}};
-  return emitEditGoal(afterDel, base, sourceCmd, changePrefix, typedVariants, repeatLanding);
+  return emitEditGoal(afterDel, base, sourceCmd, std::move(changePrefix), typedVariants, repeatLanding);
 }
 
 GoalStates ChangeGoalHandler::onJoinGoal(
@@ -431,7 +429,7 @@ GoalStates ChangeGoalHandler::onJoinGoal(
   appendOptionalCount(goalCompletionCmd, sourceCmd.count, sourceCmd.base);
   enterAndCollapseClearedShell(goalCompletionCmd, afterJn.getLines(), afterJn.getPos());
   TypedGoalVariants typedVariants{{typed, typedEffort}, {typed, typedEffort}};
-  return emitEditGoal(afterJn, base, sourceCmd, goalCompletionCmd, typedVariants, &afterJn);
+  return emitEditGoal(afterJn, base, sourceCmd, std::move(goalCompletionCmd), typedVariants, &afterJn);
 }
 
 SuffixCacheHit ChangeGoalHandler::findCachedSuffix(const TransformState& s) {
@@ -445,11 +443,8 @@ SuffixCacheHit ChangeGoalHandler::findCachedSuffix(const TransformState& s) {
   const SuffixValue& sv = cacheIt->second;
   bool useDot = sv.canUseDot(s.getLastEdit());
   const KeyedSequence& suffix = sv.suffix(useDot);
-  debug("suffixCache hit:",
-        "prefixSeq='" + s.getSeq() + "'",
-        "suffix='" + suffix.seq.str() + "'",
-        "pos=(" + to_string(s.getPos().line) + "," + to_string(s.getPos().col) + ")",
-        "useDot=" + string(useDot ? "true" : "false"));
+  debug("suffixCache hit:", "prefixSeq:", s.getSeq(), "suffix:", suffix.seq.view(),
+        "pos:", s.getPos(), "useDot:", useDot);
   return {&suffix, &sv.suffixEffort(useDot)};
 }
 
@@ -477,6 +472,6 @@ TransformResult ChangeGoalHandler::finalize(
                       cachePopulations);
 
   return TransformResult(
-      std::move(resultsByStart), stats, initialLines,
+      std::move(resultsByStart), std::move(stats), initialLines,
       bufferBeginLine, bufferBeginCol, goalPos, std::move(resultGoalPositions));
 }

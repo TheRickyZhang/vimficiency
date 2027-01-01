@@ -176,10 +176,8 @@ template<CountClass C>
 RunningEffort buildCountedEffort(const Config& config, int count,
                                  KSId baseId, int span) {
   const KeyedSequence& baseKS = KeyedSequence::byId(baseId);
-  PhysicalKeys keys;
-  keys.append(CountToKeys::keysForCount(count));
-  keys.append(baseKS.keys);
-  RunningEffort effort(keys, config);
+  RunningEffort effort(CountToKeys::keysForCount(count), config);
+  effort.append(baseKS.keys, config);
   CountPenaltyInput input{count, span};
   double penalty = resolveCountPenalty<C>(input);
   if (penalty > 0.0) {
