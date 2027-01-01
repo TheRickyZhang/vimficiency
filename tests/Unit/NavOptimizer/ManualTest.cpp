@@ -24,13 +24,26 @@ TEST_F(NavOptimizer_ManualTest, CheaperCompletionCanUseAMoreExpensiveFirstMotion
     EXPECT_EQ(replay.lines, lines);
     EXPECT_EQ(Pos(replay.row, replay.col), goal.pos());
   }
-  auto params = NavOptimizerParams::dijkstra(2).withDirectionalPruning(false).withMaxResultsPerEndPos(2);
+  auto params = NavOptimizerParams::dijkstra(2).withMaxResultsPerEndPos(2);
   const auto results = NavOptimizer(config).optimize(lines, {0, 0}, goal, params, "wl").getResults();
   ASSERT_EQ(results.size(), 2u);
   EXPECT_EQ(results[0].getSequence().str(), "wl");
   EXPECT_DOUBLE_EQ(results[0].getCost(), 3);
   EXPECT_EQ(results[1].getSequence().str(), "ll");
   EXPECT_DOUBLE_EQ(results[1].getCost(), 5);
+}
+
+TEST_F(NavOptimizer_ManualTest, ReachesALineEndFromTheLinePastIt) {
+  NeovimOracle oracle;
+  const auto expectCheapest = [&](const Lines& lines, CursorPos start, CursorPos goal, const string& keys) {
+    const auto results = NavOptimizer(Config::qwerty()).optimize(lines, start, goal, {}).getResults();
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results.front().getSequence().str(), keys);
+    const auto replay = oracle.simulate(lines, start.line, start.col, keys);
+    EXPECT_EQ(Pos(replay.row, replay.col), goal.pos());
+  };
+  expectCheapest({"ab ab ab ab ab ab", "x"}, {0, 0}, {0, 15}, "jb");
+  expectCheapest({"x", "ab ab ab ab ab ab"}, {1, 16}, {1, 1}, "ke");
 }
 
 TEST_F(NavOptimizer_ManualTest, ForwardStart_CanUseBackwardCountedVerticalAfterOvershoot) {

@@ -25,20 +25,6 @@ using namespace std;
 namespace {
 
 // =============================================================================
-// A/B Comparison Configuration
-// =============================================================================
-
-constexpr bool ENABLE_COMPARISON = false;
-
-static NavOptimizerParams rangeParamsA() {
-  return NavOptimizerParams{};
-}
-
-static NavOptimizerParams rangeParamsB() {
-  return NavOptimizerParams{}.withDirectionalPruning(false);
-}
-
-// =============================================================================
 // Benchmark Infrastructure
 // =============================================================================
 
@@ -182,37 +168,21 @@ enum class DispatchScenario {
   ProseTailRange,
 };
 
-static vector<DispatchExploreCase> makeDispatchExploreCases(BufferShape shape,
-                                                            bool useDirectionalPruning) {
+static vector<DispatchExploreCase> makeDispatchExploreCases(BufferShape shape) {
   auto& seedMgr = SeedManager::instance();
   vector<DispatchExploreCase> cases;
   cases.reserve(DEFAULT_SEED_COUNT);
-  auto params = NavOptimizerParams{}.withDirectionalPruning(useDirectionalPruning);
   for (int i = 0; i < DEFAULT_SEED_COUNT; ++i) {
     RandomGen::seed(seedMgr.getSeed(i));
-    cases.emplace_back(generateBuffer(20, 30, shape), params);
+    cases.emplace_back(generateBuffer(20, 30, shape));
   }
   return cases;
 }
 
-static vector<DispatchExploreCase>& getDispatchExploreCases(DispatchScenario scenario,
-                                                            bool useDirectionalPruning) {
-  static vector<DispatchExploreCase> codeLikePruned =
-      makeDispatchExploreCases(BufferShape::CodeLike, true);
-  static vector<DispatchExploreCase> codeLikeNoPruning =
-      makeDispatchExploreCases(BufferShape::CodeLike, false);
-  static vector<DispatchExploreCase> prosePruned =
-      makeDispatchExploreCases(BufferShape::Prose, true);
-  static vector<DispatchExploreCase> proseNoPruning =
-      makeDispatchExploreCases(BufferShape::Prose, false);
-
-  switch (scenario) {
-    case DispatchScenario::CodeLikeTailRange:
-      return useDirectionalPruning ? codeLikePruned : codeLikeNoPruning;
-    case DispatchScenario::ProseTailRange:
-      return useDirectionalPruning ? prosePruned : proseNoPruning;
-  }
-  return codeLikePruned;
+static vector<DispatchExploreCase>& getDispatchExploreCases(DispatchScenario scenario) {
+  static vector<DispatchExploreCase> codeLike = makeDispatchExploreCases(BufferShape::CodeLike);
+  static vector<DispatchExploreCase> prose = makeDispatchExploreCases(BufferShape::Prose);
+  return scenario == DispatchScenario::ProseTailRange ? prose : codeLike;
 }
 
 static void runNavSetup(const NavSetup& s,
@@ -247,31 +217,27 @@ static void runRangeWithParams(const RangeBenchmarkSetup& cfg,
 // =============================================================================
 
 // Drives one catalog case (BufferSize/LineLength/BufferShape point goals and
-// RangeBufferLines range goals). useB selects the no-pruning A/B variant.
-static void BM_MotionCatalogCase(benchmark::State& state, NavCaseSpec spec, bool useB) {
+// RangeBufferLines range goals).
+static void BM_MotionCatalogCase(benchmark::State& state, NavCaseSpec spec) {
   vector<NavSetup> setups;
   setups.reserve(DEFAULT_SEED_COUNT);
   for (int i = 0; i < DEFAULT_SEED_COUNT; ++i)
     setups.push_back(buildNavSetup(spec, i));
-  NavOptimizerParams params =
-      useB ? spec.params.withDirectionalPruning(false) : spec.params;
   NavSearchStats totalStats;
   int iter = 0;
   for (auto _ : state) {
-    runNavSetup(setups[iter % static_cast<int>(setups.size())], params, totalStats);
+    runNavSetup(setups[iter % static_cast<int>(setups.size())], spec.params, totalStats);
     iter++;
   }
   setSearchCounters(state, totalStats);
 }
 
-static void BM_MotionRangeResultSize(benchmark::State& state, bool useB,
-                                      int rangeChars, int rangeLines) {
+static void BM_MotionRangeResultSize(benchmark::State& state, int rangeChars, int rangeLines) {
   auto setups = makeRangeSizeSetups(rangeChars, rangeLines);
-  auto params = useB ? rangeParamsB() : rangeParamsA();
   NavSearchStats totalStats;
   int iter = 0;
   for (auto _ : state) {
-    runRangeWithParams(setups[iter % static_cast<int>(setups.size())], params, totalStats);
+    runRangeWithParams(setups[iter % static_cast<int>(setups.size())], {}, totalStats);
     iter++;
   }
   setSearchCounters(state, totalStats);
@@ -279,9 +245,8 @@ static void BM_MotionRangeResultSize(benchmark::State& state, bool useB,
 
 template<bool UseFixedBuffer>
 static void BM_MotionExploreDispatch(benchmark::State& state,
-                                     DispatchScenario scenario,
-                                     bool useDirectionalPruning) {
-  auto& cases = getDispatchExploreCases(scenario, useDirectionalPruning);
+                                     DispatchScenario scenario) {
+  auto& cases = getDispatchExploreCases(scenario);
   constexpr size_t MAX_STATIC_TRANSITIONS = 128;
   constexpr size_t MAX_COUNTED_TRANSITIONS = 128;
   constexpr size_t MAX_FMOTION_TRANSITIONS = 32;
@@ -325,11 +290,7 @@ static void BM_MotionExploreDispatch(benchmark::State& state,
         Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isInGoalRange);
       };
 
-      if (c.params.useDirectionalPruning) {
-        c.explorer.exploreDirectionalStandardMotions(c.state, onStatic);
-      } else {
-        c.explorer.exploreAllStandardMotions(c.state, onStatic);
-      }
+      c.explorer.exploreDirectionalStandardMotions(c.state, onStatic);
       c.explorer.exploreCountedMotions(c.state, onCounted, onFMotion);
     } else {
       array<StaticTransition, MAX_STATIC_TRANSITIONS> staticTransitions;
@@ -363,11 +324,7 @@ static void BM_MotionExploreDispatch(benchmark::State& state,
         fMotionTransitions[fMotionCount++] = {motion, endpoint};
       };
 
-      if (c.params.useDirectionalPruning) {
-        c.explorer.exploreDirectionalStandardMotions(c.state, collectStatic);
-      } else {
-        c.explorer.exploreAllStandardMotions(c.state, collectStatic);
-      }
+      c.explorer.exploreDirectionalStandardMotions(c.state, collectStatic);
       c.explorer.exploreCountedMotions(c.state, collectCounted, collectFMotion);
 
       if (overflow) {
@@ -422,18 +379,6 @@ static void BM_MotionExploreDispatch(benchmark::State& state,
 // Registration
 // =============================================================================
 
-static void registerArgBenchmark(const string& name, void(*fn)(benchmark::State&, bool),
-                                 const vector<int>& args) {
-  auto* a = benchmark::RegisterBenchmark(
-      ENABLE_COMPARISON ? name + "/Standard" : name, fn, false);
-  for (int v : args) a->Arg(v);
-
-  if (ENABLE_COMPARISON) {
-    auto* b = benchmark::RegisterBenchmark(name + "/NoPruning", fn, true);
-    for (int v : args) b->Arg(v);
-  }
-}
-
 static int registerMotionBenchmarks = []() {
   // Explorable cases (BufferSize/LineLength/BufferShape/RangeBufferLines) come
   // from the shared catalog so the benchmark and explore tool agree on names +
@@ -441,14 +386,7 @@ static int registerMotionBenchmarks = []() {
   // identical to the prior RegisterBenchmark(...)->Arg(v) names, so the
   // dashboard timeline stays unbroken.
   for (const auto& spec : navCaseCatalog()) {
-    string name = "MotionOpt/" + spec.name;
-    benchmark::RegisterBenchmark(
-        ENABLE_COMPARISON ? name + "/Standard" : name,
-        BM_MotionCatalogCase, spec, false);
-    if (ENABLE_COMPARISON) {
-      benchmark::RegisterBenchmark(name + "/NoPruning",
-                                   BM_MotionCatalogCase, spec, true);
-    }
+    benchmark::RegisterBenchmark("MotionOpt/" + spec.name, BM_MotionCatalogCase, spec);
   }
 
   // RangeResultSize
@@ -458,34 +396,19 @@ static int registerMotionBenchmarks = []() {
            {"6cols", 6, 1},
            {"10cols", 10, 1},
            {"30_2ln", 30, 2}}) {
-    string benchName = "MotionOpt/RangeResultSize/" + label;
-    auto* a = benchmark::RegisterBenchmark(
-        ENABLE_COMPARISON ? benchName + "/Standard" : benchName,
-        BM_MotionRangeResultSize, false, chars, rangeLines);
-    if (ENABLE_COMPARISON) {
-      auto* b = benchmark::RegisterBenchmark(
-          benchName + "/NoPruning",
-          BM_MotionRangeResultSize, true, chars, rangeLines);
-    }
+    benchmark::RegisterBenchmark("MotionOpt/RangeResultSize/" + label,
+                                 BM_MotionRangeResultSize, chars, rangeLines);
   }
 
-  auto registerDispatchPair = [](const string& name,
-                                 DispatchScenario scenario,
-                                 bool useDirectionalPruning) {
+  auto registerDispatchPair = [](const string& name, DispatchScenario scenario) {
     benchmark::RegisterBenchmark(
-        name + "/Direct", BM_MotionExploreDispatch<false>, scenario, useDirectionalPruning);
+        name + "/Direct", BM_MotionExploreDispatch<false>, scenario);
     benchmark::RegisterBenchmark(
-        name + "/FixedBuffer", BM_MotionExploreDispatch<true>, scenario, useDirectionalPruning);
+        name + "/FixedBuffer", BM_MotionExploreDispatch<true>, scenario);
   };
 
-  registerDispatchPair("MotionOpt/ExploreDispatch/CodeLike/Pruned",
-                       DispatchScenario::CodeLikeTailRange, true);
-  registerDispatchPair("MotionOpt/ExploreDispatch/CodeLike/NoPruning",
-                       DispatchScenario::CodeLikeTailRange, false);
-  registerDispatchPair("MotionOpt/ExploreDispatch/Prose/Pruned",
-                       DispatchScenario::ProseTailRange, true);
-  registerDispatchPair("MotionOpt/ExploreDispatch/Prose/NoPruning",
-                       DispatchScenario::ProseTailRange, false);
+  registerDispatchPair("MotionOpt/ExploreDispatch/CodeLike/Pruned", DispatchScenario::CodeLikeTailRange);
+  registerDispatchPair("MotionOpt/ExploreDispatch/Prose/Pruned", DispatchScenario::ProseTailRange);
 
   return 0;
 }();

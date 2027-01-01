@@ -81,6 +81,11 @@ public:
     CursorPos pos = base.getPos();
     NavClassMask m = classesForRange(pos, goalRange_.first, goalRange_.last);
     exploreClasses(base, m, onStatic);
+    // `jb` and `ke` reach either end of a line from the line past it.
+    if (pos.line == goalRange_.first.line && pos < goalRange_.first && !has(m, NavClassMask::Down))
+      emitLineStep<true>(base, onStatic);
+    if (pos.line == goalRange_.last.line && pos > goalRange_.last && !has(m, NavClassMask::Up))
+      emitLineStep<false>(base, onStatic);
     if (pos < goalRange_.first) exploreScreenMotion(pos, 1, onStatic);
     if (pos > goalRange_.last) exploreScreenMotion(pos, -1, onStatic);
   }

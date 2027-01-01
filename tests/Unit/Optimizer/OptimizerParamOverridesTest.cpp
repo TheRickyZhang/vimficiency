@@ -117,19 +117,19 @@ TEST(OptimizerParamOverrides, BoolParsedAsZeroOneOrTrueFalse) {
   // Boolean encoding: the Lua-side `encode_optimizer_overrides` emits
   // 0/1, but the parser also tolerates true/false for human-authored
   // overrides (e.g. via :Vimfy debug commands).
-  for (auto encoded : {"nav:useDirectionalPruning=0",
-                       "nav:useDirectionalPruning=false"}) {
+  for (auto encoded : {"transform:allowLinewisePureDeletion=0",
+                       "transform:allowLinewisePureDeletion=false"}) {
     const auto overrides = parseGood(encoded);
-    NavOptimizerParams nav;
-    nav = overrides.resolved(nav);
-    EXPECT_FALSE(nav.useDirectionalPruning) << "encoded: " << encoded;
+    TransformOptimizerParams transform;
+    transform = overrides.resolved(transform);
+    EXPECT_FALSE(transform.allowLinewisePureDeletion) << "encoded: " << encoded;
   }
-  for (auto encoded : {"nav:useDirectionalPruning=1",
-                       "nav:useDirectionalPruning=true"}) {
-    NavOptimizerParams nav;
-    nav.useDirectionalPruning = false;  // start from non-default
-    nav = parseGood(encoded).resolved(nav);
-    EXPECT_TRUE(nav.useDirectionalPruning) << "encoded: " << encoded;
+  for (auto encoded : {"transform:allowLinewisePureDeletion=1",
+                       "transform:allowLinewisePureDeletion=true"}) {
+    TransformOptimizerParams transform;
+    transform.allowLinewisePureDeletion = false;  // start from non-default
+    transform = parseGood(encoded).resolved(transform);
+    EXPECT_TRUE(transform.allowLinewisePureDeletion) << "encoded: " << encoded;
   }
 }
 

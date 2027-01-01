@@ -980,8 +980,7 @@
     align: horizon,
     [
       - Only try motions that head toward the target
-      - Even without a heuristic, that saves 60% of the states
-      - We can miss paths that overshoot first, but that costs just 0.1% on my own moves
+      - Even without a heuristic, that saves about 45% of the states
     ],
     stack(
       spacing: 10pt,

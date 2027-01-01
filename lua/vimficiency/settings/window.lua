@@ -28,8 +28,7 @@ local v = vim.api
 local selection_ns = v.nvim_create_namespace("vimficiency_settings_selection")
 local expansion_ns = v.nvim_create_namespace("vimficiency_settings_expansion")
 
--- Soft cap on `kind = "setting"` labels. Picked to fit "Directional pruning"
--- (the longest current label) so the value column stays close enough to the
+-- Soft cap on `kind = "setting"` labels. Keeps the value column close enough to the
 -- label that the inline range hint has room on the right in a 40-col panel.
 -- Action labels are exempt — they render alone on their row.
 local MAX_LABEL_LENGTH = 19

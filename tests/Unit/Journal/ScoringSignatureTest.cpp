@@ -170,6 +170,9 @@ vector<Case> referenceCases() {
       // $
       {"nav_line_end", {"ab ab ab ab ab ab", "x"}, {"ab ab ab ab ab ab", "x"}, {0, 0}, {0, 16},
        "$"},
+      // jb, back from the line past the goal
+      {"nav_past_line_end", {"ab ab ab ab ab ab", "x"}, {"ab ab ab ab ab ab", "x"}, {0, 0}, {0, 15},
+       "$b"},
       // MovementLine penalty: 6j beats jjjjjj by 0.55
       {"nav_counted_j", rows, rows, {0, 2}, {6, 2}, "jjjjjj"},
       // BufferNavIndex counted w: 8w beats $bbbb and f;;
@@ -233,7 +236,7 @@ vector<Case> referenceCases() {
       {"comp_rename", {"int cnt = 0;", "cnt = cnt + 1;", "return cnt;"},
        {"int tot = 0;", "tot = tot + 1;", "return tot;"}, {0, 4}, {2, 9},
        "cwtot<Esc>j0cwtot<Esc>wwcwtot<Esc>jwcwtot<Esc>"},
-      // composition useDirectionalPruning
+      // composition directional pruning
       {"comp_two_edits_middle", {"first old line", "keep this untouched", "second old line"},
        {"abc line here", "keep this untouched", "def line here"}, {0, 0}, {2, 12},
        "c2wabc<Esc>A here<Esc>jj0c2wdef<Esc>A here<Esc>", true},

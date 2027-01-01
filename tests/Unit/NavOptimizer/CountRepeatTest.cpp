@@ -22,18 +22,16 @@ TEST_F(NavOptimizer_ManualTest, UnicodeHorizontalResultsReplayAtTheGoalByteColum
   NavOptimizer opt(Config::uniform());
   const auto check = [&](const Lines& lines, int start, int goal, const string& direct) {
     SCOPED_TRACE(::testing::Message() << lines << " from " << start << " to " << goal);
-    for (const bool directional : {true, false}) {
-      const auto params = NavOptimizerParams{}.withMinCountRepeat(2)
-          .withDirectionalPruning(directional).withMaxResultsPerEndPos(150).withMaxResults(150);
-      const auto results = opt.optimize(lines, {0, start}, CursorPos(0, goal), params).getResults();
-      EXPECT_TRUE(hasSequence(results, direct)) << direct << " in " << ::testing::PrintToString(results);
-      for (const auto& result : results) {
-        const auto& sequence = result.getSequence().str();
-        const auto replay = oracle.simulate(lines, 0, start, sequence);
-        EXPECT_EQ(replay.lines, lines) << sequence;
-        EXPECT_EQ(Pos(replay.row, replay.col), Pos(0, goal)) << sequence;
-        EXPECT_EQ(result.getGoalPos().pos(), Pos(replay.row, replay.col)) << sequence;
-      }
+    const auto params = NavOptimizerParams{}.withMinCountRepeat(2)
+        .withMaxResultsPerEndPos(150).withMaxResults(150);
+    const auto results = opt.optimize(lines, {0, start}, CursorPos(0, goal), params).getResults();
+    EXPECT_TRUE(hasSequence(results, direct)) << direct << " in " << ::testing::PrintToString(results);
+    for (const auto& result : results) {
+      const auto& sequence = result.getSequence().str();
+      const auto replay = oracle.simulate(lines, 0, start, sequence);
+      EXPECT_EQ(replay.lines, lines) << sequence;
+      EXPECT_EQ(Pos(replay.row, replay.col), Pos(0, goal)) << sequence;
+      EXPECT_EQ(result.getGoalPos().pos(), Pos(replay.row, replay.col)) << sequence;
     }
   };
   check({"éab"}, 0, 2, "l");

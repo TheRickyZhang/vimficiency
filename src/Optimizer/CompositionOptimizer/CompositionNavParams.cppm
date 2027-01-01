@@ -12,7 +12,6 @@ inline NavOptimizerParams navParamsForCompositionMotion(
       .withMinCountRepeat(params.minPrefixCount)
       .withMaxCountRepeat(params.maxPrefixCount)
       .withFMotionThreshold(params.fMotionThreshold)
-      .withDirectionalPruning(params.useDirectionalPruning)
       .withDistanceShape(params.distanceShape)
       .withColWeight(params.colWeight);
 }

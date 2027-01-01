@@ -76,11 +76,7 @@ vector<Suggestion> rankNavFrontier(
     emit(states.afterFMotion(base, motion, endpoint));
   };
 
-  if (params.useDirectionalPruning) {
-    explorer.exploreDirectionalStandardMotions(base, onStatic);
-  } else {
-    explorer.exploreAllStandardMotions(base, onStatic);
-  }
+  explorer.exploreDirectionalStandardMotions(base, onStatic);
   explorer.exploreCountedMotions(base, onCounted, onFMotion);
 
   vector<Suggestion> items = resultsByLanding.take();

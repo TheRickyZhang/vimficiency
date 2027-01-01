@@ -163,10 +163,10 @@ LandingNavResult NavOptimizer::optimize(
           Search::enqueueRangeState(std::move(next), pq, costMap, maxEffort, isTerminal);
         };
 
-    if (params.useDirectionalPruning && !range.containsPos(pos)) {
-      explorer.exploreDirectionalStandardMotions(s, onStatic);
-    } else {
+    if (range.containsPos(pos)) {
       explorer.exploreAllStandardMotions(s, onStatic);
+    } else {
+      explorer.exploreDirectionalStandardMotions(s, onStatic);
     }
     explorer.exploreCountedMotions(s, onCounted, onFMotion);
   }

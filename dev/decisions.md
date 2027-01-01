@@ -58,6 +58,14 @@ In the `gj` tab-landing pilot, the solver reached all six midpoint cases in six 
 - Oracle harness: `NeovimOracle::simulateScroll` sets window-local `'scroll'` (clamped to height in the lua) for one call; `windowHeight()` queries the real height. Headless nvim **can't resize its sole window** (`nvim_win_set_height` is a no-op there), so the property test uses the fixed headless height and mirrors it into `NavContext` rather than varying it. Trip wire: `Verify_ScrollMotions.ScrollMotionsMatchOracle`.
 - Migration note: this replaced the hand-written `CountedMiscMotions`/`ScrollMotions` unit tests (removed). `EXPLORABLE_MOTIONS` was found to be vestigial for search (only feeds `ALL_MOTIONS` parsing); doc corrected in `dev/core/keyboard.md`.
 
+## Directional pruning is not optional (2026-12-31)
+- Outside the goal range, navigation search only tries standard motions that head toward the goal. The `useDirectionalPruning` parameter that turned this off was removed.
+- Turning it off on recorded history showed two kinds of missed path. One was worth having: `jb` and `ke` reach either end of a line from the line past it. The search now tries one `j` or `k` past the goal's line.
+- The other was a small step the wrong way that lines up a later `<C-d>` or `<C-u>`. It explained most of what was left on recorded session edits under uniform costs, but nobody can plan scroll landings in advance, so finding it does not improve a suggestion.
+- With that step added, searching without pruning made QWERTY journal moves 0.13% cheaper for 37% more states. Session moves did not change.
+- Letting `$` and `0` through the pruning, and trying counted words from lines other than the goal's, were measured and rejected. The gains were about 0.1% or less, mostly from answers such as `8B` across lines.
+- To question this again, build both versions and compare them with `vimfy_quality`. [Explorer](../src/Optimizer/NavOptimizer/NavExplorer.cppm) · [Regression test](../tests/Unit/NavOptimizer/ManualTest.cpp)
+
 ## Planner trade-offs
 
 A constant collapse margin underpriced structural edits on wide lines. An early comparison against dense search found no plan-cost mismatches in 11,900 cases. That comparison harness has since been removed. The current seal checks carry candidate-specific assumptions and known counterexamples. [Seal evidence and limitations](optimizer/diff-generation.md)

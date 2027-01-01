@@ -22,7 +22,6 @@
 // enumerate motions, so these would be dead there.
 #define MOTION_CLASS_FIELDS(F)                                                          \
     F(int,  fMotionThreshold,      withFMotionThreshold,    3)                          \
-    F(bool, useDirectionalPruning, withDirectionalPruning,  true)                       \
     /* Heuristic = distanceWeight * (shape(lines) + colWeight * shape(cyclic cols)).    \
        distanceShape: 0 log2(1+d), 1 d^0.35, 2 sqrt, 3 linear. Their scales differ, so  \
        compare them at retuned distanceWeights: about 1, 1.5, 1 and 0.2. */             \

@@ -6,7 +6,7 @@
 //
 //   vimfy_quality freeze
 //   vimfy_quality run base.tsv
-//   vimfy_quality run new.tsv --set nav:useDirectionalPruning=0
+//   vimfy_quality run new.tsv --set nav:distanceWeight=0.9
 //   vimfy_quality compare base.tsv new.tsv...
 
 #include <cstdio>
