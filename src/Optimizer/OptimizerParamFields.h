@@ -26,7 +26,7 @@
     /* Heuristic = distanceWeight * (shape(lines) + colWeight * shape(cyclic cols)).    \
        distanceShape: 0 log2(1+d), 1 d^0.35, 2 sqrt, 3 linear. Their scales differ, so  \
        compare them at retuned distanceWeights: about 1, 1.5, 1 and 0.2. */             \
-    F(int,    distanceShape, withDistanceShape, 0)                                      \
+    F(int,    distanceShape, withDistanceShape, 2)                                      \
     F(double, colWeight,     withColWeight,     0.75)
 
 #define NAV_OWN_FIELDS(F)                                                               \

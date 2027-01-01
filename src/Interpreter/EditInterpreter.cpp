@@ -40,56 +40,33 @@ inline int clampedToLastChar(const Line& line, int col) {
   return min(col, line.lastCol());
 }
 
-void applyExclusiveMotionEdit(Lines& lines,
-                                     CursorPos& pos,
-                                     Mode& mode,
-                                     CharRange range,
-                                     VimCore::LineDeleteContext lineDeleteContext,
-                                     bool change, const IndentOptions& options,
-                                     int leftColOffset = 0, int rightColOffset = 0) {
-  auto resolved = change
-      ? VimCore::resolveExclusiveChangeRange(range, lines)
-      : VimCore::resolveExclusiveDeleteRange(range, lines, true);
+void applyMotionEdit(Lines& lines,
+                     CursorPos& pos,
+                     Mode& mode,
+                     CharRange range,
+                     bool inclusive,
+                     VimCore::LineDeleteContext lineDeleteContext,
+                     bool change, const IndentOptions& options,
+                     InsertState& insert,
+                     int leftColOffset = 0, int rightColOffset = 0) {
+  const auto resolved = change
+      ? (inclusive ? VimCore::ResolvedDeleteRange::characterwise(range)
+                   : VimCore::resolveExclusiveChangeRange(range, lines))
+      : (inclusive ? VimCore::resolveBlankLinePromotion(range, lines)
+                   : VimCore::resolveExclusiveDeleteRange(range, lines));
   if (!VimCore::preservesEditBoundary(resolved, lines, leftColOffset, rightColOffset)) return;
   if (change && resolved.kind == VimCore::ResolvedDeleteRangeKind::Linewise) {
-    LineRange lineRange = resolved.lineRange;
-    lineRange.normalize();
+    const LineRange lineRange = resolved.lineRange;
     VimCore::linewiseChangeWithAutoindent(
         lines, pos, mode,
         lineRange.beginLine, lineRange.endLine - 1, lines[lineRange.beginLine], options);
+    insert.didAutoindent = options.autoindent;
     return;
   }
   VimCore::deleteResolvedRangeAndUpdatePos(
       lines, resolved, pos, change ? Mode::Insert : Mode::Normal,
       lineDeleteContext);
   if (change) mode = Mode::Insert;
-}
-
-// -----------------------------------------------------------------------------
-// Word motion deletion helpers
-//
-// Special case from Vim docs: "For dw/dW on the last word of a line, the
-// newline is not included." This ONLY applies when:
-//   1. count == 1 (single word deletion)
-//   2. Motion crosses to next line
-//   3. Current line is non-empty (empty lines are "words" that include newline)
-// -----------------------------------------------------------------------------
-
-// Check if the "don't cross lines" special case applies
-bool shouldStopAtEndOfLine(int count, const CursorPos& initialPos,
-                                   const CursorPos& goalPos, const Lines& lines) {
-  return count == 1
-      && goalPos.line > initialPos.line
-      && !lines[initialPos.line].empty();
-}
-
-// Delete from pos to end of current line (inclusive of last char, but not newline)
-void deleteToEndOfLine(Lines& lines, CursorPos& pos) {
-  int lastCol = lines.getSize(pos.line) - 1;
-  if (lastCol >= pos.col) {
-    CharRange r(pos, CursorPos(pos.line, lastCol + 1));
-    VimCore::deleteRangeAndUpdatePos(lines, r, pos);
-  }
 }
 
 // Check if position is "past end" (col == line.size())
@@ -157,7 +134,8 @@ bool isValidNormalEditOnEmptyLine(string_view e) {
     case hash("c$"): case hash("C"): case hash("d$"): case hash("D"):
     case hash("J"): case hash("gJ"):
     // Char-delete operators on empty line: Vim no-ops, doesn't beep.
-    case hash("x"): case hash("X"):
+    case hash("x"): case hash("X"): case hash("s"):
+    case hash("d0"): case hash("d^"): case hash("c0"): case hash("c^"):
     // Dot-repeat: only valid if there's something to repeat. We assert at
     // dot-handling time; on empty line `.` itself is fine to dispatch.
     case hash("."):
@@ -166,7 +144,7 @@ bool isValidNormalEditOnEmptyLine(string_view e) {
     case hash("dw"): case hash("dW"): case hash("db"): case hash("dB"):
     case hash("de"): case hash("dE"): case hash("dge"): case hash("dgE"):
     case hash("d}"): case hash("d{"): case hash("d)"): case hash("d("):
-    case hash("dj"): case hash("dk"):
+    case hash("dj"): case hash("dk"): case hash("cj"): case hash("ck"):
     case hash("cw"): case hash("cW"): case hash("cb"): case hash("cB"):
     case hash("ce"): case hash("cE"): case hash("cge"): case hash("cgE"):
     case hash("c}"): case hash("c{"): case hash("c)"): case hash("c("):
@@ -236,62 +214,16 @@ int countedLines(int requested, int available) {
   return requested > 1 && available == 1 ? 0 : min(requested, available);
 }
 
-// dw/dW: delete to next word start (exclusive motion, special line-crossing rule)
-void deleteToNextWord(Lines& lines, CursorPos& pos, int count, bool big, Mode mode) {
-  CursorPos goalPos = pos;
-  for (int i = 0; i < count; i++) VimCore::motionWForOperator(goalPos, lines, big);
-
-  if (shouldStopAtEndOfLine(count, pos, goalPos, lines)) {
-    // Special case: single dw on non-empty line crossing to next line —
-    // Vim's "for dw on last word of line, the newline is not included".
-    deleteToEndOfLine(lines, pos);
-  } else if (isPastEndPosition(lines, goalPos)) {
-    // Motion wanted to go past EOF - delete to last char inclusive
-    goalPos.setCol(lines[goalPos.line].lastCol());
-    if (goalPos.line > pos.line || goalPos.col >= pos.col) {
-      CharRange r(pos, VimCore::onePastOnSameLine(lines, goalPos));
-      VimCore::deleteRangeAndUpdatePos(lines, r, pos, mode);
-    }
-  } else if (goalPos.line > pos.line || goalPos.col > pos.col) {
-    // Standard exclusive motion. Let resolveExclusiveDeleteRange handle the
-    // shape (characterwise / line-char / linewise per Vim's exclusive rules).
-    // The "last word of line, don't include newline" rule above already
-    // peeled off the only case where Vim deviates from standard exclusive.
-    CharRange r(pos, goalPos);
-    auto resolved = VimCore::resolveExclusiveDeleteRange(r, lines, true);
-    VimCore::deleteResolvedRangeAndUpdatePos(lines, resolved, pos, mode);
-  }
-}
-
-// db/dB: delete backward to word start (exclusive motion)
-void deleteBackToWordStart(Lines& lines, CursorPos& pos, int count, bool big, Mode mode) {
-  CursorPos initialPos = pos;
-  // `bckWordOperator` returns false only when Vim's bck_word would FAIL — i.e.,
-  // the FIRST dec_cursor at the start of any iteration hits the start of the
-  // buffer. Mid-iteration `dec_cursor()==-1` returns OK, so partial counts
-  // succeed gracefully (matching Vim's observable behavior).
-  if (!VimCore::bckWordOperator(initialPos, lines, big, count)) {
-    pos = initialPos;
-    return;
-  }
-
-  if (initialPos < pos) {
-    auto resolved = VimCore::resolveWordOperatorMotion(
-        VimCore::WordOperatorTarget::DeleteBackToWordBegin,
-        CharRange(initialPos, pos), pos, lines);
-    VimCore::deleteResolvedRangeAndUpdatePos(lines, resolved, pos, mode);
-  }
-}
-
 // dge/dgE: delete backward to previous word end (inclusive motion)
-void deleteBackToWordEnd(Lines& lines, CursorPos& pos, int count, bool big, Mode mode) {
+// Returns false when the motion fails, which cancels the operator.
+bool deleteBackToWordEnd(Lines& lines, CursorPos& pos, int count, bool big, Mode mode) {
   CursorPos initialPos = pos;
   // `bckEndWordOperator` returns false only on Vim's bckend_word FAIL — i.e.,
   // the initial dec_cursor at the start of an iteration hits start of buffer.
   // Mid-iteration `dec_cursor()==-1` returns OK, so partial counts succeed.
   if (!VimCore::bckEndWordOperator(initialPos, lines, big, count)) {
     pos = initialPos;
-    return;
+    return false;
   }
 
   if (initialPos < pos) {
@@ -304,9 +236,8 @@ void deleteBackToWordEnd(Lines& lines, CursorPos& pos, int count, bool big, Mode
               CharRange(initialPos, pos), pos, lines);
     VimCore::deleteResolvedRangeAndUpdatePos(lines, resolved, pos, mode);
   }
+  return true;
 }
-
-}  // namespace
 
 // Application
 // -----------------------------------------------------------------------------
@@ -315,12 +246,45 @@ void deleteBackToWordEnd(Lines& lines, CursorPos& pos, int count, bool big, Mode
 // Note: something like 3dw on a line may do nothing on 2nd/3rd dw, but since
 // we can't prune that easily without doing equivalent work as the action, it's fine.
 // TODO: we can apply the same technique to Motions as well
-void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
-               DotRepeat* lastEdit, bool hasLinesBelow,
-               int leftColOffset, int rightColOffset,
-               bool hasLinesAbove, int* pendingAutoindentLen, const IndentOptions& options) {
+// Neovim's insert_check, before each key.
+void beginInsertKey(InsertState& insert) {
+  if (insert.updateStartOrig) insert.startOrig = insert.start;
+}
+
+// Neovim's stop_arrow, before each change.
+void beginInsertChange(InsertState& insert, CursorPos pos) {
+  if (insert.moved) {
+    insert.start = pos;
+    if (insert.start.col > insert.startOrig.col && !insert.needUndo) insert.updateStartOrig = false;
+  } else if (insert.needUndo) {
+    insert.start = min<Pos>(insert.start, pos);
+  }
+  insert.moved = false;
+  insert.needUndo = false;
+}
+
+// The did_ai part of Neovim's stop_insert.
+void stripAutoindent(Lines& lines, CursorPos& pos) {
+  string& line = lines[pos.line];
+  const auto blank = [](char c) { return c == ' ' || c == '\t'; };
+  const size_t from = pos.col == ssize(line) && pos.col > 0 ? pos.col - 1 : pos.col;
+  if (!ranges::all_of(string_view(line).substr(from), blank)) return;
+  while (!line.empty() && blank(line.back())) line.pop_back();
+  pos.setCol(min(pos.col, lines.getSize(pos.line)));
+}
+
+void applyEditKeys(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
+                   DotRepeat* lastEdit, bool hasLinesBelow,
+                   int leftColOffset, int rightColOffset,
+                   bool hasLinesAbove, InsertState& insert, const IndentOptions& options) {
   // Lines invariant: buffer always has at least one line (minimum: {""})
   assert(!lines.empty());
+
+  const auto changeLines = [&](int firstLine, int lastLine) {
+    VimCore::linewiseChangeWithAutoindent(
+        lines, pos, mode, firstLine, lastLine, lines[firstLine], options);
+    insert.didAutoindent = options.autoindent;
+  };
 
   string storage;
   const string_view e = edit.base(storage);
@@ -335,7 +299,7 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
     if (edit.hasCount()) lastEdit->count = count;
     ParsedEdit repeat = lastEdit->asEdit();
     applyEdit(lines, pos, mode, repeat, nullptr, hasLinesBelow,
-              leftColOffset, rightColOffset, hasLinesAbove, pendingAutoindentLen, options);  // don't update lastEdit
+              leftColOffset, rightColOffset, hasLinesAbove, &insert, options);  // don't update lastEdit
     return;
   }
 
@@ -521,45 +485,26 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
       case hash("dd"):
         count = countedLines(count, n - pos.line);
         if (count == 0) return;
-        lines.erase(lines.begin() + pos.line, lines.begin() + pos.line + count);
-        // Maintain invariant: buffer always has at least one line
-        if (lines.empty()) {
-          lines.push_back("");
-        }
-        if (hasLinesBelow && pos.line > lines.lastLine()) {
-          // Cursor past end: real buffer has lines below. Leave pos.line
-          // unclamped; caller will apply 'k' to move back in range.
-          return;
-        }
-        pos.line = min(pos.line, lines.lastLine());
-        if constexpr (VimOptions::startOfLine()) {
-          pos.setCol(VimCore::firstNonBlankCursorCol(lines[pos.line]));
-        } else {
-          // Neovim default: dd resets targetCol to the clamped column
-          pos.setCol(min(pos.targetCol, lines[pos.line].lastCol()));
-        }
+        VimCore::deleteLineRangeAndUpdatePos(
+            lines, LineRange(pos.line, pos.line + count), pos, lineDeleteContext);
         return;
 
       case hash("cc"): case hash("S"): {
         count = countedLines(count, n - pos.line);
         if (count == 0) return;
-        const int last = pos.line + count - 1;
-        VimCore::linewiseChangeWithAutoindent(lines, pos, mode, pos.line, last, lines[pos.line], options);
+        changeLines(pos.line, pos.line + count - 1);
         return;
       }
 
       case hash("o"): case hash("O"): {
-        const int autoindentLen = e == "o" ? VimCore::openLineBelow(lines, pos, options)
-                                           : VimCore::openLineAbove(lines, pos, options);
-        if (pendingAutoindentLen != nullptr) *pendingAutoindentLen = autoindentLen;
+        if (e == "o") VimCore::openLineBelow(lines, pos, options);
+        else VimCore::openLineAbove(lines, pos, options);
+        insert.didAutoindent = options.autoindent;
         mode = Mode::Insert;
         return;
       }
 
       case hash("s"):
-        if (pos.col + count > m) {
-          assert(false && "s requires more chars");
-        }
         line.erase(pos.col, count);
         mode = Mode::Insert;
         return;
@@ -602,12 +547,17 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           }
           auto resolved = VimCore::resolveWordOperatorMotion(
               VimCore::WordOperatorTarget::DeleteToNextWord,
-              range, pos, lines, leftColOffset);
+              range, pos, lines);
           VimCore::deleteResolvedRangeAndUpdatePos(
               lines, resolved, pos, Mode::Normal, lineDeleteContext);
           return;
         }
-        deleteToNextWord(lines, pos, count, e == "dW", Mode::Normal);
+        {
+          CursorPos end = pos;
+          VimCore::fwdWordOperator(end, lines, e == "dW", count);
+          applyMotionEdit(lines, pos, mode, {pos, end}, false, lineDeleteContext, false, options,
+                          insert);
+        }
         return;
 
       case hash("de"):
@@ -624,7 +574,7 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           }
           auto resolved = VimCore::resolveWordOperatorMotion(
               VimCore::WordOperatorTarget::DeleteToWordEnd,
-              range, pos, lines, leftColOffset);
+              range, pos, lines);
           VimCore::deleteResolvedRangeAndUpdatePos(
               lines, resolved, pos, Mode::Normal, lineDeleteContext);
           return;
@@ -647,16 +597,20 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
 
           auto resolved = VimCore::resolveWordOperatorMotion(
               VimCore::WordOperatorTarget::DeleteBackToWordBegin,
-              range, pos, lines, leftColOffset);
+              range, pos, lines);
           VimCore::deleteResolvedRangeAndUpdatePos(
               lines, resolved, pos, Mode::Normal, lineDeleteContext);
           return;
         }
-        if (pos.line == 0 && pos.col == 0) {
-          // No word before cursor at buffer start; matches Vim's no-op.
-          return;
+        {
+          CursorPos begin = pos;
+          if (!VimCore::bckWordOperator(begin, lines, e == "dB", count)) {
+            pos = begin;
+            return;
+          }
+          applyMotionEdit(lines, pos, mode, {begin, pos}, false, lineDeleteContext, false, options,
+                          insert);
         }
-        deleteBackToWordStart(lines, pos, count, e == "dB", Mode::Normal);
         return;
 
       case hash("dge"):
@@ -678,7 +632,7 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           }
           auto resolved = VimCore::resolveWordOperatorMotion(
               VimCore::WordOperatorTarget::DeleteBackToWordEnd,
-              range, pos, lines, leftColOffset);
+              range, pos, lines);
           VimCore::deleteResolvedRangeAndUpdatePos(
               lines, resolved, pos, Mode::Normal, lineDeleteContext);
           return;
@@ -720,7 +674,7 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           int linesBelow = n - 1 - pos.line;
           int actualCount = std::min(count, linesBelow);
           int lastLine = pos.line + actualCount;
-          VimCore::linewiseChangeWithAutoindent(lines, pos, mode, pos.line, lastLine, lines[pos.line], options);
+          changeLines(pos.line, lastLine);
         }
         return;
 
@@ -730,16 +684,13 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           if (pos.line == 0) return;  // k motion fails → no-op
           int actualCount = std::min(count, pos.line);
           int beginLine = pos.line - actualCount;
-          VimCore::linewiseChangeWithAutoindent(lines, pos, mode, beginLine, pos.line, lines[beginLine], options);
+          changeLines(beginLine, pos.line);
         }
         return;
 
       case hash("d0"):
         if (count > 1) {
           debug("d0: count", count, "ignored (0 motion doesn't use count)");
-        }
-        if (pos.col == 0) {
-          assert(false && "d0 at column 0 has no effect");
         }
         {
           CharRange r(CursorPos(pos.line, 0), CursorPos(pos.line, pos.col));
@@ -752,11 +703,8 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           debug("d^: count", count, "ignored (^ motion doesn't use count)");
         }
         {
-          int firstNonBlank = VimCore::firstNonBlankColInLine(lines[pos.line]);
-          if (firstNonBlank >= pos.col) {
-            assert(false && "d^ at or before first non-blank has no effect");
-          }
-          CharRange r(CursorPos(pos.line, firstNonBlank), CursorPos(pos.line, pos.col));
+          CharRange r(CursorPos(pos.line, VimCore::firstNonBlankCursorCol(lines[pos.line])), pos);
+          r.normalize();
           VimCore::deleteRangeAndUpdatePos(lines, r, pos);
         }
         return;
@@ -769,8 +717,9 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           deleteToWordEnd(lines, pos, count, big, Mode::Insert, true);
         } else {
           CursorPos end = pos;
-          VimCore::fwdWordOperator(end, lines, big, count, true);
-          applyExclusiveMotionEdit(lines, pos, mode, {pos, end}, lineDeleteContext, true, options);
+          VimCore::fwdWordOperator(end, lines, big, count);
+          applyMotionEdit(lines, pos, mode, {pos, end}, false, lineDeleteContext, true, options,
+                          insert);
         }
         mode = Mode::Insert;
         return;
@@ -784,52 +733,25 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
 
       case hash("cb"):
       case hash("cB"):
-        if (pos.line == 0 && pos.col == 0) {
-          assert(false && "cb/cB at start of buffer has no effect");
-        }
         {
-          bool big = (e == "cB");
-          CursorPos initialPos = pos;
-          for (int i = 0; i < count; i++) VimCore::motionB(initialPos, lines, big);
-          if (initialPos < pos) {
-            // For cb/cB, don't delete across newline boundaries (same as cw/cW)
-            // If motion crossed to previous line and we're at col 0, only delete
-            // to end of the line where b landed
-            CursorPos goalPos;
-            if (initialPos.line < pos.line && pos.col == 0) {
-              // Delete to end of the line where b landed
-              goalPos = CursorPos(initialPos.line, lines[initialPos.line].lastCol());
-            } else {
-              goalPos = CursorPos(pos.line, pos.col > 0 ? pos.col - 1 : 0);
-            }
-            if (initialPos <= goalPos) {
-              CursorPos end =
-                  (initialPos.line < pos.line && pos.col == 0)
-                      ? CursorPos(initialPos.line, lines.getSize(initialPos.line))
-                      : CursorPos(pos.line, pos.col);
-              CharRange r(initialPos, end);
-              VimCore::deleteRangeAndUpdatePos(lines, r, pos, Mode::Insert);
-            }
+          CursorPos begin = pos;
+          if (!VimCore::bckWordOperator(begin, lines, e == "cB", count)) {
+            pos = begin;
+            return;
           }
-          mode = Mode::Insert;
+          applyMotionEdit(lines, pos, mode, {begin, pos}, false, lineDeleteContext, true, options,
+                          insert);
         }
         return;
 
       case hash("cge"):
       case hash("cgE"):
-        if (pos.line == 0 && pos.col == 0) {
-          assert(false && "cge/cgE at start of buffer has no effect");
-        }
-        deleteBackToWordEnd(lines, pos, count, e == "cgE", Mode::Insert);
-        mode = Mode::Insert;
+        if (deleteBackToWordEnd(lines, pos, count, e == "cgE", Mode::Insert)) mode = Mode::Insert;
         return;
 
       case hash("c0"):
         if (count > 1) {
           debug("c0: count", count, "ignored (0 motion doesn't use count)");
-        }
-        if (pos.col == 0) {
-          assert(false && "c0 at column 0 has no effect");
         }
         {
           CharRange r(CursorPos(pos.line, 0), CursorPos(pos.line, pos.col));
@@ -843,11 +765,8 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           debug("c^: count", count, "ignored (^ motion doesn't use count)");
         }
         {
-          int firstNonBlank = VimCore::firstNonBlankColInLine(lines[pos.line]);
-          if (firstNonBlank >= pos.col) {
-            assert(false && "c^ at or before first non-blank has no effect");
-          }
-          CharRange r(CursorPos(pos.line, firstNonBlank), CursorPos(pos.line, pos.col));
+          CharRange r(CursorPos(pos.line, VimCore::firstNonBlankCursorCol(lines[pos.line])), pos);
+          r.normalize();
           VimCore::deleteRangeAndUpdatePos(lines, r, pos, Mode::Insert);
         }
         mode = Mode::Insert;
@@ -860,8 +779,8 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
         count = countedLines(count, n - pos.line);
         if (count == 0) return;
         const int last = pos.line + count - 1;
-        if (e == "C" || e == "c$") mode = Mode::Insert;
-        VimCore::deleteRangeAndUpdatePos(lines, {pos, {last, lines.getSize(last)}}, pos, mode);
+        applyMotionEdit(lines, pos, mode, {pos, {last, lines.getSize(last)}}, true, lineDeleteContext,
+                        e == "C" || e == "c$", options, insert);
         return;
       }
 
@@ -871,36 +790,23 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
       case hash("d}"):
       case hash("c}"):
         {
-          CursorPos goalPos = pos;
-          for (int i = 0; i < count; i++) VimCore::motionParagraphNext(goalPos, lines);
-          // Paragraph-specific: } at EOF (last non-blank line) is inclusive.
-          bool atEof = goalPos.line == lines.lastLine()
-                    && !VimCore::isParagraphSeparatorLine(lines[goalPos.line]);
-          if (goalPos > pos || (atEof && goalPos >= pos)) {
-            CharRange range(pos, goalPos);
-            if (atEof) {
-              // Inclusive at EOF: extend end by one char to make half-open.
-              range.end = CursorPos(goalPos.line, std::min(goalPos.col + 1, lines.getSize(goalPos.line)));
-            }
-            applyExclusiveMotionEdit(
-                lines, pos, mode, range, lineDeleteContext, e[0] == 'c', options);
-          }
-          if (e[0] == 'c') mode = Mode::Insert;
+          CursorPos end = pos;
+          if (!VimCore::motionParagraphNext(end, lines, count)) return;
+          // On the last line } lands on the last character and is inclusive.
+          const bool inclusive = end.line == lines.lastLine() && !lines[end.line].empty();
+          if (inclusive) end = {end.line, lines.getSize(end.line)};
+          applyMotionEdit(lines, pos, mode, {pos, end}, inclusive, lineDeleteContext, e[0] == 'c',
+                          options, insert);
         }
         return;
 
       case hash("d{"):
       case hash("c{"):
         {
-          CursorPos initialPos = pos;
-          for (int i = 0; i < count; i++) VimCore::motionParagraphPrev(initialPos, lines);
-          // Backward: exclusive end = cursor pos (the higher end of the range).
-          if (initialPos < pos) {
-            CharRange range(initialPos, pos);
-            applyExclusiveMotionEdit(
-                lines, pos, mode, range, lineDeleteContext, e[0] == 'c', options);
-          }
-          if (e[0] == 'c') mode = Mode::Insert;
+          CursorPos begin = pos;
+          if (!VimCore::motionParagraphPrev(begin, lines, count)) return;
+          applyMotionEdit(lines, pos, mode, {begin, pos}, false, lineDeleteContext, e[0] == 'c',
+                          options, insert);
         }
         return;
 
@@ -912,33 +818,16 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
       case hash("d("):
       case hash("c("):
         {
-          // Vim's `nv_brace` runs findsent; the motion target may be either
-          // before or after the cursor regardless of `)` vs `(` direction
-          // (findsent's backward-scan-through-closers can return a backward
-          // position even for forward motion). The operator range is just
-          // [min, max) — applyExclusiveMotionEdit handles both shapes.
-          bool forward = e[1] == ')';
-          CursorPos motionPos = pos;
-          bool ok = true;
-          for (int i = 0; i < count && ok; i++) {
-            CursorPos endpoint = VimCore::sentenceOperatorEndpoint(
-                motionPos, lines, forward,
-                hasBoundaryContext ? (forward ? rightColOffset : leftColOffset) : 0,
-                hasBoundaryContext && (forward ? hasLinesBelow : hasLinesAbove));
-            if (endpoint == POSITION_OUTSIDE_BOUNDARY) {
-              ok = false;
-              break;
-            }
-            motionPos = endpoint;
-          }
-          if (ok && motionPos != pos) {
-            CursorPos lo = motionPos < pos ? motionPos : pos;
-            CursorPos hi = motionPos < pos ? pos : motionPos;
-            CharRange range(lo, hi);
-            applyExclusiveMotionEdit(
-                lines, pos, mode, range, lineDeleteContext, e[0] == 'c', options);
-          }
-          if (e[0] == 'c') mode = Mode::Insert;
+          // findsent's backward scan through closers can land before the cursor
+          // even for `)`, so the range is [min, max).
+          const bool forward = e[1] == ')';
+          const CursorPos endpoint = VimCore::sentenceOperatorEndpoint(
+              pos, lines, forward, count,
+              hasBoundaryContext ? (forward ? rightColOffset : leftColOffset) : 0,
+              hasBoundaryContext && (forward ? hasLinesBelow : hasLinesAbove));
+          if (endpoint == POSITION_OUTSIDE_BOUNDARY) return;
+          applyMotionEdit(lines, pos, mode, {min(pos, endpoint), max(pos, endpoint)}, false,
+                          lineDeleteContext, e[0] == 'c', options, insert);
         }
         return;
 
@@ -961,8 +850,6 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
       bool inner = (e[1] == 'i');
       char obj = e[2];
 
-      CharRange r(pos, pos);  // Default: empty range
-
       if (obj == 'w' || obj == 'W') {
         const auto word = VimCore::currentWord(pos, lines, !inner, obj == 'W',
                                                hasLinesAbove, hasLinesBelow, count);
@@ -970,51 +857,34 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           pos = lines.clamp(word.cursorOnFailure);
           return;
         }
-        if (!word.inclusive) {
-          applyExclusiveMotionEdit(lines, pos, mode, word.range, lineDeleteContext, op == 'c',
-                                   options, leftColOffset, rightColOffset);
-          return;
-        }
-        const auto effect = op == 'd' ? VimCore::resolveBlankLinePromotion(word.range, lines)
-                                      : VimCore::ResolvedDeleteRange::characterwise(word.range);
-        if (VimCore::preservesEditBoundary(effect, lines, leftColOffset, rightColOffset)) {
-          if (op == 'c') mode = Mode::Insert;
-          VimCore::deleteResolvedRangeAndUpdatePos(lines, effect, pos, mode,
-                                                   {hasLinesAbove, hasLinesBelow});
-        }
+        applyMotionEdit(lines, pos, mode, word.range, word.inclusive, lineDeleteContext, op == 'c',
+                        options, insert, leftColOffset, rightColOffset);
         return;
       }
-      bool isBracketObj = false;
-      // Quote objects
+
+      VimCore::TextObjectRange object;
+      const auto bracket = [&](char open, char close) {
+        object = VimCore::bracketTextObjectRange(
+            pos, lines, inner, open, close, count, leftColOffset, rightColOffset);
+      };
       if (obj == '"' || obj == '\'' || obj == '`') {
-        r = VimCore::quoteTextObjectRange(
-            pos, lines, inner, obj, leftColOffset, rightColOffset);
-        if (!r.isValid()) return;
-      }
-      // Bracket objects - handle both opening and closing chars
-      else if (obj == '(' || obj == ')' || obj == 'b') {
-        isBracketObj = true;
-        r = VimCore::bracketTextObjectRange(
-            pos, lines, inner, '(', ')', leftColOffset, rightColOffset);
+        object = {VimCore::quoteTextObjectRange(
+                      pos, lines, inner, obj, count, leftColOffset, rightColOffset), true};
+      } else if (obj == '(' || obj == ')' || obj == 'b') {
+        bracket('(', ')');
       } else if (obj == '{' || obj == '}' || obj == 'B') {
-        isBracketObj = true;
-        r = VimCore::bracketTextObjectRange(
-            pos, lines, inner, '{', '}', leftColOffset, rightColOffset);
+        bracket('{', '}');
       } else if (obj == '[' || obj == ']') {
-        isBracketObj = true;
-        r = VimCore::bracketTextObjectRange(
-            pos, lines, inner, '[', ']', leftColOffset, rightColOffset);
+        bracket('[', ']');
       } else if (obj == '<' || obj == '>') {
-        isBracketObj = true;
-        r = VimCore::bracketTextObjectRange(
-            pos, lines, inner, '<', '>', leftColOffset, rightColOffset);
+        bracket('<', '>');
       } else if (obj == 's') {
-        r = VimCore::sentenceTextObjectRange(pos, lines, inner);
+        object = VimCore::sentenceTextObjectRange(pos, lines, inner, count);
       } else if (obj == 'p') {
         // Paragraph text object: always linewise. Handle directly here and
         // return — the generic CharRange dispatch below doesn't fit.
         LineRange lineRange = VimCore::paragraphTextObjectRange(
-            pos.line, lines, inner);
+            pos.line, lines, inner, count);
         if (lineRange.beginLine < 0 || lineRange.endLine < 0 ||
             lineRange.beginLine >= lineRange.endLine) {
           // Vim's current_par FAIL: operator is cleared, cursor unchanged,
@@ -1022,49 +892,17 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           return;
         }
         if (op == 'd') {
-          VimCore::deleteLineRangeAndUpdatePos(lines, lineRange, pos);
+          VimCore::deleteLineRangeAndUpdatePos(lines, lineRange, pos, lineDeleteContext);
         } else {
-          // c: clear the affected line range, leave one empty line, enter
-          // insert at col 0. Mirrors Vim's cc-like linewise change.
-          int begin = lineRange.beginLine;
-          int end = std::min(lineRange.endLine, lines.lastLine() + 1);
-          lines.erase(lines.begin() + begin, lines.begin() + end);
-          lines.insert(lines.begin() + begin, std::string{});
-          pos.line = begin;
-          pos.setCol(0);
-          mode = Mode::Insert;
+          changeLines(lineRange.beginLine, lineRange.endLine - 1);
         }
         return;
       }
 
-      // Apply operator to range (all ranges are half-open [begin, end)).
-      if (r.isValid()) {
-        if (r.isEmpty()) {
-          // Quote/bracket on empty pair: buffer unchanged, cursor moves to
-          // the resolved range start. Matches Vim's current_quote on `i"`
-          // over empty quotes.
-          pos = r.begin;
-          if (op == 'c') mode = Mode::Insert;
-        } else if ((isBracketObj || obj == 's') && r.spansMultiple()) {
-          // Multi-line bracket or sentence text objects may need linewise promotion
-          // (op_delete in Vim merges the leading-blanks/full-line case into a
-          // linewise delete) or backed-up adjustment (`:help exclusive-linewise`).
-          VimCore::ResolvedDeleteRange resolved =
-              op == 'c'
-                  ? VimCore::resolveExclusiveChangeRange(r, lines)
-                  : VimCore::resolveExclusiveDeleteRange(r, lines, true);
-          VimCore::deleteResolvedRangeAndUpdatePos(
-              lines, resolved, pos, op == 'c' ? Mode::Insert : Mode::Normal);
-          if (op == 'c') mode = Mode::Insert;
-        } else if (op == 'd') {
-          VimCore::deleteRangeAndUpdatePos(lines, r, pos);
-        } else {  // op == 'c'
-          VimCore::deleteRangeAndUpdatePos(lines, r, pos, Mode::Insert);
-          mode = Mode::Insert;
-        }
-      } else if (op == 'c' && !isBracketObj) {
-        mode = Mode::Insert;
-      }
+      if (!object.range.isValid()) return;
+      if (object.range.isEmpty()) pos = object.range.begin;
+      applyMotionEdit(lines, pos, mode, object.range, object.inclusive, lineDeleteContext, op == 'c',
+                      options, insert);
       return;
     }
   }
@@ -1072,43 +910,27 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
   if (mode == Mode::Insert) {
     switch (hash(e)) {
       case hash("<Esc>"):
-        // Vim's autoindent strip on `<Esc>` (the `did_ai` path in change.c).
-        // If `<CR>` inserted autoindent and nothing user-typed (other than
-        // whitespace within the autoindent prefix) has happened since,
-        // truncate the line to "". Trip wire: `Verify_InsertNewline`
-        // (`i <CR><Esc>` on `[" "]` — autoindent " " on line 1 must strip).
-        if (pendingAutoindentLen != nullptr && *pendingAutoindentLen > 0 &&
-            pos.line >= 0 && pos.line <= lines.lastLine()) {
-          const std::string& line = lines[pos.line];
-          int ai = *pendingAutoindentLen;
-          if (lines.getSize(pos.line) == ai && pos.col == ai) {
-            bool allWhitespace = true;
-            for (char c : line) {
-              if (c != ' ' && c != '\t') { allWhitespace = false; break; }
-            }
-            if (allWhitespace) {
-              lines[pos.line].clear();
-              pos.setCol(0);
-            }
-          }
-          *pendingAutoindentLen = 0;
-        }
+        if (insert.didAutoindent) stripAutoindent(lines, pos);
+        insert.didAutoindent = false;
         if (pos.col > 0) pos.setCol(pos.col - 1);
         mode = Mode::Normal;
         return;
 
-      case hash("<BS>"):
-        if (pos.col == 0 && pos.line == 0) {
-          // Vim: `<BS>` at start of buffer beeps, otherwise no-op. Match that.
-          return;
-        }
+      // Port of Neovim's ins_bs (insert.c). 'backspace' holds "start", not
+      // "nostop": <C-w> and <C-u> stop where the insert began, then go past it.
+      case hash("<BS>"): case hash("<C-w>"): case hash("<C-u>"): {
+        if (pos.col == 0 && pos.line == 0) return;
+        beginInsertChange(insert, pos);
         if (pos.col == 0) {
-          // Join with previous line
-          int prevLen = lines.getSize(pos.line - 1);
+          const int previousLen = lines.getSize(pos.line - 1);
           CursorPos joinPos(pos.line - 1, 0);
           VimCore::joinLineRange(lines, joinPos, 2, false);
-          pos = CursorPos(pos.line - 1, prevLen);
-        } else {
+          if (pos.line == insert.start.line) insert.start = {pos.line - 1, previousLen};
+          pos = CursorPos(pos.line - 1, previousLen);
+          insert.didAutoindent = false;
+          return;
+        }
+        if (e == "<BS>") {
           // `smarttab` + `bs=indent`: when cursor sits inside leading
           // whitespace, `<BS>` deletes back to the previous shiftwidth boundary
           // in one press (not one char). Mirrors ChangeGoalHandler's
@@ -1132,23 +954,44 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
           }
           lines[pos.line].replace(deleteToCol, pos.col - deleteToCol, fill, ' ');
           pos.setCol(deleteToCol + fill);
+        } else {
+          int stop = pos.line == insert.startOrig.line && insert.startOrig.col < pos.col
+              ? insert.startOrig.col : 0;
+          if (e == "<C-u>" && options.autoindent) {
+            const int indent = static_cast<int>(IndentOptions::leadingIndent(line).size());
+            if (indent < pos.col) stop = max(stop, indent);
+          }
+          int col = pos.col;
+          int wordClass = 0;
+          do {
+            const int previous = VimChar::previous(line, col);
+            if (e == "<C-w>") {
+              const int previousClass = VimChar::wordClass(line, previous);
+              if (wordClass != 0 && previousClass != wordClass) break;
+              wordClass = previousClass;
+            }
+            col = previous;
+          } while (col > stop);
+          line.erase(col, pos.col - col);
+          pos.setCol(col);
+        }
+        if (pos.col <= 1) insert.didAutoindent = false;
+        // Neovim nightlies from vim-patch 9.2.1538 on also move `start` back here.
+        if (pos.line == insert.startOrig.line) {
+          insert.startOrig.col = min(insert.startOrig.col, pos.col);
         }
         return;
+      }
 
       case hash("<Del>"):
-        {
-          int len = lines.getSize(pos.line);
-          if (pos.col >= len && pos.line >= lines.lastLine()) {
-            assert(false && "<Del> at end of buffer has no effect");
-          }
-          if (pos.col >= len) {
-            // At end of line - join with next line
-            VimCore::joinLineRange(lines, pos, 2, false);
-          } else {
-            // Delete char at cursor
-            CharRange r(pos, CursorPos(pos.line, pos.col + 1));
-            VimCore::deleteRangeAndUpdatePos(lines, r, pos, Mode::Insert);
-          }
+        beginInsertChange(insert, pos);
+        insert.didAutoindent = false;
+        if (pos.col < m) {
+          line.erase(pos.col, VimChar::next(line, pos.col) - pos.col);
+          pos.setCol(pos.col);
+        } else if (pos.line < lines.lastLine()) {
+          VimCore::joinLineRange(lines, pos, 2, false);
+          pos.setCol(m);
         }
         return;
 
@@ -1166,6 +1009,7 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
         // Trip wires: `Verify_InsertNewline` (`ib<CR><Esc>` strips moved
         // trailing whitespace; `i<CR><CR><Esc>` truncates the first
         // autoindented line on the second `<CR>`).
+        beginInsertChange(insert, pos);
         if (!options.autoindent) {
           VimCore::insertText(lines, pos, "\n");
           return;
@@ -1182,96 +1026,75 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
         }
         rightPart.erase(0, rightStart);
         std::string autoindent = options.openedIndent(leftPart);
-        bool truncateOldLine =
-            pendingAutoindentLen != nullptr && *pendingAutoindentLen > 0;
+        bool truncateOldLine = insert.didAutoindent;
         std::string newLineContent = autoindent + rightPart;
         lines[pos.line] = truncateOldLine ? std::string{} : leftPart;
         lines.insert(lines.begin() + pos.line + 1, newLineContent);
         pos.line += 1;
         pos.setCol(static_cast<int>(autoindent.size()));
-        if (pendingAutoindentLen != nullptr) {
-          *pendingAutoindentLen = static_cast<int>(autoindent.size());
-        }
+        insert.didAutoindent = true;
         return;
       }
 
-      case hash("<C-u>"):
-        if (pos.col == 0) {
-          assert(false && "<C-u> at start of line has no effect");
-        }
-        {
-          CharRange r(CursorPos(pos.line, 0), CursorPos(pos.line, pos.col));
-          VimCore::deleteRangeAndUpdatePos(lines, r, pos, Mode::Insert);
-        }
-        return;
-
-      case hash("<C-w>"):
-        if (pos.col == 0) {
-          assert(false && "<C-w> at start of line has no effect");
-        }
-        {
-          int col = pos.col - 1;
-          const string& ln = lines[pos.line];
-          // Skip whitespace backwards
-          while (col > 0 &&
-                 VimCore::CharMask::isBlank(ln[col])) {
-            col--;
-          }
-          // Delete word chars backwards
-          VimCore::CharMask curr(ln[col]);
-          if (curr.smallWord()) {
-            while (col > 0 &&
-                   VimCore::CharMask::isSmallWord(ln[col - 1])) {
-              col--;
-            }
-          } else if (!curr.blank()) {
-            // Non-word, non-blank: delete punctuation sequence
-            while (col > 0) {
-              VimCore::CharMask prev(ln[col - 1]);
-              if (prev.smallWord() || prev.blank()) break;
-              col--;
-            }
-          }
-          CharRange r(CursorPos(pos.line, col), CursorPos(pos.line, pos.col));
-          VimCore::deleteRangeAndUpdatePos(lines, r, pos, Mode::Insert);
-        }
-        return;
-
+      // An arrow at the buffer or line edge beeps and changes nothing.
       case hash("<Left>"):
-        if (pos.col == 0) {
-          assert(false && "<Left> at start of line has no effect");
-        }
-        pos.setCol(pos.col - 1);
+        if (pos.col == 0) return;
+        pos.setCol(VimChar::previous(line, pos.col));
+        insert.moved = true;
+        insert.didAutoindent = false;
         return;
 
       case hash("<Right>"):
-        if (pos.col >= lines.getSize(pos.line)) {
-          assert(false && "<Right> at end of line has no effect");
-        }
-        pos.setCol(pos.col + 1);
+        if (pos.col >= m) return;
+        pos.setCol(VimChar::next(line, pos.col));
+        insert.moved = true;
+        insert.didAutoindent = false;
         return;
 
-      case hash("<Up>"):
-        if (pos.line == 0) {
-          assert(false && "<Up> at first line has no effect");
+      case hash("<Up>"): case hash("<Down>"): {
+        const int target = pos.line + (e == "<Up>" ? -1 : 1);
+        if (target < 0 || target > lines.lastLine()) return;
+        if (insert.didAutoindent) {
+          CursorPos left = pos;
+          stripAutoindent(lines, left);
         }
-        pos.line--;
-        // Insert mode <Up>/<Down> use sticky column behavior like j/k
-        pos.clampColPreservingTarget(min(pos.targetCol, lines.getSize(pos.line)));
+        pos.line = target;
+        pos.clampColPreservingTarget(min(pos.targetCol, lines.getSize(target)));
+        insert.moved = true;
+        insert.didAutoindent = false;
         return;
-
-      case hash("<Down>"):
-        if (pos.line >= lines.lastLine()) {
-          assert(false && "<Down> at last line has no effect");
-        }
-        pos.line++;
-        // Insert mode <Up>/<Down> use sticky column behavior like j/k
-        pos.clampColPreservingTarget(min(pos.targetCol, lines.getSize(pos.line)));
-        return;
+      }
     }
   }
 
   assert(false && "Unknown edit");
+}
+
+}  // namespace
+
+void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
+               DotRepeat* lastEdit, bool hasLinesBelow,
+               int leftColOffset, int rightColOffset,
+               bool hasLinesAbove, InsertState* insertState, const IndentOptions& options) {
+  InsertState local;
+  InsertState& insert = insertState ? *insertState : local;
+  const bool wasInsert = mode == Mode::Insert;
+  if (wasInsert) beginInsertKey(insert);
+  applyEditKeys(lines, pos, mode, edit, lastEdit, hasLinesBelow, leftColOffset, rightColOffset,
+                hasLinesAbove, insert, options);
+  // A dot repeat already recorded its start through the nested call.
+  if (!wasInsert && mode == Mode::Insert && edit.edit != ".") {
+    const bool openLine = edit.edit == "o" || edit.edit == "O";
+    const Pos start(pos.line, openLine ? 0 : pos.col);
+    insert = {.didAutoindent = insert.didAutoindent, .start = start, .startOrig = start};
+  }
+}
+
+void typeText(Lines& lines, CursorPos& pos, InsertState& insert, string_view text) {
+  beginInsertKey(insert);
+  beginInsertChange(insert, pos);
+  VimCore::insertText(lines, pos, text);
+  insert.didAutoindent = false;
 }
 
 // =============================================================================

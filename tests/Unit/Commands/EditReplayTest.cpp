@@ -107,6 +107,53 @@ TEST(EditReplayTest, CountedLineEditsAtTheEndOfTheBuffer) {
   OracleReplay::expectModelMatchesOracle(oracle, {""}, {0, 0}, "c$X<Esc>");
 }
 
+TEST(EditReplayTest, LinewiseChangesKeepTheirIndentOnlyOnceTyped) {
+  struct Case {
+    Lines lines;
+    CursorPos cursor;
+    vector<string> changes;
+  };
+  NeovimOracle oracle;
+  for (const Case& test : vector<Case>{
+           {{" ", "", "", ""}, {0, 0}, {"cc", "2cc", "S", "cj", "2ciW", "2ciw", "c}", "cip"}},
+           {{"  a", "", "", ""}, {0, 2}, {"cc", "cj", "2ciW", "c}"}},
+           {{"x", "  a b", "", "c"}, {3, 0}, {"cb", "2cb", "3cb", "4cb", "c{"}},
+           {{"  a", "\tb", "", "c"}, {1, 0}, {"cc", "ck", "cip", "cap", "c{"}},
+           {{"f(", "  a", "  b", ")"}, {1, 2}, {"cib", "cab", "cis"}}}) {
+    for (const string& change : test.changes) {
+      for (const string_view typed : {"<Esc>", "x<Esc>", "<CR><Esc>", "<CR>x<Esc>"}) {
+        OracleReplay::expectModelMatchesOracle(
+            oracle, test.lines, test.cursor, change + string(typed));
+      }
+    }
+  }
+}
+
+TEST(EditReplayTest, CountsThatRunPastTheBufferCancelTheCommand) {
+  NeovimOracle oracle;
+  OracleReplay::expectModelMatchesOracle(oracle, {""}, {0, 0}, "3cipx<Esc>");
+  OracleReplay::expectModelMatchesOracle(oracle, {"."}, {0, 0}, "3d}");
+  OracleReplay::expectModelMatchesOracle(oracle, {".a", ""}, {0, 0}, "2dw");
+  OracleReplay::expectModelMatchesOracle(oracle, {"ab", "  ", "c"}, {0, 1}, "2D");
+  OracleReplay::expectModelMatchesOracle(oracle, {"(a (b) c)"}, {0, 4}, "3di(");
+}
+
+TEST(EditReplayTest, SentenceObjectsAtTheEndOfTheLine) {
+  NeovimOracle oracle;
+  OracleReplay::expectModelMatchesOracle(oracle, {"a!"}, {0, 1}, "dis");
+  OracleReplay::expectModelMatchesOracle(oracle, {" ?"}, {0, 1}, "dis");
+}
+
+TEST(EditReplayTest, InsertDeletesStopWhereTheInsertBegan) {
+  NeovimOracle oracle;
+  for (const string_view sequence : {
+      "Ab<C-w><Esc>", "Ab<C-w><C-w><Esc>", "A b<C-u><C-u><Esc>", "A<Left><C-w>x<C-w><Esc>",
+      "cc<BS>x<C-w><Esc>", "o<Up><Esc>", "A<Del><Esc>", "i<Up><BS><Esc>"}) {
+    OracleReplay::expectModelMatchesOracle(oracle, {"  ab"}, {0, 2}, sequence);
+    OracleReplay::expectModelMatchesOracle(oracle, {"ab", "  cd"}, {1, 2}, sequence);
+  }
+}
+
 TEST(EditReplayTest, FindOperatorsRespectComposingCharacters) {
   NeovimOracle oracle;
   const Lines lines{"aéb\u0301a"};

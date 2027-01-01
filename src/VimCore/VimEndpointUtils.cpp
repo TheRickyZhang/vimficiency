@@ -211,8 +211,12 @@ size_t nextUnescapedQuote(string_view line, size_t from, char quote) {
   return col;
 }
 
-CharRange quotePairRange(string_view line, Pos open, int closeCol, bool isInner) {
-  if (isInner) return {CursorPos(open.line, open.col + 1), CursorPos(open.line, closeCol)};
+CharRange quotePairRange(string_view line, Pos open, int closeCol, bool isInner, int count) {
+  // From a count of 2, `i"` takes the quotes too but still no white space.
+  if (isInner) {
+    const int quotes = count > 1;
+    return {CursorPos(open.line, open.col + 1 - quotes), CursorPos(open.line, closeCol + quotes)};
+  }
 
   int end = closeCol + 1;
   while (end < ssize(line) && CharMask::isWhitespace(line[end])) ++end;
@@ -222,10 +226,10 @@ CharRange quotePairRange(string_view line, Pos open, int closeCol, bool isInner)
   return {CursorPos(open.line, open.col), CursorPos(open.line, end)};
 }
 
-// Port of Neovim's current_quote (textobject.c:1542), non-Visual operator path,
-// count == 1. Returns the deletion range as a half-open CharRange.
+// Port of Neovim's current_quote (textobject.c:1542), non-Visual operator path.
+// Returns the deletion range as a half-open CharRange.
 CharRange quoteTextObjectRange(CursorPos cursor, const Lines& lines, bool isInner,
-                               char quote, int leftColOffset, int rightColOffset) {
+                               char quote, int count, int leftColOffset, int rightColOffset) {
   int lineIdx = std::clamp(cursor.line, 0, lines.lastLine());
   const string& ln = lines[lineIdx];
   int len = static_cast<int>(ln.size());
@@ -252,7 +256,7 @@ CharRange quoteTextObjectRange(CursorPos cursor, const Lines& lines, bool isInne
     if (close == string::npos) return CHAR_RANGE_OUTSIDE_BOUNDARY;
   }
 
-  CharRange range = quotePairRange(ln, {lineIdx, static_cast<int>(open)}, close, isInner);
+  CharRange range = quotePairRange(ln, {lineIdx, static_cast<int>(open)}, close, isInner, count);
   if (crossesColumnBoundary(range, lines, leftColOffset, rightColOffset)) {
     return CHAR_RANGE_OUTSIDE_BOUNDARY;
   }
@@ -309,15 +313,10 @@ pair<int, int> bracketForwardEntryColumns(const Lines& lines, Pos opener, char c
   return {first, origin == left ? left - 1 : left};
 }
 
-static CursorPos findBracketOpen(const Lines& lines, CursorPos pos, char open, char close) {
-  if (pos.line < 0 || pos.line > lines.lastLine()) return POSITION_OUTSIDE_BOUNDARY;
-  const int start = bracketSearchOrigin(lines[pos.line], pos.col, open);
-  const CursorPos preceding = precedingBracketOpen(lines, {pos.line, start}, open, close);
-  if (preceding.line >= 0) return preceding;
-
+static CursorPos followingBracketOpen(const Lines& lines, Pos after, char open, char close) {
   int depth = 0;
-  for (int row = pos.line; row <= lines.lastLine(); ++row) {
-    const int first = row == pos.line ? max(0, start + 1) : 0;
+  for (int row = after.line; row <= lines.lastLine(); ++row) {
+    const int first = row == after.line ? max(0, after.col + 1) : 0;
     for (int col = first; col < lines.getSize(row); ++col) {
       const char bracket = textObjectBracketAt(lines[row], col, open, close);
       if (bracket == close) ++depth;
@@ -328,6 +327,20 @@ static CursorPos findBracketOpen(const Lines& lines, CursorPos pos, char open, c
     }
   }
   return POSITION_OUTSIDE_BOUNDARY;
+}
+
+// The first search picks the direction; each further count repeats it.
+static CursorPos findBracketOpen(const Lines& lines, CursorPos pos, char open, char close, int count) {
+  if (pos.line < 0 || pos.line > lines.lastLine()) return POSITION_OUTSIDE_BOUNDARY;
+  const Pos origin(pos.line, bracketSearchOrigin(lines[pos.line], pos.col, open));
+  CursorPos found = precedingBracketOpen(lines, origin, open, close);
+  const bool backward = found.line >= 0;
+  if (!backward) found = followingBracketOpen(lines, origin, open, close);
+  while (--count > 0 && found.line >= 0) {
+    found = backward ? precedingBracketOpen(lines, found, open, close)
+                     : followingBracketOpen(lines, found, open, close);
+  }
+  return found;
 }
 
 static bool hasOddQuoteCount(string_view line, int end) {
@@ -403,31 +416,31 @@ static bool inIndent(const Lines& lines, CursorPos pos) {
   return true;
 }
 
-CharRange bracketTextObjectRange(CursorPos cursor, const Lines& lines, bool isInner,
-                                 char open, char close, int leftColOffset,
-                                 int rightColOffset) {
-  const CursorPos openPos = findBracketOpen(lines, cursor, open, close);
-  if (openPos.line < 0) return CHAR_RANGE_OUTSIDE_BOUNDARY;
+TextObjectRange bracketTextObjectRange(CursorPos cursor, const Lines& lines, bool isInner,
+                                       char open, char close, int count, int leftColOffset,
+                                       int rightColOffset) {
+  const CursorPos openPos = findBracketOpen(lines, cursor, open, close, count);
+  if (openPos.line < 0) return {};
   const CursorPos closePos = matchingBracketClose(lines, openPos, close, lines.lastLine());
-  if (closePos.line < 0) return CHAR_RANGE_OUTSIDE_BOUNDARY;
+  if (closePos.line < 0) return {};
 
   if (!isInner) {
     // Around: simple inclusive range [open, close+1).
     CharRange range(openPos, VimCore::onePastOnSameLine(lines, closePos));
     if (crossesColumnBoundary(range, lines, leftColOffset, rightColOffset)) {
-      return CHAR_RANGE_OUTSIDE_BOUNDARY;
+      return {};
     }
-    return range;
+    return {range, true};
   }
 
   // Inner: port of current_block (textobject.c:955). Start is incl past open;
   // cursor is decl from close, skipping leading indent on the close's line.
   CursorPos start = openPos;
-  if (incl(lines, start) == -1) return CHAR_RANGE_OUTSIDE_BOUNDARY;
+  if (incl(lines, start) == -1) return {};
 
   CursorPos last = closePos;
   bool sol = (last.col == 0);
-  if (decl(lines, last) == -1) return CHAR_RANGE_OUTSIDE_BOUNDARY;
+  if (decl(lines, last) == -1) return {};
   while (inIndent(lines, last)) {
     sol = true;
     if (decl(lines, last) == -1) break;
@@ -438,7 +451,7 @@ CharRange bracketTextObjectRange(CursorPos cursor, const Lines& lines, bool isIn
     // Motion exclusive; advance cursor past indent line boundary.
     CursorPos end = last;
     if (incl(lines, end) == -1) {
-      return CHAR_RANGE_OUTSIDE_BOUNDARY;
+      return {};
     }
     range = CharRange(start, end);
   } else if (start <= last) {
@@ -452,209 +465,57 @@ CharRange bracketTextObjectRange(CursorPos cursor, const Lines& lines, bool isIn
   }
 
   if (crossesColumnBoundary(range, lines, leftColOffset, rightColOffset)) {
-    return CHAR_RANGE_OUTSIDE_BOUNDARY;
+    return {};
   }
-  return range;
+  return {range, !sol};
 }
 
 // =============================================================================
 // Paragraph endpoint/range computation
 // =============================================================================
 
-// Core implementation - computes endpoint without boundary checking
-template<bool Forward, LineEdgeType Edge>
-static int motionParagraphEndpointCore(int cursorLine, const Lines& lines) {
-  int n = static_cast<int>(lines.size());
-  cursorLine = std::clamp(cursorLine, 0, n - 1);
-  bool cursorOnBlank = isParagraphSeparatorLine(lines[cursorLine]);
-
-  int result = cursorLine;
-
-  if constexpr (Edge == LineEdgeType::BlockEdge) {
-    // Edge of current same-type block
-    if constexpr (Forward) {
-      result = paragraphEndLine(lines, cursorLine);
-    } else {
-      result = paragraphStartLine(lines, cursorLine);
-    }
-  } else if constexpr (Edge == LineEdgeType::GapEdge) {
-    // Edge of blank line run adjacent to current paragraph
-    if constexpr (Forward) {
-      // Find end of trailing blank lines (after current paragraph)
-      int blockEnd = paragraphEndLine(lines, cursorLine);
-      if (cursorOnBlank) {
-        // Already on blanks - return end of blank run
-        result = blockEnd;
-      } else if (blockEnd + 1 < n &&
-                 isParagraphSeparatorLine(lines[blockEnd + 1])) {
-        // Skip past non-blank paragraph, find end of following blank run
-        result = paragraphEndLine(lines, blockEnd + 1);
-      } else {
-        // No trailing blanks
-        result = blockEnd;
-      }
-    } else {
-      // Find start of leading blank lines (before current paragraph)
-      int blockStart = paragraphStartLine(lines, cursorLine);
-      if (cursorOnBlank) {
-        // Already on blanks - return start of blank run
-        result = blockStart;
-      } else if (blockStart > 0 &&
-                 isParagraphSeparatorLine(lines[blockStart - 1])) {
-        // Skip past non-blank paragraph, find start of preceding blank run
-        result = paragraphStartLine(lines, blockStart - 1);
-      } else {
-        // No leading blanks
-        result = blockStart;
-      }
-    }
-  } else if constexpr (Edge == LineEdgeType::NextEdge) {
-    // Edge of next block (}/{ motions go to blank line separator)
-    if constexpr (Forward) {
-      // Skip current blank lines
-      int i = cursorLine;
-      while (i < n && isParagraphSeparatorLine(lines[i])) {
-        i++;
-      }
-      if (i >= n) {
-        // All blanks to end - return last line
-        result = n - 1;
-      } else {
-        // Scan forward for next blank line
-        i++;
-        while (i < n && !isParagraphSeparatorLine(lines[i])) {
-          i++;
-        }
-        // Return blank line, or last line if not found
-        result = (i < n) ? i : n - 1;
-      }
-    } else {
-      // Skip current blank lines
-      int i = cursorLine;
-      while (i > 0 && isParagraphSeparatorLine(lines[i])) {
-        i--;
-      }
-      // Scan backward for previous blank line
-      i--;
-      while (i >= 0 && !isParagraphSeparatorLine(lines[i])) {
-        i--;
-      }
-      // Return blank line, or line 0 if not found
-      result = max(i, 0);
-    }
-  }
-
-  return result;
+int motionParagraphEndpoint(int cursorLine, const Lines& lines, bool forward, bool hasLinesOutside) {
+  CursorPos pos(cursorLine, 0);
+  if (forward) motionParagraphNext(pos, lines);
+  else motionParagraphPrev(pos, lines);
+  const bool atEdge = pos.line == (forward ? lines.lastLine() : 0);
+  return hasLinesOutside && atEdge ? LINE_OUTSIDE_BOUNDARY : pos.line;
 }
 
-template<bool Forward, LineEdgeType Edge>
-int motionParagraphEndpoint(int cursorLine, const Lines& lines, bool hasLinesOutside) {
-  int result = motionParagraphEndpointCore<Forward, Edge>(cursorLine, lines);
+// Port of Neovim's current_par (textobject.c:1333), non-Visual operator path.
+LineRange paragraphTextObjectRange(int cursorLine, const Lines& lines, bool isInner, int count) {
+  const auto white = [&](int line) { return isBlankLine(lines[line]); };
+  const int last = lines.lastLine();
 
-  // Boundary check
-  if (hasLinesOutside) {
-    int lastLine = lines.lastLine();
-    if constexpr (Forward) {
-      if (result >= lastLine) {
-        return LINE_OUTSIDE_BOUNDARY;
-      }
-    } else {
-      if (result <= 0) {
-        return LINE_OUTSIDE_BOUNDARY;
-      }
+  int start = cursorLine;
+  const bool whiteInFront = white(start);
+  while (start > 0) {
+    if (whiteInFront ? !white(start - 1) : white(start - 1) || startsParagraph(lines, start)) break;
+    start--;
+  }
+
+  int end = start;
+  while (end <= last && white(end)) end++;
+  end--;
+
+  int remaining = count - (isInner && whiteInFront);
+  while (remaining--) {
+    if (end == last) return LINE_RANGE_OUTSIDE_BOUNDARY;
+    const bool doWhite = isInner && white(end + 1);
+    if (!doWhite) {
+      end++;
+      while (end < last && !white(end + 1) && !startsParagraph(lines, end + 1)) end++;
+    }
+    if (remaining == 0 && whiteInFront && !isInner) break;
+    if (!isInner || doWhite) {
+      while (end < last && white(end + 1)) end++;
     }
   }
 
-  return result;
-}
-
-// Explicit instantiations for templated version
-template int motionParagraphEndpoint<true, LineEdgeType::BlockEdge>(int, const Lines&, bool);
-template int motionParagraphEndpoint<true, LineEdgeType::GapEdge>(int, const Lines&, bool);
-template int motionParagraphEndpoint<true, LineEdgeType::NextEdge>(int, const Lines&, bool);
-template int motionParagraphEndpoint<false, LineEdgeType::BlockEdge>(int, const Lines&, bool);
-template int motionParagraphEndpoint<false, LineEdgeType::GapEdge>(int, const Lines&, bool);
-template int motionParagraphEndpoint<false, LineEdgeType::NextEdge>(int, const Lines&, bool);
-
-LineRange paragraphTextObjectRange(int cursorLine, const Lines& lines,
-                                   bool isInner, int topBoundary,
-                                   int bottomBoundary) {
-  // Faithful port of Neovim's `current_par` (textobject.c) for count=1.
-  // Differs from `}`/`{` motion: text object uses `linewhite` (whitespace-only
-  // OR empty), motion uses strict empty-line check.
-  int n = static_cast<int>(lines.size());
-
-  int startLine = std::clamp(cursorLine, 0, n - 1);
-  bool whiteInFront = isBlankLine(lines[startLine]);
-
-  // Move start back through same-blankness lines.
-  while (startLine > 0 && isBlankLine(lines[startLine - 1]) == whiteInFront) {
-    startLine--;
+  if (!isInner && !whiteInFront && !white(end)) {
+    while (start > 0 && white(start - 1)) start--;
   }
-
-  // Move end forward through same-blankness lines.
-  int endLine = startLine;
-  while (endLine < n && isBlankLine(lines[endLine]) == whiteInFront) {
-    endLine++;
-  }
-  endLine--;
-
-  bool prevStartIsWhite = whiteInFront;
-  bool doWhite = false;
-  if (isInner) {
-    // `ip`: just the current same-blankness block. No extension.
-  } else {
-    // At EOF: if current block is white, FAIL (no following non-white para to
-    // wrap with). If non-white, skip forward extension and absorb all leading
-    // blanks (any kind) backward — Vim's observable behavior for `ap` on a
-    // paragraph that runs to buffer end.
-    if (endLine >= n - 1) {
-      if (whiteInFront) return LINE_RANGE_OUTSIDE_BOUNDARY;
-      while (startLine > 0 && isBlankLine(lines[startLine - 1])) {
-        startLine--;
-      }
-    } else {
-      doWhite = true;
-      int t = endLine + 1;
-      while (t < n) {
-        if (isBlankLine(lines[t]) != prevStartIsWhite) {
-          // The next block's blankness drives where the second forward-extend
-          // loop runs. Cursor-on-white → entering non-white → doWhite=false →
-          // extend through the non-white para. Cursor-on-non-white → entering
-          // white → doWhite=true → extend through trailing blanks AND include
-          // one extra line for the gap before the next non-white block.
-          doWhite = isBlankLine(lines[t]);
-          if (doWhite) endLine++;
-          break;
-        }
-        t++;
-      }
-      endLine++;
-      while (endLine < n && isBlankLine(lines[endLine]) == doWhite) endLine++;
-      endLine--;
-      prevStartIsWhite = doWhite;
-
-      // If we didn't wrap a blank gap (forward extension landed on non-white),
-      // look for blanks preceding the start.
-      if (!whiteInFront && startLine > 0) {
-        bool startIsWhite = !prevStartIsWhite;
-        while (startLine > 0 &&
-               isBlankLine(lines[startLine - 1]) == startIsWhite) {
-          startLine--;
-          startIsWhite = !startIsWhite;
-        }
-      }
-    }
-  }
-
-  int finalEndLine = endLine + 1;
-  if (topBoundary >= 0 && startLine <= topBoundary) {
-    return LINE_RANGE_OUTSIDE_BOUNDARY;
-  }
-  if (bottomBoundary >= 0 && finalEndLine > bottomBoundary) {
-    return LINE_RANGE_OUTSIDE_BOUNDARY;
-  }
-  return LineRange(startLine, finalEndLine);
+  return LineRange(start, end + 1);
 }
 
 // =============================================================================
@@ -738,20 +599,20 @@ CursorPos sentenceMotionEndpoint(CursorPos cursor, const Lines& lines, bool forw
 }
 
 static CursorPos sentenceOperatorEndpointCore(CursorPos cursor, const Lines& lines,
-                                              bool forward) {
+                                              bool forward, int count) {
   // Port of Neovim's `nv_brace` (normal.c) operator path: run findsent with
-  // the raw past-EOL semantics, return the resulting position. If findsent
-  // signals FAIL, return cursor unchanged so the interpreter applies no edit
-  // (matches Vim's `clearopbeep`).
+  // the raw past-EOL semantics, return the resulting position. A findsent FAIL
+  // has no endpoint, which cancels the operator (Vim's `clearopbeep`).
   CursorPos result = lines.clamp(cursor);
-  bool ok = findSentenceForOperator(result, lines, forward, 1);
-  if (!ok) return cursor;
+  bool ok = findSentenceForOperator(result, lines, forward, count);
+  if (!ok) return POSITION_OUTSIDE_BOUNDARY;
   return result;
 }
 
 CursorPos sentenceOperatorEndpoint(CursorPos cursor, const Lines& lines, bool forward,
-                                   int boundaryOffset, bool hasLinesOutside) {
-  CursorPos result = sentenceOperatorEndpointCore(cursor, lines, forward);
+                                   int count, int boundaryOffset, bool hasLinesOutside) {
+  CursorPos result = sentenceOperatorEndpointCore(cursor, lines, forward, count);
+  if (result == POSITION_OUTSIDE_BOUNDARY) return result;
   if (sentenceOperatorEndpointOutsideBoundary(
           result, lines, forward, boundaryOffset, hasLinesOutside)) {
     return POSITION_OUTSIDE_BOUNDARY;
@@ -785,9 +646,8 @@ static void findSentForward(const Lines& lines, CursorPos& pos, int count, bool 
   }
 }
 
-// Port of Neovim's current_sent (textobject.c:794), non-Visual operator path,
-// count == 1. Returns the half-open deletion range matching what Vim's
-// op_delete would produce from the (start_pos, cursor, inclusive) triple
+// Port of Neovim's current_sent (textobject.c:794), non-Visual operator path.
+// Returns the half-open deletion range matching what Vim's op_delete would produce from the (start_pos, cursor, inclusive) triple
 // current_sent leaves behind.
 //
 // The translation to half-open CharRange:
@@ -796,8 +656,8 @@ static void findSentForward(const Lines& lines, CursorPos& pos, int count, bool 
 //     original position), which is NUL position if cursor was on a real char
 //     at end of line. op_delete then deletes [start.col, end.col) on the
 //     same line, which extends through the line's last char.
-CharRange sentenceTextObjectRange(CursorPos cursor, const Lines& lines, bool isInner,
-                                  CursorPos leftBoundary, CursorPos rightBoundary) {
+TextObjectRange sentenceTextObjectRange(CursorPos cursor, const Lines& lines, bool isInner,
+                                        int count) {
   bool include = !isInner;
   CursorPos start = cursor;  // start_pos
   CursorPos pos = cursor;    // whitespace scan helper
@@ -820,7 +680,7 @@ CharRange sentenceTextObjectRange(CursorPos cursor, const Lines& lines, bool isI
     start = cursor;
   }
 
-  int ncount = include ? 2 : 1;
+  int ncount = include ? count * 2 : count;
   if (!include && startBlank) ncount--;
 
   if (ncount > 0) {
@@ -866,13 +726,7 @@ CharRange sentenceTextObjectRange(CursorPos cursor, const Lines& lines, bool isI
   } else {
     resultEnd = rangeEnd;
   }
-  if (leftBoundary.isValid() && resultStart <= leftBoundary) {
-    return CHAR_RANGE_OUTSIDE_BOUNDARY;
-  }
-  if (rightBoundary.isValid() && resultEnd > rightBoundary) {
-    return CHAR_RANGE_OUTSIDE_BOUNDARY;
-  }
-  return CharRange(resultStart, resultEnd);
+  return {CharRange(resultStart, resultEnd), vimInclusive};
 }
 
 // =============================================================================

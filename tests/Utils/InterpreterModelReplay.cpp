@@ -17,22 +17,18 @@ using namespace std;
 namespace {
 
 bool applyInsertSpecial(Lines& lines, CursorPos& cursor, Mode& mode,
-                        string_view special, int* pendingAutoindentLen, const IndentOptions& options) {
-  // `<CR>` carries autoindent semantics — route through `applyEdit` so the
-  // strip-leading-RHS-and-prepend-autoindent rule fires and pendingAutoindent
-  // gets set for the next `<Esc>`.
+                        string_view special, InsertState& insert, const IndentOptions& options) {
+  // Checked before parseDisplayChar, which would insert a plain newline.
   if (special == "<CR>") {
     Edit::applyEdit(lines, cursor, mode, ParsedEdit(special), nullptr, false,
-                    0, 0, false, pendingAutoindentLen, options);
+                    0, 0, false, &insert, options);
     return true;
   }
 
   optional<char> display = parseDisplayChar(special);
   if (display) {
     char c = *display;
-    VimCore::insertText(lines, cursor, string_view(&c, 1));
-    // Any user-typed char (including space) clears the pending-strip state.
-    if (pendingAutoindentLen != nullptr) *pendingAutoindentLen = 0;
+    Edit::typeText(lines, cursor, insert, string_view(&c, 1));
     return true;
   }
 
@@ -43,21 +39,19 @@ bool applyInsertSpecial(Lines& lines, CursorPos& cursor, Mode& mode,
   if (find(editSpecials.begin(), editSpecials.end(), special)
       != editSpecials.end()) {
     Edit::applyEdit(lines, cursor, mode, ParsedEdit(special), nullptr, false,
-                    0, 0, false, pendingAutoindentLen, options);
-    if (pendingAutoindentLen != nullptr) *pendingAutoindentLen = 0;
+                    0, 0, false, &insert, options);
     return true;
   }
   return false;
 }
 
 void applyTypedText(Lines& lines, CursorPos& cursor, Mode& mode,
-                    string_view text, int* pendingAutoindentLen, const IndentOptions& options) {
+                    string_view text, InsertState& insert, const IndentOptions& options) {
   assert(mode == Mode::Insert);
   size_t i = 0;
   while (i < text.size()) {
     if (text.substr(i).starts_with("<C-v><Tab>")) {
-      VimCore::insertText(lines, cursor, "\t");
-      *pendingAutoindentLen = 0;
+      Edit::typeText(lines, cursor, insert, "\t");
       i += std::string_view("<C-v><Tab>").size();
       continue;
     }
@@ -66,7 +60,7 @@ void applyTypedText(Lines& lines, CursorPos& cursor, Mode& mode,
       if (close != string_view::npos) {
         string_view special = text.substr(i, close - i + 1);
         if (applyInsertSpecial(lines, cursor, mode, special,
-                               pendingAutoindentLen, options)) {
+                               insert, options)) {
           i = close + 1;
           continue;
         }
@@ -75,9 +69,7 @@ void applyTypedText(Lines& lines, CursorPos& cursor, Mode& mode,
 
     size_t nextSpecial = text.find('<', i + 1);
     string_view literal = text.substr(i, nextSpecial - i);
-    VimCore::insertText(lines, cursor, literal);
-    // Literal user typing clears pending strip.
-    if (pendingAutoindentLen != nullptr) *pendingAutoindentLen = 0;
+    Edit::typeText(lines, cursor, insert, literal);
     i += literal.size();
   }
 }
@@ -95,18 +87,15 @@ InterpreterReplayResult replayActions(
     Lines lines, CursorPos cursor, const Actions& actions, const IndentOptions& options) {
   Mode mode = Mode::Normal;
   string pendingMovements;
-  // Tracks Vim's `did_ai` across tokens within this sequence — set by `<CR>`
-  // when autoindent inserts whitespace, cleared by `<Esc>` (and by typed text
-  // that isn't part of the autoindent itself).
-  int pendingAutoindentLen = 0;
+  InsertState insert;
   DotRepeat lastEdit;
   string insertKeys;
   auto apply = [&](const ParsedEdit& edit) {
     Edit::applyEdit(lines, cursor, mode, edit, &lastEdit, false,
-                    0, 0, false, &pendingAutoindentLen, options);
+                    0, 0, false, &insert, options);
   };
   auto type = [&](string_view text) {
-    applyTypedText(lines, cursor, mode, text, &pendingAutoindentLen, options);
+    applyTypedText(lines, cursor, mode, text, insert, options);
   };
   auto leaveInsert = [&] {
     // For i/a the count repeats the insert body. For o/O each copy starts
@@ -137,7 +126,7 @@ InterpreterReplayResult replayActions(
       switch (token.kind) {
         case TokenKind::Movement:
           pendingMovements += text;
-          pendingAutoindentLen = 0;
+          insert.didAutoindent = false;
           break;
         case TokenKind::Delete:
         case TokenKind::Change:
@@ -152,7 +141,7 @@ InterpreterReplayResult replayActions(
           if (token.kind == TokenKind::Change) {
             DotRepeat change;
             Edit::applyEdit(lines, cursor, mode, pe, &change, false,
-                            0, 0, false, &pendingAutoindentLen, options);
+                            0, 0, false, &insert, options);
             if (mode != Mode::Insert) return;  // clearopbeep flushes this batch.
             lastEdit = std::move(change);
           } else {

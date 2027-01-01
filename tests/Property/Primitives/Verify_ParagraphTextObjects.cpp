@@ -40,12 +40,12 @@ auto ParagraphTextObjSpecDomain() {
   return fuzztest::StructOf<ParagraphTextObjSpec>(
       ParagraphLinesDomain(1, 6),
       fuzztest::InRange<int>(0, 200),
-      fuzztest::InRange<int>(0, 3));
+      fuzztest::InRange<int>(0, 5));
 }
 
 string paragraphTextObjCommand(int kind) {
-  static constexpr array<string_view, 4> commands = {
-      "dap", "dip", "cap<Esc>", "cip<Esc>",
+  static constexpr array<string_view, 6> commands = {
+      "dap", "dip", "cap<Esc>", "cip<Esc>", "capx<Esc>", "cipx<Esc>",
   };
   return string(commands[clamp(kind, 0, static_cast<int>(commands.size()) - 1)]);
 }

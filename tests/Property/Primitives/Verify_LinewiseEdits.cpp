@@ -3,9 +3,8 @@
 //
 // `dd` deletes N lines linewise; `cc`/`S` change them with autoindent. Counted
 // semantics matter: `2dd` deletes 2 contiguous lines as one operation, not
-// `dd` twice (the cursor relocates between sequential dds).
-//
-// `cc`/`S` `<Esc>` variants are excluded pending ins_esc autoindent-strip port.
+// `dd` twice (the cursor relocates between sequential dds). The kept indent
+// disappears on an immediate `<Esc>`, so `cc`/`S` run with and without typing.
 
 #include <fuzztest/fuzztest.h>
 #include <gtest/gtest.h>
@@ -35,6 +34,10 @@ auto LinesDomain(int minLines, int maxLines) {
       .WithMaxSize(maxLines);
 }
 
+constexpr array<string_view, 9> COMMANDS = {
+    "dd", "dj", "dk", "cc<Esc>", "ccx<Esc>", "S<Esc>", "S<CR>x<Esc>", "cj<Esc>", "ck<Esc>",
+};
+
 struct LinewiseSpec {
   vector<string> lines;
   int cursorIndex;
@@ -46,14 +49,13 @@ auto LinewiseSpecDomain() {
   return fuzztest::StructOf<LinewiseSpec>(
       LinesDomain(1, 5),
       fuzztest::InRange<int>(0, 100),
-      fuzztest::InRange<int>(0, 1),  // dd, dj (extend if needed)
+      fuzztest::InRange<int>(0, static_cast<int>(COMMANDS.size()) - 1),
       fuzztest::InRange<int>(0, 5));
 }
 
 string linewiseCommand(int kind, int count) {
   string countStr = (count < 2) ? "" : to_string(count);
-  static constexpr array<string_view, 2> commands = {"dd", "dj"};
-  return countStr + string(commands[clamp(kind, 0, 1)]);
+  return countStr + string(COMMANDS[kind]);
 }
 
 class VerifyLinewiseEdits {
@@ -62,9 +64,6 @@ class VerifyLinewiseEdits {
     Lines lines(spec.lines);
     CursorPos cursor = lines.cursorFromFlatIndexClamped(spec.cursorIndex);
     string seq = linewiseCommand(spec.commandKind, spec.count);
-
-    // Skip `dj` from last line — it requires a line below.
-    if (spec.commandKind == 1 && cursor.line == lines.lastLine()) return;
 
     OracleReplay::expectModelMatchesOracle(oracle_, lines, cursor, seq, "linewise edit primitive");
   }

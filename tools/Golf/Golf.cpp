@@ -371,7 +371,10 @@ void writeJson(const vector<Row>& rows, const Options& options, optional<double>
     const Evaluated& e = row.evaluated;
     json entry = {{"id", row.id}, {"title", row.title}, {"outcome", name(e.outcome)}};
     if (row.bestScore > 0) entry["best"] = row.bestScore;
-    if (e.outcome == Outcome::Scored) entry["keys"] = e.keys;
+    if (e.outcome == Outcome::Scored) {
+      entry["keys"] = e.keys;
+      entry["sequence"] = e.seq;
+    }
     if (compared(row)) entry["band"] = scoreBand(row);
     if (e.outcome == Outcome::NoResult || e.outcome == Outcome::Unsupported) entry["detail"] = e.detail;
     challenges.push_back(std::move(entry));

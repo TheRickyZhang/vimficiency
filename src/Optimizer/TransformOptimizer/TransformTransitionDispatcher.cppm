@@ -18,9 +18,7 @@ export import vf.Effort.EffortBank;
 export import vf.Keyboard.Config;
 export import vf.Keyboard.KeyedSequence;
 export import vf.Boundary.TransformBoundary;
-export import vf.Types.CharLineRange;
 export import vf.Types.CharRange;
-export import vf.Types.LineCharRange;
 export import vf.Types.LineRange;
 export import vf.Types.Lines;
 export import vf.VimCore.VimEditUtils;
@@ -173,33 +171,7 @@ struct TransformTransitionDispatcher {
     if (deleteEffect.kind != VimCore::ResolvedDeleteRangeKind::Linewise) {
       return EntryCurswant::Ignored;
     }
-    return deleteEffect.linewiseCursorPolicy ==
-               VimCore::LinewiseDeleteCursorPolicy::LinewiseCommand
-        ? LINEWISE_COMMAND_CURSWANT : EntryCurswant::Required;
-  }
-
-  // A first delete that a motion promoted to linewise either ignores the entry
-  // curswant or clamps it like dd; replaying it from an end-of-line curswant
-  // tells which. Oracle probe: ClampedLinewiseDelete in tests/Debug.
-  EntryCurswant promotedLinewiseCurswant(const VimCore::ResolvedDeleteRange& deleteEffect,
-                                         const TransformEditorState& afterDeletion) const {
-    const CursorPos entry = baseState.getPos();
-    const CursorPos landing = afterDeletion.getPos();
-    const Lines& lines = afterDeletion.getLines();
-    if (landing.line < 0 || landing.line > lines.lastLine()) return EntryCurswant::Required;
-
-    const CursorPos fromEol = TransformSimulator::afterResolvedDeletion(
-        TransformSimulator::withPos(baseState.getEditorState(),
-                                    CursorPos(entry.line, entry.col, TARGETCOL_EOL)),
-        deleteEffect, lineDeleteContext(transformBoundary)).getPos();
-    if (fromEol.pos() == landing.pos() && fromEol.targetCol == landing.targetCol) {
-      return EntryCurswant::Ignored;
-    }
-    const int lastCol = lines[landing.line].lastCol();
-    const bool clampsLikeDd = fromEol.line == landing.line && fromEol.col == lastCol &&
-                              fromEol.targetCol == TARGETCOL_EOL &&
-                              landing.col == std::min(entry.col, lastCol);
-    return clampsLikeDd ? LINEWISE_COMMAND_CURSWANT : EntryCurswant::Required;
+    return deleteEffect.endAdjusted ? EntryCurswant::Ignored : LINEWISE_COMMAND_CURSWANT;
   }
 
   void continueWithEdit(TransformEditorState&& next, const SequenceBinding& sourceCmd,
@@ -235,7 +207,6 @@ struct TransformTransitionDispatcher {
     if constexpr (!PureDeletion) {
       switch (resolved.kind) {
         case VimCore::ResolvedDeleteRangeKind::Characterwise:
-        case VimCore::ResolvedDeleteRangeKind::LineChar:
           emitGoalStates(mode.onDeletionGoal(
               afterDeletion, baseState, sourceCmd, repeatLanding));
           return;
@@ -265,9 +236,6 @@ struct TransformTransitionDispatcher {
     if (action.deleteEffectValid) {
       afterDeletion = TransformSimulator::afterResolvedDeletion(
           baseState.getEditorState(), deleteEffect, lineDeleteContext(transformBoundary));
-      if (entryCurswant == EntryCurswant::Required && !baseState.getPathTail()) {
-        entryCurswant = promotedLinewiseCurswant(deleteEffect, *afterDeletion);
-      }
       deleteReachedGoal = finishTransition(*afterDeletion, sourceCmd, entryCurswant);
     }
     if constexpr (PureDeletion) {

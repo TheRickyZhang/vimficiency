@@ -762,8 +762,8 @@
     grid.cell(inset: (top: 18pt), table-of(
       (1.2fr, 1fr, 1fr),
       head[move], head[Dijkstra], head[A\*, first answer],
-      [#raw("T") on line 1 \ to #raw("m") on line 5], [#states[885] \ #raw("b4j") #h(4pt) 4.03], [#states[4] \ #raw("b4j") #h(4pt) 4.03],
-      [#raw("f") on line 2 \ to #raw("m") on line 6], [#states[1,186] \ #raw("5jB") #h(4pt) 4.28], [#states[6] \ #raw("e4jb") #h(4pt) 5.03],
+      [#raw("T") on line 1 \ to #raw("m") on line 5], [#states[915] \ #raw("b4j") #h(4pt) 4.03], [#states[4] \ #raw("b4j") #h(4pt) 4.03],
+      [#raw("f") on line 2 \ to #raw("m") on line 6], [#states[1,203] \ #raw("5jB") #h(4pt) 4.28], [#states[26] \ #raw("jWjjj") #h(4pt) 5.00],
     )),
   )
   #v(1.3fr)
@@ -837,12 +837,298 @@
   #v(1.2fr)
 ]
 
+#let search-program = (
+  "template<typename T>",
+  "int first_true(int l, int r, T f) {",
+  "  while(l < r) {",
+  "    int m = (l+r) / 2;",
+  "    if(f(m)) {",
+  "      r = m;",
+  "    } else {",
+  "      l = m+1;",
+  "    }",
+  "  }",
+  "  return l;",
+  "}",
+)
+#let tried = rgb("#44709c")
+#let skipped = rgb("#6b7178")
+
+// Landings are NavExplorer's. Regular: from the l of int l, without pruning; the motions drawn are a
+// selection. The other two: from column 0 to the r. Counted leaves out 4W 7w 8e (on the target) and
+// 4l to 16l (short of it).
 #slide([Navigation Search])[
-  - WIP
+  #v(1fr)
+  #let light-blue = rgb("#8fb6dc")
+  #let light-accent = rgb("#e0a050")
+  #let light-grey = rgb("#9aa1a9")
+  #let pad-x = 14pt
+  #let mark-cell(x, y, w, h, color) = place(dx: x, dy: y, rect(width: w, height: h, radius: 2pt, fill: color))
+  #let label-at(x, y, color, body, size: 16pt) = place(dx: x - 40pt, dy: y - 10pt, box(width: 80pt, height: 20pt, align(center + horizon, box(fill: panel, inset: (x: 2pt), text(size: size, fill: color, raw(body))))))
+  // A curved jump from one point to another, bending through ctrl.
+  #let jump(from, start: none, ctrl, to, color) = {
+    let (dx, dy) = ((to.at(0) - ctrl.at(0)).pt(), (to.at(1) - ctrl.at(1)).pt())
+    let len = calc.sqrt(dx * dx + dy * dy)
+    let (ux, uy) = (dx / len, dy / len)
+    let base = (to.at(0) - ux * 7pt, to.at(1) - uy * 7pt)
+    place(curve(stroke: 1.8pt + color, curve.move(from), if start == none { curve.quad(ctrl, base) } else { curve.cubic(start, ctrl, base) }))
+    place(polygon(fill: color, to, (base.at(0) - uy * 4pt, base.at(1) + ux * 4pt), (base.at(0) + uy * 4pt, base.at(1) - ux * 4pt)))
+  }
+
+  #let line = search-program.at(1)
+  #let target = 26
+  #let size = 29pt
+  #let regular = context {
+    let char = measure(text(size: size, raw("m"))).width
+    let x(c) = pad-x + (c + 0.5) * char
+    // Rows 0 to 2 of the program, the fold, then its last row.
+    let y(r) = (7pt, 61pt, 115pt, 144pt, 173pt).at(r)
+    let code(body, fill: paper) = box(height: 28pt, align(horizon, text(size: size, fill: fill, raw(body))))
+    box(width: 100%, height: y(4) + 35pt, fill: panel, radius: 6pt, {
+      for (r, c) in ((0, 0), (0, 19), (1, 0), (1, 22), (1, 34), (2, 15), (4, 0)) { mark-cell(pad-x + c * char, y(r), char, 28pt, tried) }
+      mark-cell(pad-x + 19 * char, y(1), char, 28pt, paper)
+      for (r, line) in search-program.slice(0, 3).enumerate() { place(dx: pad-x, dy: y(r), code(line)) }
+      place(dx: pad-x + 2 * char, dy: y(3), code("⋮", fill: light-grey))
+      place(dx: pad-x, dy: y(4), code(search-program.last()))
+      place(dx: pad-x + 19 * char, dy: y(1), code("l", fill: ink))
+      let (up, down) = (y(1) - 1pt, y(1) + 29pt)
+      let (above, below) = (y(0) + 29pt, y(2) - 1pt)
+      let hop(from, ctrl, to, label, key) = { jump(from, ctrl, to, light-blue); label-at(..label, light-blue, key, size: 15pt) }
+      hop((x(19), up), (x(19), up - 5pt), (x(19), above), (x(18.3), up - 16pt), "k")
+      hop((x(19) + 4pt, up), (x(20.7), up - 30pt), (x(22), up), (x(20.7), up - 15pt), "W")
+      hop((x(19) - 6pt, up), (x(10), up - 16pt), (x(0) + 3pt, above), (x(9.7), up - 14pt), "{")
+      hop((x(19) - 6pt, down), (x(9.5), down + 24pt), (x(0), down), (x(9.5), down + 12pt), "0")
+      hop((x(19) + 4pt, down), (x(26.5), down + 24pt), (x(34), down), (x(26.5), down + 12pt), "$")
+      hop((x(19), down), (x(17.5), down + 9pt), (x(15) + 3pt, below), (x(18.3), down + 13pt), "j")
+      let end = y(4) + 14pt
+      jump((x(19) + 2pt, down), start: (x(20), end), (x(13), end), (x(0.5) + 2pt, end), light-blue)
+      label-at(x(14.8), end - 12pt, light-blue, "}", size: 15pt)
+    })
+  }
+  // cells holds the highlighted columns; arrows draws the jumps, given each column's center.
+  #let strip(cells, above, below, arrows) = context {
+    let char = measure(text(size: size, raw("m"))).width
+    let x(c) = pad-x + (c + 0.5) * char
+    box(width: 100%, height: above + 28pt + below, fill: panel, radius: 6pt, {
+      for c in cells { mark-cell(pad-x + c * char, above, char, 28pt, tried) }
+      mark-cell(pad-x + target * char, above, char, 28pt, accent)
+      mark-cell(pad-x, above, char, 28pt, paper)
+      place(dx: pad-x, dy: above, box(height: 28pt, align(horizon, text(size: size, fill: paper, raw(line)))))
+      place(dx: pad-x, dy: above, box(height: 28pt, align(horizon, text(size: size, fill: ink, raw(line.at(0))))))
+      arrows(x)
+    })
+  }
+  #let kind(name, body) = stack(spacing: 9pt, text(size: 18pt, weight: "semibold", fill: accent, name), text(size: 17pt, body))
+  #grid(
+    columns: (1fr, 490pt),
+    column-gutter: 24pt,
+    row-gutter: 9pt,
+    align: horizon,
+    kind[Regular][Press it once and see where it lands],
+    regular,
+    kind[f and ;][Aim within 3 columns, then count earlier matches],
+    strip((6, 11), 38pt, 6pt, x => {
+      let y = 37pt
+      for (a, b, key, color) in ((0, 6, "fr", light-blue), (6, 11, ";", light-blue), (11, target, ";", light-accent)) {
+        jump((x(a) + 2pt, y), ((x(a) + x(b)) / 2, y - 40pt), (x(b) - 2pt, y), color)
+        label-at((x(a) + x(b)) / 2, y - 21pt, color, key)
+      }
+    }),
+    kind[Counted][Search directly for counts that land closest to the target],
+    strip((24, 27), 44pt, 8pt, x => {
+      for c in (2, 17, 20) { mark-cell(x(c) - 6pt, 69pt, 12pt, 2pt, tried) }
+      let y = 43pt
+      for (c, shift, bend, key) in ((24, 3pt, 18pt, "4E"), (27, -3pt, 43pt, "5E")) {
+        jump((x(0) + shift, y), start: (x(0) + shift, y - bend), (x(c), y - bend), (x(c), y), light-blue)
+        label-at(x(c / 2), y - bend * 0.75, light-blue, key, size: 15pt)
+      }
+    }),
+  )
+  #v(1fr)
+  #pagebreak()
+  #text(size: 22pt, weight: "semibold", fill: accent)[f and ;]
+  - Aim f within 3 columns of the target, even from another line
+  - Neighbors can be rarer: #raw("f,w") gets to the int before r in 3 keys, but #raw("fi;;") takes 4
+  - From another line, j or k carries the column over: #raw("fxj")
+  // QWERTY costs on 6,020 recorded moves: single f 20+ columns away took 11.6 to 14.0 states, 0.7% cheaper.
+  - Far jumps to rare characters help a little too, but explore 20% more states
 ]
 
+// Landings are NavExplorer's regular motions with and without pruning.
+#slide([Directional Pruning])[
+  #v(1fr)
+  #let row = 24pt
+  #let code(body, fill: paper) = text(size: 15.5pt, fill: fill, raw(body))
+  // (row, column, color) of every marked cell, then the keys that land on each row.
+  #let cells = (
+    ((0, 0), skipped), ((0, 4), skipped), ((1, 0), skipped), ((1, 2), skipped), ((1, 3), skipped),
+    ((1, 5), tried), ((1, 13), tried), ((1, 14), tried), ((1, 17), tried), ((1, 19), tried), ((1, 34), tried),
+    ((2, 4), tried), ((11, 0), tried),
+    ((5, 10), accent),
+  )
+  #let keys = (
+    ((), ("k", "gg", "<C-u>", "{", "(")),
+    (("l", "e", "w", "E", "W", "$"), ("h", "ge", "b", "0")),
+    (("j",), ()), ((), ()), ((), ()),
+    ((), ()), ((), ()), ((), ()), ((), ()), ((), ()), ((), ()),
+    (("}", ")", "G", "<C-d>"), ()),
+  )
+  #let swatch(color, body) = box(baseline: 1pt, rect(width: 11pt, height: 11pt, radius: 2pt, fill: color)) + h(5pt) + body
+  #grid(
+    columns: (1fr, 490pt),
+    column-gutter: 24pt,
+    align: horizon,
+    [
+      - Only try motions that head toward the target
+      - Even without a heuristic, that saves 60% of the states
+      - We can miss paths that overshoot first, but that costs just 0.1% on my own moves
+    ],
+    stack(
+      spacing: 10pt,
+      context {
+        let char = measure(code("m")).width
+        box(width: 100%, height: row * search-program.len() + 16pt, fill: panel, radius: 6pt, {
+          for ((r, c), color) in cells {
+            place(dx: 12pt + c * char, dy: 8pt + r * row + 2pt, rect(width: char, height: row - 4pt, radius: 2pt, fill: color))
+          }
+          place(dx: 12pt + 4 * char, dy: 8pt + row + 2pt, rect(width: char, height: row - 4pt, radius: 2pt, fill: paper))
+          for (r, line) in search-program.enumerate() {
+            place(dx: 12pt, dy: 8pt + r * row, box(height: row, align(horizon, code(line))))
+            let (on, off) = keys.at(r)
+            let shown = on.map(k => code(k, fill: rgb("#8fb6dc"))) + off.map(k => code(k, fill: rgb("#9aa1a9")))
+            place(dx: 12pt + 36.5 * char, dy: 8pt + r * row, box(height: row, align(horizon, shown.join(h(6pt)))))
+          }
+          place(dx: 12pt + 4 * char, dy: 8pt + row, box(height: row, align(horizon, code("f", fill: ink))))
+        })
+      },
+      text(size: 14pt, fill: soft, [#box(baseline: 1pt, rect(width: 11pt, height: 11pt, radius: 2pt, fill: white, stroke: 1pt + soft)) #h(1pt) cursor #h(14pt) #swatch(accent)[target] #h(14pt) #swatch(tried)[tried] #h(14pt) #swatch(skipped)[skipped]]),
+    ),
+  )
+  #v(1.3fr)
+]
+
+// 800 cursor moves sampled from recorded sessions, uniform key costs, first answer against an unpruned
+// Dijkstra (1,613 states per move). Each point is one distanceWeight; the ring is the default.
+// "Plain columns" is neither wrapped nor weighted; the other curves are both.
+#slide([Choosing a Heuristic])[
+  #v(1fr)
+  #let (W, H) = (400pt, 250pt)
+  #let x(s) = W * (calc.log(s) - calc.log(2.5)) / (calc.log(80) - calc.log(2.5))
+  #let y(c) = H * (1 - c / 17)
+  #let tick(body) = text(size: 12pt, fill: soft, body)
+  #let curve-of(color, pts, dash: none) = {
+    let p = pts.filter(q => q.at(0) <= 80 and q.at(1) <= 17)
+    place(curve(stroke: (paint: color, thickness: 2.2pt, dash: dash), curve.move((x(p.at(0).at(0)), y(p.at(0).at(1)))), ..p.slice(1).map(q => curve.line((x(q.at(0)), y(q.at(1)))))))
+  }
+  #let name(s, c, color, body) = place(dx: x(s), dy: y(c), text(size: 14pt, weight: "semibold", fill: color, body))
+  #grid(
+    columns: (1fr, W + 40pt),
+    column-gutter: 30pt,
+    align: horizon,
+    [
+      - One key can cross any distance, so the estimate should flatten out
+      - A weaker estimate finds better answers, but only by exploring more
+      - So we compare shapes at the same amount of work
+      #v(14pt)
+      #align(center, text(size: 22pt, $h = sqrt("lines") + 3/4 sqrt("columns")$))
+    ],
+    stack(
+      spacing: 8pt,
+      tick[extra cost of the first answer],
+      pad(left: 40pt, box(width: W, height: H + 40pt, {
+        for c in (0, 5, 10, 15) {
+          place(dy: y(c), line(length: W, stroke: 0.7pt + rule-color))
+          place(dx: -40pt, dy: y(c) - 7pt, box(width: 32pt, align(right, tick[#c%])))
+        }
+        for s in (3, 5, 10, 20, 40, 80) { place(dx: x(s) - 20pt, dy: H + 6pt, box(width: 40pt, align(center, tick[#s]))) }
+        place(dy: H + 24pt, box(width: W, align(center, tick[states explored per move (exhaustive search: 1,600)])))
+        curve-of(skipped, ((3.63, 16.03), (4.75, 13.45), (4.74, 11.41), (8.44, 8.97), (31.5, 6.52), (41.26, 2.91), (86.26, 1.15), (187.11, 0.47)))
+        curve-of(accent, ((2.65, 15.5), (2.81, 13.63), (3.26, 10.21), (5.06, 7.1), (10.91, 5.3), (12.22, 4.11), (20.26, 3.4), (33.8, 2.84)), dash: "dashed")
+        curve-of(tried, ((2.59, 12.45), (2.77, 10.55), (3.43, 7.41), (4.67, 4.53), (9.07, 2.31), (17.65, 1.09), (38.89, 0.53), (71.22, 0.33)))
+        curve-of(accent, ((2.66, 12.41), (2.9, 10.12), (4.02, 6.71), (6.3, 3.92), (10.4, 2.01), (18.46, 1.15), (37.0, 0.72), (65.64, 0.44)))
+        place(dx: x(6.30) - 6pt, dy: y(3.92) - 6pt, circle(radius: 6pt, fill: paper, stroke: 2.5pt + accent))
+        name(9.5, 9.8, skipped)[linear]
+        name(12.1, 5.45, accent)[√, plain columns]
+        name(2.75, 2.7, accent)[√, final]
+        name(3.15, 5.2, tried)[log₂]
+      })),
+    ),
+  )
+  #v(1.3fr)
+]
+
+// Costs are the search's own with uniform key costs; the estimate is sqrt(lines) + 3/4 sqrt(columns).
+#slide([Wrapping the Columns])[
+  #v(1fr)
+  #let row = 21pt
+  #let code(body, fill: paper) = text(size: 15pt, fill: fill, raw(body))
+  #let head(body) = text(size: 14pt, fill: soft, body)
+  #let cell(r, c, char, color, body, ink-color: paper) = {
+    place(dx: 12pt + c * char, dy: 8pt + r * row + 2pt, rect(width: char, height: row - 4pt, radius: 2pt, fill: color))
+    place(dx: 12pt + c * char, dy: 8pt + r * row, box(height: row, align(horizon, code(body, fill: ink-color))))
+  }
+  #grid(
+    columns: (1fr, 420pt),
+    column-gutter: 30pt,
+    align: horizon,
+    [
+      - The start of a line is one key from the end of the line above
+      - So measure columns as if every line wraps around
+      - This helped every shape we tried, so it is always on
+      - Columns also count for less than lines: 0, \$ and f reach across one in a key or two
+    ],
+    stack(
+      spacing: 14pt,
+      context {
+        let char = measure(code("m")).width
+        box(width: 100%, height: row * search-program.len() + 16pt, fill: panel, radius: 6pt, {
+          for (r, line) in search-program.enumerate() { place(dx: 12pt, dy: 8pt + r * row, box(height: row, align(horizon, code(line)))) }
+          cell(1, 26, char, paper, "r", ink-color: ink)
+          cell(10, 10, char, accent, ";")
+          cell(11, 0, char, tried, "}")
+          let label(r, c, body) = place(dx: 12pt + c * char, dy: 8pt + r * row, box(height: row, align(horizon, body)))
+          label(10, 13, code("b", fill: rgb("#8fb6dc")) + text(size: 13pt, fill: rgb("#9aa1a9"))[ #h(4pt) then one key back to the target])
+          label(11, 13, code("}", fill: rgb("#8fb6dc")) + text(size: 13pt, fill: rgb("#9aa1a9"))[ #h(4pt) lands here])
+        })
+      },
+      text(size: 15pt, grid(
+        columns: (1fr, auto, auto, auto),
+        inset: (x, y) => (left: if x == 0 { 0pt } else { 14pt }, y: 6pt),
+        align: (x, y) => (if x == 0 { left } else { right }) + horizon,
+        stroke: (x, y) => if y > 0 { (top: 1pt + rule-color) },
+        head[after #raw("}")], head[columns away], head[1 + estimate], head[beats #raw("9j") at 4.09?],
+        [straight], [10], [1 + 3.37 = 4.37], [no],
+        [wrapped], [1], [1 + 1.75 = 2.75], text(fill: accent, weight: "semibold")[yes],
+      )),
+    ),
+  )
+  #v(1.3fr)
+]
+
+// Every start's answer from TransformOptimizer with uniform key costs: 21 states for all four.
+// "No moving" leaves out the h/j/k/l steps that bring the cursor back from protected text.
 #slide([Edit Search])[
-  - WIP
+  - The partition already kept the text worth keeping, so the rest must all go
+  - No typing early: clear all of the old text, then type the new text once
+  - No moving inside the edit: solve every start, and choose where to land later
+  #v(1fr)
+  #let head(body) = text(size: 14pt, fill: soft, body)
+  #let left-over(text, col) = state((text,), (0, col))
+  #let step(command, span: 1) = grid.cell(colspan: span, edge(command))
+  #grid(
+    columns: (56pt, 1fr, 48pt, 1fr, 33pt, 1fr, 52pt, 150pt, 88pt),
+    column-gutter: 8pt,
+    row-gutter: 20pt,
+    align: horizon + center,
+    head[start], [], [], [], [], [], head[cleared], [], head[goal],
+    left-over("(l+r", 0), step("4s", span: 5),
+    grid.cell(rowspan: 4, box(width: 34pt, height: 188pt, fill: panel, radius: 6pt)),
+    grid.cell(rowspan: 4, edge("l + (r-l<Esc>")), grid.cell(rowspan: 4, state(("l + (r-l",), (0, 7))),
+    left-over("(l+r", 1), step("X"), left-over("l+r", 0), step("de"), left-over("r", 0), step("s"),
+    left-over("(l+r", 2), step("x"), left-over("(lr", 2), step("dB"), left-over("r", 0), step("s"),
+    left-over("(l+r", 3), step("dB", span: 3), left-over("r", 0), step("s"),
+  )
+  #v(1fr)
 ]
 
 #slide([Composing Moves and Edits])[

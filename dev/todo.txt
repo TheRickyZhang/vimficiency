@@ -1,4 +1,4 @@
-Vimficiency TODO, highest priority first.
+Vimficiency TODO and open topics, highest priority first.
 
 Items marked [arch: heading] have the full write-up under that heading in
 dev/architecture/todo.md. Delete items when done.
@@ -8,20 +8,28 @@ dev/architecture/todo.md. Delete items when done.
 
 1. Investigate the seven-region PlanRegret observation. Use DumpCase to compare
    the estimated cost, the sequence composition found, and the sequence for
-   the Myers partition on the same input. [arch: Rebalance diff generation]
+   the Myers partition on the same input. [arch: Measure diff generation]
 
 2. Hand composition the planner's tied plans instead of one arbitrary pick.
-   Needs a small tied-set surface on VimDiff again. [arch: evaluate the tied set]
+   Needs a small tied-set surface on VimDiff again. [arch: Reconsider tied partitions]
 
 3. Pure-newline deletion ("\n" -> "") cannot fire single-step structural edits.
 
-5. Sentence text objects are ported but held back behind the backward
-   findSentenceForOperator gap.
+5. Offer sentence text objects (is, as) in the optimizer. The replay model
+   matches Neovim on them, with counts.
 
 6. Decide where the Interpreter edit replay reference belongs now that Explore
    uses Neovim snapshots for every action.
    On the b of abcde, the reference replays 2r<CR> as two newline bytes in
    one line. Neovim produces the lines "a" and "de" and places the cursor on the d.
+
+30. Change goals join cleared lines with <Del> and retype the final line break.
+    Keeping the break takes one known edit from 17 keys to 13, but each answer
+    would need its own final cursor and scores would change. Recommended: leave it.
+
+31. The legacy build replays <C-d>/<C-u> on the last/first line as a move.
+    Neovim rejects them. NavOptimizer_ManualTest.
+    UnicodeHorizontalResultsReplayAtTheGoalByteColumn fails there because of it.
 
 == 2. Search cost
 
@@ -35,27 +43,37 @@ Move Finish, Recall and Watch searches off the editor thread and measure Explore
 8. Give later-line starts a backward route when the region's first line is
    whitespace only after a prefix. Today those starts have no solution.
 
-9. Share Transform search states across start positions. [arch: Share Transform search states]
+9. Share Transform search states across start positions. [arch: Share Transform states]
 
 10. Replace composition's up-to-8 single-point nav searches per pop with one
     range search filtered against startPositions(). Measure before and after.
-    [arch: Rebalance diff generation]
+    [arch: Measure diff generation]
 
 11. Tune the VimDiff planner cell cap (100M cells at ~48 B/cell is likely
     10-20x too high for memory), and the seal gate threshold, which scales with
     paragraph depth. Tightening the seal gate needs a dominance proof.
 
+32. MyersDiff::tracePath copies all of V every round, which dominated planner
+    time on large single deletes and pastes (measured 2026-11-16). Saving only
+    the diagonals the traceback reads was about 10x faster on 100 lines.
+
 12. Measure the diff-generation vs composition time split on realistic slices
-    and decide whether planner exactness is buying anything. [arch: Rebalance diff generation]
+    and decide whether planner exactness is buying anything. [arch: Measure diff generation]
 
 
 == 3. Capture and Explore
 
 14. Surface visual-delete shortcuts in TransformFrontier. Needs a Macro phase
-    in Explore. [arch: Re-introduce visual-delete shortcuts]
+    in Explore. [arch: Reintroduce visual-delete shortcuts]
 
 15. Make the optimizer mapping-aware, so it can suggest or credit mappings the
-    user already has. [arch: Make the optimizer mapping-aware]
+    user already has. [arch: Make suggestions mapping-aware]
+
+33. Capture reads the cursor from the wrong window when one buffer is shown in
+    two windows and the window changes within a burst. No known way to detect it.
+
+34. Saved sessions have no expiry or size cap. The journal's keep_days is the
+    model if disk use becomes a problem.
 
 
 == 4. Cleanup
@@ -75,12 +93,12 @@ Return recoverable errors there; reserve assertions for internal invariants.
     about the old case count, since the oracle now restarts every 5000 calls.
     Decide for local runs, CI, or both.
 
-18. Audit debug output and route VIMF_DEBUG through BuildConfig.h. [arch: VIMF_DEBUG]
+18. Audit debug output and route VIMF_DEBUG through BuildConfig.h. [arch: Route VIMF_DEBUG through BuildConfig]
 
-20. Move the bench workflow onto CMakePresets.json. [arch: Move the CI bench workflow]
+20. Move the bench workflow onto CMakePresets.json. [arch: Re-evaluate CMake presets]
 
 21. Replace the optimizer-params X-macros with C++26 reflection once Clang
-    ships <meta>. [arch: Replace the optimizer-params X-macros]
+    ships <meta>. [arch: Replace optimizer parameter X-macros]
 
 
 == 5. Vim coverage (from the old root TODO.txt, not re-checked against the code)
@@ -88,7 +106,8 @@ Return recoverable errors there; reserve assertions for internal invariants.
 22. Simple symbols: *, #, %
 23. Niche commands: -/+, ~, gu, gU
 24. Search and n/N
-25. Insert-mode deletions with <C-w> and <C-u>
+25. Insert-mode deletions with <C-w> and <C-u>. The replay model has them; the
+    optimizer does not offer them.
 26. Visual mode
 27. Macro and register use, detecting repetition
 28. Multiple buffers: gd, gr, jumps
@@ -97,9 +116,29 @@ Return recoverable errors there; reserve assertions for internal invariants.
 
 == 6. Ideas, unscheduled (also from the old root TODO.txt)
 
+- Charge a Shift held across shifted keys once, so VD costs 3 keys and not 4.
+- A small penalty for each extra ;, as counts have.
 - Anytime Repairing A* in place of fixed caps, given no admissible heuristic.
 - Separate user-relative and absolute explore factors; stop at the smaller.
 - Collapse repeated insert-mode text into a shorter reference.
 - Skip f-motions when no endpoint exists.
 - A Vim benchmark of tasks (direct instruction, A -> B buffers, general edits)
   to measure progress.
+
+
+== 7. Known differences from Neovim, left open on purpose (2026-12-31)
+
+35. Tabs. Neovim remembers a screen column, the replay model a byte column, so a
+    linewise delete or an insert-mode <Up>/<Down> can land differently on lines
+    with tabs. screenForSearch also turns the screen layout off for any edit
+    search with a tab. Of 3,296 recorded edits 33 had tabs, and all 179 answers
+    on them replayed correctly. Revisit if an answer on a tab line lands wrong.
+
+36. Typed <C-w> and <C-u>. Neovim maps them to <C-g>u<C-w> and <C-g>u<C-u>. The
+    model follows the built-in keys, which differ only after an insert has joined
+    two lines. The oracle runs normal!, so no test shows it.
+
+37. Nightlies with vim-patch 9.2.1538 (neovim 730cd5424) move the insert start
+    back when deleting before it. CI's v0.11.5 does not. When VerifyInsertKeys
+    fails after a Neovim update, port the patch at the comment in
+    EditInterpreter.cpp.

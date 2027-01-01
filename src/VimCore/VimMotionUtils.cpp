@@ -9,7 +9,6 @@ import vf.VimCore.CharMask;
 import vf.VimCore.VimCore;
 import vf.VimCore.VimEndpointUtils;
 import vf.Types.EdgeType;
-import vf.Types.LineEdgeType;
 import vf.Types.CursorPos;
 
 using namespace std;
@@ -75,33 +74,41 @@ void motionGe(CursorPos &pos, const Lines &lines, bool big) {
   motionWord<false, EdgeType::NextEdge>(pos, lines, big, true);
 }
 
-void motionWForOperator(CursorPos& pos, const Lines& lines, bool big) {
-  // FAIL: cursor stays where fwd_word left it (typically past-EOL on last
-  // line). The interpreter's isPastEndPosition / shouldStopAtEndOfLine
-  // checks see this and apply the operator through the buffer tail.
-  fwdWordOperator(pos, lines, big, 1);
-}
-
 // =============================================================================
 // Paragraph motion forwarders
 // =============================================================================
 
-void motionParagraphPrev(CursorPos &pos, const Lines &lines) {
-  pos.line = motionParagraphEndpoint<false, LineEdgeType::NextEdge>(pos.line, lines);
-  pos.setCol(0);
+// Port of Neovim's findpar (textobject.c:171).
+static bool findParagraph(int& line, const Lines& lines, bool forward, int count) {
+  const int dir = forward ? 1 : -1;
+  int current = line;
+  while (count--) {
+    bool skippedSeparators = false;
+    for (bool first = true;; first = false) {
+      if (!lines[current].empty()) skippedSeparators = true;
+      if (!first && skippedSeparators && startsParagraph(lines, current)) break;
+      current += dir;
+      if (current < 0 || current > lines.lastLine()) {
+        if (count) return false;
+        current -= dir;
+        break;
+      }
+    }
+  }
+  line = current;
+  return true;
 }
 
-void motionParagraphNext(CursorPos &pos, const Lines &lines) {
-  int resultLine = motionParagraphEndpoint<true, LineEdgeType::NextEdge>(pos.line, lines);
-  pos.line = resultLine;
+bool motionParagraphPrev(CursorPos &pos, const Lines &lines, int count) {
+  if (!findParagraph(pos.line, lines, false, count)) return false;
+  pos.setCol(0);
+  return true;
+}
 
-  // Special case: if at last line and it's not blank, go to last char
-  // (This matches vim's behavior at EOF)
-  if (resultLine == lines.lastLine() && !isParagraphSeparatorLine(lines[resultLine])) {
-    pos.setCol(lines[resultLine].lastCol());
-  } else {
-    pos.setCol(0);
-  }
+bool motionParagraphNext(CursorPos &pos, const Lines &lines, int count) {
+  if (!findParagraph(pos.line, lines, true, count)) return false;
+  pos.setCol(pos.line == lines.lastLine() ? lines[pos.line].lastCol() : 0);
+  return true;
 }
 
 // =============================================================================
@@ -153,7 +160,7 @@ inline bool sentenceIsPunctOrCloser(int c) {
   return cls.sentenceEnd() || cls.sentenceCloser();
 }
 
-bool sentenceInMacro(string_view opt, string_view s) {
+bool inMacro(string_view opt, string_view s) {
   for (size_t i = 0; i < opt.size(); i += 2) {
     char first = opt[i];
     char second = (i + 1 < opt.size()) ? opt[i + 1] : '\0';
@@ -168,21 +175,6 @@ bool sentenceInMacro(string_view opt, string_view s) {
   return false;
 }
 
-bool sentenceStartPS(const Lines& lines, int line, int para = 0, bool both = false) {
-  if (line < 0 || line >= static_cast<int>(lines.size())) return false;
-  const string& s = lines[line];
-  char first = s.empty() ? '\0' : s[0];
-  if (static_cast<unsigned char>(first) == para || first == '\f' ||
-      (both && first == '}')) {
-    return true;
-  }
-  static constexpr string_view SECTIONS = "SHNHH HUnhsh";
-  static constexpr string_view PARAGRAPHS = "IPLPPPQPP TPHPLIPpLpItpplpipbp";
-  return first == '.' &&
-      (sentenceInMacro(SECTIONS, string_view(s).substr(1)) ||
-       (para == 0 && sentenceInMacro(PARAGRAPHS, string_view(s).substr(1))));
-}
-
 // Preserves the past-EOL position (col == size) that Neovim's findsent leaves
 // on the NUL terminator; operator endpoints need it to build the exclusive
 // range, and motion callers clamp afterwards.
@@ -194,6 +186,14 @@ CursorPos sentenceScanToCursorRaw(const Lines& lines, CursorPos pos) {
 }
 
 }  // namespace
+
+bool startsParagraph(const Lines& lines, int line) {
+  static constexpr string_view SECTIONS = "SHNHH HUnhsh";
+  static constexpr string_view PARAGRAPHS = "IPLPPPQPP TPHPLIPpLpItpplpipbp";
+  const string_view s = lines[line];
+  if (s.empty() || s.front() == '\f') return true;
+  return s.front() == '.' && (inMacro(SECTIONS, s.substr(1)) || inMacro(PARAGRAPHS, s.substr(1)));
+}
 
 // Port of Neovim's `findsent()` from textobject.c.
 bool findSentenceForOperator(CursorPos& cursor, const Lines& lines, bool forward, int count) {
@@ -222,7 +222,7 @@ bool findSentenceForOperator(CursorPos& cursor, const Lines& lines, bool forward
       if (forward) {
         goto found;
       }
-    } else if (forward && pos.col == 0 && sentenceStartPS(lines, pos.line)) {
+    } else if (forward && pos.col == 0 && startsParagraph(lines, pos.line)) {
       if (pos.line == lines.lastLine()) {
         return false;
       }
@@ -264,7 +264,7 @@ bool findSentenceForOperator(CursorPos& cursor, const Lines& lines, bool forward
       int startLine = pos.line;
       while (true) {
         c = gchar(lines, pos);
-        if (c == 0 || (pos.col == 0 && sentenceStartPS(lines, pos.line))) {
+        if (c == 0 || (pos.col == 0 && startsParagraph(lines, pos.line))) {
           if (!forward && pos.line != startLine) {
             pos.line++;
             pos.col = 0;
@@ -325,14 +325,16 @@ found:
   return true;
 }
 
-void motionSentenceNext(CursorPos &pos, const Lines &lines) {
-  findSentenceForOperator(pos, lines, true, 1);
+bool motionSentenceNext(CursorPos &pos, const Lines &lines, int count) {
+  const bool found = findSentenceForOperator(pos, lines, true, count);
   pos = lines.clamp(pos);
+  return found;
 }
 
-void motionSentencePrev(CursorPos &pos, const Lines &lines) {
-  findSentenceForOperator(pos, lines, false, 1);
+bool motionSentencePrev(CursorPos &pos, const Lines &lines, int count) {
+  const bool found = findSentenceForOperator(pos, lines, false, count);
   pos = lines.clamp(pos);
+  return found;
 }
 
 // =============================================================================

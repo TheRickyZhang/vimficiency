@@ -94,11 +94,13 @@ public:
 
     if (side == GoalSide::InRange) return;
 
+    exploreFMotions(pos, onFMotion);
+
     bool lineLocal = isOnGoalEdgeLine(pos.line);
     if (side == GoalSide::Before) {
-      exploreCountedMotionsForDirection<true>(base, lineLocal, onCounted, onFMotion);
+      exploreCountedMotionsForDirection<true>(base, lineLocal, onCounted);
     } else {
-      exploreCountedMotionsForDirection<false>(base, lineLocal, onCounted, onFMotion);
+      exploreCountedMotionsForDirection<false>(base, lineLocal, onCounted);
     }
   }
 
@@ -215,13 +217,11 @@ private:
     return line == goalRange_.first.line || line == goalRange_.last.line;
   }
 
-  inline bool canExploreFMotionsFrom(const CursorPos& pos) const {
-    bool singleGoalLine = (goalRange_.first.line == goalRange_.last.line);
-    return singleGoalLine && pos.line == goalRange_.first.line;
-  }
-
-  inline int goalColForDirection(bool forward) const {
-    return forward ? goalRange_.last.col : goalRange_.first.col;
+  // The column on `line` from which `j`/`k` would reach `goal`.
+  inline int goalColOnLine(Pos goal, int line) const {
+    if (line == goal.line) return goal.col;
+    return clampTargetColToLine(
+        screenLines_.supported() ? screenLines_.cursorDisplayCol(goal) : goal.col, line);
   }
 
   inline int fMotionThreshold() const {
@@ -425,8 +425,8 @@ private:
     if (hasHiddenContextOppositeScan<Forward>(pos)) return;
 
     auto dirBoundary = boundaryForDirection(Forward);
-    int endpointLine = VimCore::motionParagraphEndpoint<Forward, LineEdgeType::NextEdge>(
-        pos.line, lines_, dirBoundary.hasLinesOutside);
+    int endpointLine = VimCore::motionParagraphEndpoint(
+        pos.line, lines_, Forward, dirBoundary.hasLinesOutside);
 
     if (endpointLine == VimCore::LINE_OUTSIDE_BOUNDARY) return;
 
@@ -494,15 +494,24 @@ private:
     emitBufferEdge<false>(base, onStatic);
   }
 
-  template<bool Forward, class OnFMotion>
-  void exploreFMotions(const NavState& base, OnFMotion& onFMotion) {
-    CursorPos pos = base.getPos();
-    if (!canExploreFMotionsFrom(pos)) return;
+  template<class OnFMotion>
+  void exploreFMotions(const CursorPos& pos, OnFMotion& onFMotion) const {
+    if (goalRange_.first.line != goalRange_.last.line) return;
 
+    int firstCol = goalColOnLine(goalRange_.first, pos.line);
+    int lastCol = goalColOnLine(goalRange_.last, pos.line);
+    if (pos.col < firstCol) {
+      exploreFMotionsNear<true>(pos, lastCol, onFMotion);
+    } else if (pos.col > lastCol) {
+      exploreFMotionsNear<false>(pos, firstCol, onFMotion);
+    }
+  }
+
+  template<bool Forward, class OnFMotion>
+  void exploreFMotionsNear(const CursorPos& pos, int goalCol, OnFMotion& onFMotion) const {
     constexpr char firstMotion = Forward ? 'f' : 'F';
     constexpr char repeatMotion = ';';
 
-    int goalCol = goalColForDirection(Forward);
     auto infos = VimCore::generateFMotions<Forward>(
         pos.col, goalCol, lines_[pos.line], fMotionThreshold());
 
@@ -618,13 +627,11 @@ private:
     }
   }
 
-  template<bool Forward, class OnCounted, class OnFMotion>
+  template<bool Forward, class OnCounted>
   void exploreCountedMotionsForDirection(const NavState& base,
                                          bool canUseLineLocalMotions,
-                                         OnCounted& onCounted,
-                                         OnFMotion& onFMotion) {
+                                         OnCounted& onCounted) {
     if (canUseLineLocalMotions) {
-      exploreFMotions<Forward>(base, onFMotion);
       exploreLineCountMotions<Forward>(base, onCounted);
       exploreCountedHorizontalMotions<Forward>(base, onCounted);
     }

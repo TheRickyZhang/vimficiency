@@ -1,5 +1,6 @@
 // Primitive-level oracle property tests for word operator + motion commands:
-// `dw`, `dW`, `de`, `dE`, `db`, `dB`, `dge`, `dgE`, and counted `cw`/`cW`.
+// `dw`, `dW`, `de`, `dE`, `db`, `dB`, `dge`, `dgE`, `ce`, `cE`,
+// `cb`, `cB`, `cge`, `cgE` and counted `cw`/`cW`.
 //
 // This is where the recent hot-patch rounds concentrated — blank-prefix
 // linewise promotion (db/dB/dge/dgE), trailing-whitespace EOL stops (dw),
@@ -44,12 +45,14 @@ auto WordOpSpecDomain() {
   return fuzztest::StructOf<WordOpSpec>(
       WordOpLinesDomain(1, 4),
       fuzztest::InRange<int>(0, 200),
-      fuzztest::InRange<int>(0, 7));
+      fuzztest::InRange<int>(0, 19));
 }
 
 string wordOpCommand(int kind) {
-  static constexpr array<string_view, 8> commands = {
+  static constexpr array<string_view, 20> commands = {
       "dw",  "dW",  "de",  "dE",  "db",  "dB",  "dge", "dgE",
+      "ce<Esc>", "cex<Esc>", "cE<Esc>", "cEx<Esc>", "cb<Esc>", "cbx<Esc>", "cB<Esc>", "cBx<Esc>",
+      "cge<Esc>", "cgex<Esc>", "cgE<Esc>", "cgEx<Esc>",
   };
   return string(commands[clamp(kind, 0, static_cast<int>(commands.size()) - 1)]);
 }

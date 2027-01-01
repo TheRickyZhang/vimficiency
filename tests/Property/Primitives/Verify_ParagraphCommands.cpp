@@ -34,6 +34,10 @@ auto ParagraphLinesDomain(int minLines, int maxLines) {
       .WithMaxSize(maxLines);
 }
 
+constexpr array<string_view, 8> COMMANDS = {
+    "}", "{", "d}", "d{", "c}<Esc>", "c}x<Esc>", "c{<Esc>", "c{x<Esc>",
+};
+
 struct ParagraphCaseSpec {
   vector<string> lines;
   int cursorIndex;
@@ -44,17 +48,11 @@ auto ParagraphCaseSpecDomain() {
   return fuzztest::StructOf<ParagraphCaseSpec>(
       ParagraphLinesDomain(2, 6),
       fuzztest::InRange<int>(0, 200),
-      fuzztest::InRange<int>(0, 3));
+      fuzztest::InRange<int>(0, static_cast<int>(COMMANDS.size()) - 1));
 }
 
 string paragraphCommand(int kind) {
-  // `c}`/`c{` excluded for the same reason as sentence change commands:
-  // they require Neovim's `ins_esc` autoindent-strip behavior we don't yet
-  // model. Re-add once that path is ported.
-  static constexpr array<string_view, 4> commands = {
-      "}", "{", "d}", "d{",
-  };
-  return string(commands[clamp(kind, 0, static_cast<int>(commands.size()) - 1)]);
+  return string(COMMANDS[kind]);
 }
 
 class VerifyParagraphCommands {

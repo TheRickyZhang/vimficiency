@@ -186,13 +186,13 @@ static void applyParsedMovementWithState(CursorPos& pos,
   }
   // Text object jumps
   else if (motion == "{") {
-    for(int i = 0; i < count; i++) VimCore::motionParagraphPrev(pos, lines);
+    VimCore::motionParagraphPrev(pos, lines, count);
   } else if (motion == "}") {
-    for(int i = 0; i < count; i++) VimCore::motionParagraphNext(pos, lines);
+    VimCore::motionParagraphNext(pos, lines, count);
   } else if (motion == "(") {
-    for(int i = 0; i < count; i++) VimCore::motionSentencePrev(pos, lines);
+    VimCore::motionSentencePrev(pos, lines, count);
   } else if (motion == ")") {
-    for(int i = 0; i < count; i++) VimCore::motionSentenceNext(pos, lines);
+    VimCore::motionSentenceNext(pos, lines, count);
   }
   else if ((motion.size() >= 2 && isFindCommand(motion.front())) || motion == ";" || motion == ",") {
     const bool repeat = motion == ";" || motion == ",";

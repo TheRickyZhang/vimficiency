@@ -21,13 +21,7 @@ using namespace std;
 
 namespace {
 
-// Word chars only — punctuation introduces extra word boundaries whose
-// counted-motion semantics involve subtle Vim quirks (e.g., `Ndge` from inside
-// one word with N exceeding the available prev-word ends has direction-and-
-// content-specific FAIL behavior we don't fully model). The TransformExplorer
-// only emits counted edits where all `count` motions succeed, so we don't need
-// to test the FAIL boundary here.
-constexpr string_view COUNTED_ALPHABET = "abc ";
+constexpr string_view COUNTED_ALPHABET = "abc .,";
 
 auto CountedLineDomain(int minLen, int maxLen) {
   return fuzztest::StringOf(fuzztest::ElementOf(vector<char>(

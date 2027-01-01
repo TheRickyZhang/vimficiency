@@ -44,3 +44,13 @@ target_link_libraries(vimfy_golf
     vimfy_core
     nlohmann_json::nlohmann_json
 )
+
+# =============================================================================
+# Answer quality comparison binary
+# =============================================================================
+# Compares versions of the optimizer on a frozen set of recorded problems.
+# Run with: ./vimfy_quality run <out.tsv>, then ./vimfy_quality compare <base.tsv> <new.tsv>
+add_executable(vimfy_quality Quality/Quality.cpp)
+vimfy_enable_modules(vimfy_quality)
+
+target_link_libraries(vimfy_quality PRIVATE vimfy_journal_lib nlohmann_json::nlohmann_json)

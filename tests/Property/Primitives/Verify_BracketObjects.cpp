@@ -36,26 +36,20 @@ auto BracketLinesDomain(int minLines, int maxLines) {
 struct BracketSpec {
   vector<string> lines;
   int cursorIndex;
-  int commandKind;
+  char op;
+  bool inner;
+  char bracket;
+  string typed;
 };
 
 auto BracketSpecDomain() {
   return fuzztest::StructOf<BracketSpec>(
       BracketLinesDomain(1, 3),
       fuzztest::InRange<int>(0, 100),
-      fuzztest::InRange<int>(0, 15));
-}
-
-string bracketCommand(int kind) {
-  // Delete-only. Open and close char both work as the same text object;
-  // we exercise both forms.
-  static constexpr array<string_view, 16> commands = {
-      "da(", "di(", "da)", "di)",
-      "da{", "di{", "da}", "di}",
-      "da[", "di[", "da]", "di]",
-      "da<", "di<", "da>", "di>",
-  };
-  return string(commands[clamp(kind, 0, static_cast<int>(commands.size()) - 1)]);
+      fuzztest::ElementOf<char>({'d', 'c'}),
+      fuzztest::Arbitrary<bool>(),
+      fuzztest::ElementOf<char>({'(', ')', 'b', '{', '}', 'B', '[', ']', '<', '>'}),
+      fuzztest::ElementOf<string>({"", "x", "<CR>x"}));
 }
 
 class VerifyBracketObjects {
@@ -63,7 +57,8 @@ class VerifyBracketObjects {
   void BracketObjectsMatchOracle(const BracketSpec& spec) {
     Lines lines(spec.lines);
     CursorPos cursor = lines.cursorFromFlatIndexClamped(spec.cursorIndex);
-    string seq = bracketCommand(spec.commandKind);
+    const string seq = string{spec.op, spec.inner ? 'i' : 'a', spec.bracket} +
+                       (spec.op == 'c' ? spec.typed + "<Esc>" : "");
 
     OracleReplay::expectModelMatchesOracle(oracle_, lines, cursor, seq, "bracket text object primitive");
   }

@@ -6,7 +6,7 @@ const data: VimGolfData = {
   bands: ['Below best', 'Matched best', 'Over 1 to 2×', 'Over 2×'],
   median: 1.5,
   challenges: [
-    { title: 'Tie', id: '1'.repeat(24), best: 4, keys: 4, band: 1, outcome: 'Scored' },
+    { title: 'Tie', id: '1'.repeat(24), best: 4, keys: 4, sequence: 'JJ', band: 1, outcome: 'Scored' },
     { title: 'Fewer', id: '2'.repeat(24), best: 8, keys: 7, band: 0, outcome: 'Scored' },
     { title: 'Double', id: '3'.repeat(24), best: 7, keys: 14, band: 2, outcome: 'Scored' },
     { title: 'Long', id: '4'.repeat(24), best: 3, keys: 12, band: 3, outcome: 'Scored' },
@@ -40,5 +40,7 @@ test('empty and inconsistent snapshots fail explicitly', () => {
   expect(() => summarizeVimGolf({ ...data, median: undefined })).toThrow('median');
   expect(() => summarizeVimGolf({ ...data, bands: ['Below best'] })).toThrow('score band');
   expect(() => summarizeVimGolf({ ...data, challenges: [{ ...data.challenges[0]!, keys: undefined }] }))
+    .toThrow('Invalid VimGolf challenge');
+  expect(() => summarizeVimGolf({ ...data, challenges: [{ ...data.challenges[5]!, sequence: 'JJ' }] }))
     .toThrow('Invalid VimGolf challenge');
 });

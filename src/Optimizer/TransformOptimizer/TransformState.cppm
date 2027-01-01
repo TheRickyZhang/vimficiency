@@ -8,8 +8,6 @@ export import vf.Interpreter.EditInterpreter;
 export import vf.Keyboard.KeyedSequence;
 export import vf.Optimizer.Result;
 export import vf.Optimizer.SequenceBinding;
-export import vf.Types.CharLineRange;
-export import vf.Types.LineCharRange;
 export import vf.Types.LineRange;
 export import vf.Types.Mode;
 export import vf.Types.CursorPos;
@@ -174,16 +172,6 @@ public:
       const TransformEditorState& state, CursorPos newPos) {
     TransformEditorState newState = state;
     newState.pos_ = newPos;
-    return newState;
-  }
-
-  [[nodiscard]] inline static TransformEditorState afterDeletion(
-      const TransformEditorState& state, const CharRange& range,
-      VimCore::LineDeleteContext context = {}) {
-    TransformEditorState newState = state;
-    VimCore::deleteRangeAndUpdatePos(
-        newState.lines_, range, newState.pos_, Mode::Normal, context);
-    newState.refreshHash();
     return newState;
   }
 

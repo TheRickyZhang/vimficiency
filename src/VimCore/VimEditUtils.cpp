@@ -12,258 +12,6 @@ using namespace std;
 
 namespace VimCore {
 
-namespace {
-
-struct CharDeletionBufferEffect {
-  bool removedAnchorLine = false;
-  bool removedAllVisibleLines = false;
-};
-
-bool realBufferHasAnotherLine(const Lines& lines, LineDeleteContext context) {
-  return lines.size() > 1 || context.hasLinesAbove || context.hasLinesBelow;
-}
-
-CharDeletionBufferEffect applyCharDeletionToBuffer(
-    Lines& lines, const CharRange& r, const CursorPos& originalPos,
-    Mode mode, LineDeleteContext context) {
-  // Whether the original cursor was already on the anchor line affects Vim's
-  // empty-line retention rules when a deletion clears that line.
-  bool cursorOnDeletionLine = (originalPos.line == r.begin.line);
-  CharDeletionBufferEffect effect;
-
-  assert(r.begin.line >= 0 && r.begin.line < static_cast<int>(lines.size()));
-  assert(r.end.line >= r.begin.line && r.end.line < static_cast<int>(lines.size()));
-  assert(r.begin.col >= 0 && r.begin.col <= static_cast<int>(lines[r.begin.line].size()));
-  assert(r.end.col >= 0 && r.end.col <= static_cast<int>(lines[r.end.line].size()));
-
-  if (r.begin.line == r.end.line) {
-    string& ln = lines[r.begin.line];
-    int beginCol = std::clamp(r.begin.col, 0, static_cast<int>(ln.size()));
-    int endCol = std::clamp(r.end.col, beginCol, static_cast<int>(ln.size()));
-    ln.erase(beginCol, endCol - beginCol);
-    return effect;
-  }
-
-  // Multi-line deletion: merge first and last line, delete lines in between.
-  string& firstLn = lines[r.begin.line];
-  const string& endLn = lines[r.end.line];
-  int beginCol = std::clamp(r.begin.col, 0, static_cast<int>(firstLn.size()));
-  int endCol = std::clamp(r.end.col, 0, static_cast<int>(endLn.size()));
-
-  firstLn = firstLn.substr(0, beginCol) + endLn.substr(endCol);
-  lines.erase(lines.begin() + r.begin.line + 1, lines.begin() + r.end.line + 1);
-
-  if (firstLn.empty() && realBufferHasAnotherLine(lines, context) &&
-      mode == Mode::Normal) {
-    lines.erase(lines.begin() + r.begin.line);
-    effect.removedAnchorLine = true;
-    effect.removedAllVisibleLines = lines.empty();
-    if (lines.empty()) {
-      lines.push_back("");
-    }
-  }
-
-  assert(!lines.empty());
-  return effect;
-}
-
-CharDeletionBufferEffect applyCharLineDeletionToBuffer(
-    Lines& lines, const CharLineRange& r, Mode mode,
-    LineDeleteContext context) {
-  CharDeletionBufferEffect effect;
-  assert(r.begin.line >= 0 && r.begin.line < static_cast<int>(lines.size()));
-  assert(r.endLine > r.begin.line && r.endLine < static_cast<int>(lines.size()));
-  assert(r.begin.col >= 0 && r.begin.col <= static_cast<int>(lines[r.begin.line].size()));
-
-  string& firstLn = lines[r.begin.line];
-  const string& boundaryLn = lines[r.endLine];
-  int beginCol = std::clamp(r.begin.col, 0, static_cast<int>(firstLn.size()));
-
-  firstLn = firstLn.substr(0, beginCol) + boundaryLn;
-  lines.erase(lines.begin() + r.begin.line + 1, lines.begin() + r.endLine + 1);
-
-  if (firstLn.empty() && realBufferHasAnotherLine(lines, context) &&
-      mode != Mode::Insert) {
-    lines.erase(lines.begin() + r.begin.line);
-    effect.removedAnchorLine = true;
-    effect.removedAllVisibleLines = lines.empty();
-    if (lines.empty()) {
-      lines.push_back("");
-    }
-  }
-
-  assert(!lines.empty());
-  return effect;
-}
-
-CharDeletionBufferEffect applyLineCharDeletionToBuffer(
-    Lines& lines, const LineCharRange& r, const CursorPos& originalPos,
-    Mode mode, LineDeleteContext context) {
-  assert(r.beginLine >= 0 && r.beginLine < static_cast<int>(lines.size()));
-  assert(r.end.line >= r.beginLine && r.end.line < static_cast<int>(lines.size()));
-  assert(r.end.col >= 0 && r.end.col <= static_cast<int>(lines[r.end.line].size()));
-
-  return applyCharDeletionToBuffer(
-      lines, CharRange(CursorPos(r.beginLine, 0), r.end), originalPos, mode,
-      context);
-}
-
-void placeCursorAfterCharDeletion(const Lines& lines, int anchorLine, int anchorCol,
-                                  CursorPos& pos, Mode mode) {
-  pos.line = min(anchorLine, lines.lastLine());
-
-  int newCol = anchorCol;
-  if (mode == Mode::Insert) {
-    newCol = min(newCol, lines.getSize(pos.line));
-  } else {
-    newCol = lines.clamp({pos.line, newCol}).col;
-  }
-  pos.setCol(newCol);
-}
-
-int charDeletionAnchorCol(CharRange range, const CursorPos& originalPos) {
-  range.normalize();
-  if (range.begin.col == 0 &&
-      originalPos.col > 0) {
-    if (range.begin.line == originalPos.line &&
-        range.end.line > range.begin.line) {
-      return originalPos.col;
-    }
-    if (range.begin.line < originalPos.line &&
-        range.end.line == originalPos.line) {
-      return originalPos.col;
-    }
-  }
-  return range.begin.col;
-}
-
-bool placeCursorOutsideAfterRemovingAllVisibleLines(
-    const CharDeletionBufferEffect& effect, const Lines& lines,
-    LineDeleteContext context, CursorPos& pos) {
-  if (!effect.removedAllVisibleLines) return false;
-  if (context.hasLinesBelow) {
-    pos.line = static_cast<int>(lines.size());
-    pos.setCol(0);
-    return true;
-  }
-  if (context.hasLinesAbove) {
-    pos.line = -1;
-    pos.setCol(0);
-    return true;
-  }
-  return false;
-}
-
-bool hasContent(const LineCharRange& range) {
-  return range.isValid()
-      && (range.beginLine < range.end.line
-          || (range.beginLine == range.end.line && range.end.col > 0));
-}
-
-bool linewiseDeleteLandsOnFollowingVisibleLine(
-    LineRange range, const Lines& lines) {
-  range.normalize();
-  return range.endLine < static_cast<int>(lines.size());
-}
-
-bool shouldUseExclusiveLinewiseFirstNonBlank(
-    const Lines& lines, const ResolvedDeleteRange& resolved) {
-  // Legacy Vim `'startofline'` behavior: post-exclusive-linewise the `d`
-  // operator goes to first-non-blank of the resulting line. With
-  // `'nostartofline'` (Neovim default), cursor preserves targetCol clamped —
-  // which `deleteLineRangeAndUpdatePos` already supplies through its
-  // startofline-conditional branch. Trip wire:
-  // `TransformOptimizerGeneratedPropertyTest.MultiLineEmbeddedChangeTopResultsReplay`
-  // (`d(` from (2, 2) over `["~d! ", " J<", " C ", " C p"]` — Vim leaves
-  // cursor at (1, 2); first-non-blank override placed it at (1, 1)).
-  if constexpr (!VimOptions::startOfLine()) return false;
-  CursorPos begin = resolved.linewiseMotionBegin;
-  return resolved.kind == ResolvedDeleteRangeKind::Linewise &&
-         resolved.linewiseCursorPolicy == LinewiseDeleteCursorPolicy::ExclusiveMotion &&
-         linewiseDeleteLandsOnFollowingVisibleLine(resolved.lineRange, lines) &&
-         begin.line >= 0 &&
-         begin.line < static_cast<int>(lines.size()) &&
-         begin.col > 0 &&
-         !isBlankLine(lines[begin.line]) &&
-         hasOnlyBlankPrefix(lines[begin.line], begin.col);
-}
-
-void applyExclusiveLinewiseCursorPolicy(
-    const Lines& lines, const ResolvedDeleteRange& resolved,
-    const CursorPos& originalPos, bool adjustToFirstNonBlank, CursorPos& pos) {
-  if (pos.line < 0 || pos.line >= static_cast<int>(lines.size())) return;
-  if (isBlankLine(lines[pos.line])) {
-    LineRange range = resolved.lineRange;
-    range.normalize();
-    bool backwardExclusive = originalPos.line >= range.endLine - 1;
-    if (backwardExclusive) {
-      int lastCol = lines[pos.line].lastCol();
-      pos.setCol(originalPos.col == 0 ? lastCol : min(originalPos.col, lastCol));
-    } else if constexpr (VimOptions::startOfLine()) {
-      pos.setCol(0);
-    }
-    // nostartofline (Neovim default): forward exclusive-linewise leaves the
-    // cursor where deleteOperatorLineRangeAndUpdatePos clamped it (targetCol
-    // clamped to lastCol). Trip wire: `d}` from `(1, 2)` over
-    // `["  ", "   K6~ ", "zg~"]` — Vim keeps cursor at (0, 1), not (0, 0).
-    return;
-  }
-  if (adjustToFirstNonBlank) {
-    pos.setCol(firstNonBlankColInLine(lines[pos.line]));
-  }
-}
-
-bool didDeleteRangeRemoveBeginLine(CharRange range,
-                                   int oldLineCount,
-                                   int newLineCount) {
-  range.normalize();
-  int baselineRemoved = range.end.line - range.begin.line;
-  return oldLineCount - newLineCount > baselineRemoved;
-}
-
-void applyBackwardWordCharwiseCursorPolicy(
-    CharRange range, int oldLineCount, const CursorPos& originalPos,
-    const ResolvedDeleteRange& resolved, const Lines& lines, CursorPos& pos) {
-  range.normalize();
-
-  int cursorContentStart =
-      originalPos.line == 0 ? resolved.firstContentCol : 0;
-  if (originalPos.col != cursorContentStart ||
-      originalPos.line <= range.begin.line) {
-    return;
-  }
-  if (!didDeleteRangeRemoveBeginLine(
-          range, oldLineCount, static_cast<int>(lines.size()))) {
-    return;
-  }
-  if (pos.line < 0 || pos.line >= static_cast<int>(lines.size())) return;
-  if (lines[pos.line].empty()) return;
-
-  if (isBlankLine(lines[pos.line])) {
-    pos.setCol(lines[pos.line].lastCol());
-  } else {
-    pos.setCol(firstNonBlankColInLine(lines[pos.line]));
-  }
-}
-
-void applyBackwardWordLinewiseCursorPolicy(
-    const ResolvedDeleteRange& resolved, const CursorPos& originalPos,
-    const Lines& lines, CursorPos& pos) {
-  int cursorContentStart =
-      originalPos.line == 0 ? resolved.firstContentCol : 0;
-  if (originalPos.col != cursorContentStart) return;
-
-  LineRange range = resolved.lineRange;
-  range.normalize();
-  if (range.endLine != originalPos.line) return;
-  if (pos.line < 0 || pos.line >= static_cast<int>(lines.size())) return;
-  if (!isBlankLine(lines[pos.line])) return;
-
-  pos.setCol(lines[pos.line].lastCol());
-}
-
-}  // namespace
-
 // =============================================================================
 // Multi-Line Buffer Operations
 // =============================================================================
@@ -291,11 +39,6 @@ bool preservesEditBoundary(const ResolvedDeleteRange& resolved, const Lines& lin
         }
         return !endPastSuffix(range.end);
       }
-    case ResolvedDeleteRangeKind::LineChar:
-      if (leftColOffset > 0 && resolved.lineCharRange.beginLine == 0) {
-        return false;
-      }
-      return !endPastSuffix(resolved.lineCharRange.end);
     case ResolvedDeleteRangeKind::Linewise:
       {
         LineRange range = resolved.lineRange;
@@ -311,29 +54,41 @@ ResolvedDeleteRange resolveBlankLinePromotion(CharRange range, const Lines& line
   range.normalize();
   if (range.spansMultiple() && hasOnlyBlankPrefix(lines[range.begin.line], range.begin.col) &&
       hasOnlyBlankSuffix(lines[range.end.line], range.end.col)) {
-    return ResolvedDeleteRange::linewise(LineRange(range.begin.line, range.end.line + 1),
-                                         LinewiseDeleteCursorPolicy::LinewiseCommand);
+    return ResolvedDeleteRange::linewise(LineRange(range.begin.line, range.end.line + 1));
   }
   return ResolvedDeleteRange::characterwise(range);
 }
 
-void deleteRangeAndUpdatePos(
-    Lines& lines, const CharRange& range, CursorPos& pos, Mode mode,
-    LineDeleteContext context) {
+ResolvedDeleteRange resolveExclusiveChangeRange(CharRange range, const Lines& lines) {
+  range.normalize();
+  if (range.spansMultiple() && range.end.col == 0) {
+    if (hasOnlyBlankPrefix(lines[range.begin.line], range.begin.col)) {
+      return ResolvedDeleteRange::linewise(LineRange(range.begin.line, range.end.line), true);
+    }
+    range.end = CursorPos(range.end.line - 1, lines.getSize(range.end.line - 1));
+  }
+  return ResolvedDeleteRange::characterwise(range);
+}
+
+ResolvedDeleteRange resolveExclusiveDeleteRange(CharRange range, const Lines& lines) {
+  const auto adjusted = resolveExclusiveChangeRange(range, lines);
+  return adjusted.kind == ResolvedDeleteRangeKind::Linewise
+      ? adjusted : resolveBlankLinePromotion(adjusted.charRange, lines);
+}
+
+void deleteRangeAndUpdatePos(Lines& lines, const CharRange& range, CursorPos& pos, Mode mode) {
   CharRange r = range;
   r.normalize();
   if (r.isEmpty()) return;
-  CursorPos originalPos = pos;
-  CharDeletionBufferEffect effect =
-      applyCharDeletionToBuffer(lines, r, originalPos, mode, context);
-  if (placeCursorOutsideAfterRemovingAllVisibleLines(
-          effect, lines, context, pos)) {
-    return;
-  }
-  int anchorCol = effect.removedAnchorLine
-      ? charDeletionAnchorCol(r, originalPos)
-      : r.begin.col;
-  placeCursorAfterCharDeletion(lines, r.begin.line, anchorCol, pos, mode);
+  assert(r.begin.line >= 0 && r.end.line <= lines.lastLine());
+  assert(r.begin.col >= 0 && r.begin.col <= lines.getSize(r.begin.line));
+  assert(r.end.col >= 0 && r.end.col <= lines.getSize(r.end.line));
+
+  string& first = lines[r.begin.line];
+  first = first.substr(0, r.begin.col) + lines[r.end.line].substr(r.end.col);
+  lines.erase(lines.begin() + r.begin.line + 1, lines.begin() + r.end.line + 1);
+  pos = mode == Mode::Insert ? r.begin : lines.clamp(r.begin);
+  pos.setCol(pos.col);
 }
 
 void deleteVisualSelection(Lines& lines, CursorPos anchor, CursorPos& pos, Mode mode) {
@@ -348,107 +103,20 @@ void deleteVisualSelection(Lines& lines, CursorPos anchor, CursorPos& pos, Mode 
   deleteRangeAndUpdatePos(lines, CharRange(first, end), pos, mode);
 }
 
-void deleteCharLineRangeAndUpdatePos(Lines& lines, const CharLineRange& range,
-                                     CursorPos& pos, Mode mode,
-                                     LineDeleteContext context) {
-  assert(range.isValid());
-  CharDeletionBufferEffect effect =
-      applyCharLineDeletionToBuffer(lines, range, mode, context);
-  if (placeCursorOutsideAfterRemovingAllVisibleLines(
-          effect, lines, context, pos)) {
-    return;
-  }
-  placeCursorAfterCharDeletion(lines, range.begin.line, range.begin.col, pos, mode);
-}
-
-void deleteLineCharRangeAndUpdatePos(Lines& lines, const LineCharRange& range,
-                                     CursorPos& pos, Mode mode,
-                                     LineDeleteContext context) {
-  assert(range.isValid());
-  CursorPos originalPos = pos;
-  CharDeletionBufferEffect effect =
-      applyLineCharDeletionToBuffer(lines, range, originalPos, mode, context);
-  if (placeCursorOutsideAfterRemovingAllVisibleLines(
-          effect, lines, context, pos)) {
-    return;
-  }
-  placeCursorAfterCharDeletion(lines, range.beginLine, 0, pos, mode);
-}
-
 void deleteResolvedRangeAndUpdatePos(
     Lines& lines, const ResolvedDeleteRange& resolved, CursorPos& pos,
     Mode mode, LineDeleteContext context) {
-  CursorPos originalPos = pos;
-  int oldLineCount = static_cast<int>(lines.size());
-
-  switch (resolved.kind) {
-    case ResolvedDeleteRangeKind::Characterwise:
-      if (!resolved.charRange.isEmpty()) {
-        deleteRangeAndUpdatePos(lines, resolved.charRange, pos, mode, context);
-        if (resolved.cursorPolicy ==
-            DeleteCursorPolicy::BackwardWordOperatorMotion) {
-          applyBackwardWordCharwiseCursorPolicy(
-              resolved.charRange, oldLineCount, originalPos, resolved,
-              lines, pos);
-        }
-      } else if (mode == Mode::Insert) {
-        pos = resolved.charRange.begin;
-      }
-      return;
-    case ResolvedDeleteRangeKind::LineChar:
-      if (hasContent(resolved.lineCharRange)) {
-        deleteLineCharRangeAndUpdatePos(
-            lines, resolved.lineCharRange, pos, mode, context);
-      }
-      return;
-    case ResolvedDeleteRangeKind::Linewise:
-      {
-        bool adjustToFirstNonBlank =
-            shouldUseExclusiveLinewiseFirstNonBlank(lines, resolved);
-        // TRUE exclusive-linewise (`:help exclusive-linewise`) for FORWARD
-        // motions where the delete leaves lines AFTER the deleted range:
-        // the post-delete cursor lands on the shifted-in line, and Vim's
-        // motion sets curswant to the endpoint's column before the operator
-        // runs. We collapse motion+operator into one apply, so override
-        // pos.targetCol here. When the delete CONSUMES the buffer tail, the
-        // cursor falls back to the line ABOVE the deleted range and Vim
-        // preserves the original cursor's curswant — skip the override.
-        if (resolved.linewiseCursorPolicy ==
-                LinewiseDeleteCursorPolicy::ExclusiveMotion &&
-            resolved.exclusiveMotionEndCol >= 0) {
-          LineRange r = resolved.lineRange;
-          r.normalize();
-          bool backwardExclusive = originalPos.line >= r.endLine - 1;
-          bool deleteConsumesTail =
-              r.endLine >= static_cast<int>(lines.size());
-          if (!backwardExclusive && !deleteConsumesTail) {
-            pos.targetCol = resolved.exclusiveMotionEndCol;
-          }
-        }
-        if (resolved.linewiseCursorPolicy ==
-            LinewiseDeleteCursorPolicy::LinewiseCommand) {
-          deleteLineRangeAndUpdatePos(lines, resolved.lineRange, pos, context);
-        } else {
-          deleteOperatorLineRangeAndUpdatePos(
-              lines, resolved.lineRange, pos, context);
-        }
-        if (resolved.linewiseCursorPolicy ==
-            LinewiseDeleteCursorPolicy::ExclusiveMotion) {
-          applyExclusiveLinewiseCursorPolicy(
-              lines, resolved, originalPos, adjustToFirstNonBlank, pos);
-        }
-        if (resolved.cursorPolicy ==
-            DeleteCursorPolicy::BackwardWordOperatorMotion) {
-          applyBackwardWordLinewiseCursorPolicy(
-              resolved, originalPos, lines, pos);
-        }
-        return;
-      }
+  if (resolved.kind == ResolvedDeleteRangeKind::Linewise) {
+    deleteLineRangeAndUpdatePos(lines, resolved.lineRange, pos, context, resolved.endAdjusted);
+  } else if (!resolved.charRange.isEmpty()) {
+    deleteRangeAndUpdatePos(lines, resolved.charRange, pos, mode);
+  } else if (mode == Mode::Insert) {
+    pos = resolved.charRange.begin;
   }
 }
 
 void deleteLineRangeAndUpdatePos(Lines& lines, const LineRange& range, CursorPos& pos,
-                                 LineDeleteContext context) {
+                                 LineDeleteContext context, bool endAdjusted) {
   LineRange r = range;
   r.normalize();
 
@@ -486,36 +154,10 @@ void deleteLineRangeAndUpdatePos(Lines& lines, const LineRange& range, CursorPos
   }
 
   pos.line = min(r.beginLine, newSize - 1);
-  if constexpr (VimOptions::startOfLine()) {
+  if (VimOptions::startOfLine() || endAdjusted) {
     pos.setCol(firstNonBlankCursorCol(lines[pos.line]));
   } else {
-    // Neovim: dd resets targetCol to the clamped column
-    pos.setCol(min(pos.targetCol, lines[pos.line].lastCol()));
-  }
-}
-
-void deleteOperatorLineRangeAndUpdatePos(Lines& lines, const LineRange& range,
-                                         CursorPos& pos, LineDeleteContext context) {
-  LineRange r = range;
-  r.normalize();
-  int originalLine = pos.line;
-  // Special case: `dw` from a truly empty line crosses to the next line.
-  // The motion endpoint is at col 0 of the next line, producing a linewise
-  // range. Vim places the cursor at first-non-blank of the remaining line —
-  // unlike the normal forward-exclusive-linewise cursor preservation that
-  // applies when the original line had whitespace content.
-  bool originalLineWasEmpty =
-      originalLine >= 0 && originalLine < static_cast<int>(lines.size()) &&
-      lines[originalLine].empty();
-  deleteLineRangeAndUpdatePos(lines, range, pos, context);
-  if (r.endLine > originalLine && !originalLineWasEmpty) {
-    return;
-  }
-  if (!context.hasLinesBelow && r.beginLine >= static_cast<int>(lines.size())) {
-    return;
-  }
-  if (pos.line >= 0 && pos.line < static_cast<int>(lines.size())) {
-    pos.setCol(firstNonBlankColInLine(lines[pos.line]));
+    pos.setCol(lines.clamp({pos.line, pos.targetCol}).col);
   }
 }
 
@@ -658,7 +300,7 @@ void joinLineRange(Lines& lines, CursorPos& pos, int count, bool insertSpace) {
 
 namespace {
 
-int openLineAt(Lines& lines, CursorPos& pos, int newLine, const IndentOptions& options) {
+void openLineAt(Lines& lines, CursorPos& pos, int newLine, const IndentOptions& options) {
   assert(!lines.empty());
   assert(pos.line >= 0 && pos.line < static_cast<int>(lines.size()));
 
@@ -667,17 +309,16 @@ int openLineAt(Lines& lines, CursorPos& pos, int newLine, const IndentOptions& o
   lines.insert(lines.begin() + newLine, std::move(indent));
   pos.line = newLine;
   pos.setCol(indentLen);
-  return indentLen;
 }
 
 }  // namespace
 
-int openLineBelow(Lines& lines, CursorPos& pos, const IndentOptions& options) {
-  return openLineAt(lines, pos, pos.line + 1, options);
+void openLineBelow(Lines& lines, CursorPos& pos, const IndentOptions& options) {
+  openLineAt(lines, pos, pos.line + 1, options);
 }
 
-int openLineAbove(Lines& lines, CursorPos& pos, const IndentOptions& options) {
-  return openLineAt(lines, pos, pos.line, options);
+void openLineAbove(Lines& lines, CursorPos& pos, const IndentOptions& options) {
+  openLineAt(lines, pos, pos.line, options);
 }
 
 } // namespace VimCore

@@ -93,10 +93,10 @@
     }
   }
   let entry(g) = stack(
-    spacing: 9pt,
-    text(size: 16pt, weight: "semibold", fill: accent, g.name),
+    spacing: 7pt,
+    text(size: 15pt, weight: "semibold", fill: accent, g.name),
     {
-      set text(size: 14pt)
+      set text(size: 12.5pt)
       grid(
         columns: (1fr, 1.4em),
         column-gutter: 1em,
@@ -119,7 +119,7 @@
   grid(
     columns: (1fr, 1fr),
     column-gutter: 2cm,
-    ..(left, right).map(col => stack(spacing: 11pt, ..col.map(entry))),
+    ..(left, right).map(col => stack(spacing: 8pt, ..col.map(entry))),
   )
 })
 

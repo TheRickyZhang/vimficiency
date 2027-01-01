@@ -5,8 +5,6 @@ export module vf.VimCore.VimEditUtils;
 
 import std.compat;
 export import vf.Types.Mode;
-export import vf.Types.CharLineRange;
-export import vf.Types.LineCharRange;
 export import vf.Types.CursorPos;
 export import vf.Types.CharRange;
 export import vf.Types.LineRange;
@@ -39,6 +37,7 @@ namespace VimCore {
 //   - cc/S: the counted lines starting at pos.line, sourceLine == lines[pos.line]
 //   - cj:   firstLine == pos.line, lastLine == pos.line + count, sourceLine == lines[pos.line]
 //   - ck:   firstLine == pos.line - count, lastLine == pos.line, sourceLine == lines[firstLine]
+//   - motions and text objects promoted to linewise: sourceLine == lines[firstLine]
 //
 // Caller is responsible for validating the range (the operator-level
 // preconditions like "cj requires count lines below") before invoking.
@@ -69,7 +68,8 @@ inline void linewiseChangeWithAutoindent(Lines& lines,
 // rules before executing the operator (d, c, y, …):
 //
 //   Rule 1 – LINEWISE
-//     Condition: begin.col == 0  AND  end.col == 0,  on different lines
+//     Condition: begin at or before the first non-blank  AND  end.col == 0,
+//                on different lines
 //     Effect:    the operator is promoted to linewise — whole lines are
 //                removed including their trailing newlines.
 //     Vim docs:  "An exclusive motion used for deletion that starts in
@@ -80,7 +80,8 @@ inline void linewiseChangeWithAutoindent(Lines& lines,
 //                  result: ["Start"],  cursor (0,0)
 //
 //   Rule 2 – BACKED UP
-//     Condition: begin.col > 0  AND  end.col == 0,  on different lines
+//     Condition: begin after the first non-blank  AND  end.col == 0,
+//                on different lines
 //     Effect:    end moves backward to end-of-previous-line.  The newline
 //                between the two lines is NOT deleted (it is preserved).
 //     Vim docs:  "If the motion is exclusive and the end of the motion is
@@ -101,295 +102,78 @@ inline void linewiseChangeWithAutoindent(Lines& lines,
 //     Exception:  if that kept prefix is only whitespace, Vim removes the
 //                 line break too and the operation becomes linewise.
 //
-// Callers:
-//   - EditInterpreter.cpp:  d)/c), d(/c(, d}/c}, d{/c{
-//   - TransformExplorer.cpp:     exploreSentenceEdits (both directions)
-//
-// Operator-specific notes:
-//   - d with Linewise: use deleteLineRangeAndUpdatePos() for proper cursor placement.
-//   - c with Linewise: EditInterpreter handles the autoindented replacement
-//     line before using this resolver for backed-up characterwise cases.
-//   - d} EOF callers extend the inclusive last-char endpoint to a half-open
-//     range before this resolver decides characterwise vs linewise shape.
-//
 // Oracle-verified tests: ExclusiveLineAdjust_* and ChangeMotionsTest.
 //
 
 enum class ResolvedDeleteRangeKind {
   Characterwise,
-  LineChar,
   Linewise,
-};
-
-enum class LinewiseDeleteCursorPolicy {
-  LinewiseCommand,
-  OperatorMotion,
-  ExclusiveMotion,
-};
-
-enum class DeleteCursorPolicy {
-  Default,
-  BackwardWordOperatorMotion,
 };
 
 struct ResolvedDeleteRange {
   ResolvedDeleteRangeKind kind;
   CharRange charRange;
-  LineCharRange lineCharRange;
   LineRange lineRange;
-  LinewiseDeleteCursorPolicy linewiseCursorPolicy;
-  CursorPos linewiseMotionBegin;
-  DeleteCursorPolicy cursorPolicy;
-  int firstContentCol;
-  // For TRUE exclusive-linewise (`:help exclusive-linewise`) promotions only:
-  // the column of the motion endpoint. Vim's `)`/`}` etc. update curswant to
-  // this column BEFORE the linewise delete; the post-delete cursor's
-  // targetCol must reflect that. -1 when not applicable (result-is-blank
-  // promotions keep the original cursor's targetCol).
-  int exclusiveMotionEndCol;
+  // Neovim's `oap->end_adjusted`: an exclusive motion ended at column 0 and its
+  // end moved back a line. Such a linewise delete lands on the first non-blank;
+  // any other returns to the column the cursor wanted before the command.
+  bool endAdjusted;
 
-  inline static ResolvedDeleteRange characterwise(
-      CharRange range,
-      DeleteCursorPolicy cursorPolicy = DeleteCursorPolicy::Default,
-      int firstContentCol = 0) {
-    return {ResolvedDeleteRangeKind::Characterwise, range,
-            LINE_CHAR_RANGE_OUTSIDE_BOUNDARY, LineRange(0, 0),
-            LinewiseDeleteCursorPolicy::LinewiseCommand,
-            CursorPos(-1, -1), cursorPolicy, firstContentCol, -1};
+  inline static ResolvedDeleteRange characterwise(CharRange range) {
+    return {ResolvedDeleteRangeKind::Characterwise, range, LineRange(0, 0), false};
   }
 
-  inline static ResolvedDeleteRange lineChar(LineCharRange range) {
-    return {ResolvedDeleteRangeKind::LineChar, CharRange(),
-            range, LineRange(0, 0),
-            LinewiseDeleteCursorPolicy::LinewiseCommand,
-            CursorPos(-1, -1), DeleteCursorPolicy::Default, 0, -1};
-  }
-
-  inline static ResolvedDeleteRange linewise(
-      LineRange range, LinewiseDeleteCursorPolicy cursorPolicy,
-      CursorPos motionBegin = CursorPos(-1, -1),
-      DeleteCursorPolicy deleteCursorPolicy = DeleteCursorPolicy::Default,
-      int firstContentCol = 0,
-      int exclusiveMotionEndCol = -1) {
-    return {ResolvedDeleteRangeKind::Linewise, CharRange(),
-            LINE_CHAR_RANGE_OUTSIDE_BOUNDARY, range,
-            cursorPolicy, motionBegin, deleteCursorPolicy, firstContentCol,
-            exclusiveMotionEndCol};
+  inline static ResolvedDeleteRange linewise(LineRange range, bool endAdjusted = false) {
+    return {ResolvedDeleteRangeKind::Linewise, CharRange(), range, endAdjusted};
   }
 };
 
 bool preservesEditBoundary(const ResolvedDeleteRange& resolved, const Lines& lines,
                            int leftColOffset, int rightColOffset);
+
+// op_delete: a multi-line characterwise delete that would leave a blank line
+// becomes linewise. Applies to `d` only, never to `c`. Call it directly for an
+// inclusive motion, whose end is never adjusted.
 ResolvedDeleteRange resolveBlankLinePromotion(CharRange range, const Lines& lines);
 
-// Resolve a raw exclusive [begin, end) range into an explicit characterwise
-// CharRange or linewise LineRange. For change-like operators, handle their
-// linewise replacement case before calling this with `allowLinewise=false`.
-// Returns 1 if TRUE exclusive-linewise (`:help exclusive-linewise`),
-// 2 if op_delete result-is-blank promotion (Vim's ops.c:741-757), 0 otherwise.
-// Distinguishes the two because their post-delete cursor targetCol semantics
-// differ: exclusive-linewise uses the motion endpoint's curswant; result-is-
-// blank keeps the original cursor's curswant.
-inline int classifyExclusiveDeleteLinewisePromotion(
-    CharRange range, const Lines& lines) {
-  range.normalize();
-  bool spansForwardLines = range.begin.line < range.end.line;
-  bool endAtLineStart = range.end.col == 0;
-  bool consumesBufferTail = !endAtLineStart &&
-      range.end.line == lines.lastLine() &&
-      range.end.col >= static_cast<int>(lines[range.end.line].size());
+// do_pending_operator: the end adjustment alone, which is all a change gets.
+ResolvedDeleteRange resolveExclusiveChangeRange(CharRange range, const Lines& lines);
 
-  if (spansForwardLines &&
-      hasOnlyBlankPrefix(lines[range.begin.line], range.begin.col) &&
-      (endAtLineStart || consumesBufferTail)) {
-    return 1;
-  }
-  if (spansForwardLines &&
-      hasOnlyBlankPrefix(lines[range.begin.line], range.begin.col) &&
-      hasOnlyBlankSuffix(lines[range.end.line], range.end.col)) {
-    return 2;
-  }
-  return 0;
-}
+// do_pending_operator followed by op_delete.
+ResolvedDeleteRange resolveExclusiveDeleteRange(CharRange range, const Lines& lines);
 
-inline LineRange exclusiveMotionLinewiseRange(CharRange range) {
-  range.normalize();
-  int endLine = range.end.col == 0 ? range.end.line : range.end.line + 1;
-  return LineRange(range.begin.line, endLine);
-}
-
-inline bool exclusiveChangePromotesToLinewise(CharRange range, const Lines& lines) {
-  range.normalize();
-  return range.begin.line < range.end.line &&
-         range.end.col == 0 &&
-         (range.begin.col == 0 || isBlankLine(lines[range.begin.line]));
-}
-
-inline ResolvedDeleteRange resolveExclusiveDeleteRange(
-    CharRange range, const Lines& lines, bool allowLinewise) {
-  range.normalize();
-
-  if (allowLinewise) {
-    int classification = classifyExclusiveDeleteLinewisePromotion(range, lines);
-    if (classification == 1) {
-      // TRUE exclusive-linewise: motion endpoint curswant feeds post-delete
-      // cursor targetCol.
-      return ResolvedDeleteRange::linewise(
-          exclusiveMotionLinewiseRange(range),
-          LinewiseDeleteCursorPolicy::ExclusiveMotion,
-          range.begin,
-          DeleteCursorPolicy::Default,
-          /*firstContentCol=*/0,
-          /*exclusiveMotionEndCol=*/range.end.col);
-    }
-    if (classification == 2) {
-      return ResolvedDeleteRange::linewise(
-          exclusiveMotionLinewiseRange(range),
-          LinewiseDeleteCursorPolicy::ExclusiveMotion,
-          range.begin);
-    }
-  }
-
-  if (range.end.col != 0 || range.end.line <= range.begin.line) {
-    if (range.begin.col == 0 && range.begin.line < range.end.line) {
-      return ResolvedDeleteRange::lineChar(LineCharRange(range.begin.line, range.end));
-    }
-    return ResolvedDeleteRange::characterwise(range);
-  }
-
-  if (!allowLinewise &&
-      hasOnlyBlankPrefix(lines[range.begin.line], range.begin.col)) {
-    range.begin.col = firstNonBlankColInLine(lines[range.begin.line]);
-  }
-
-  range.end = CursorPos(range.end.line - 1, lines.getSize(range.end.line - 1));
-  return ResolvedDeleteRange::characterwise(range);
-}
-
-inline ResolvedDeleteRange resolveExclusiveChangeRange(CharRange range, const Lines& lines) {
-  range.normalize();
-  if (exclusiveChangePromotesToLinewise(range, lines)) {
-    return ResolvedDeleteRange::linewise(
-        exclusiveMotionLinewiseRange(range),
-        LinewiseDeleteCursorPolicy::ExclusiveMotion,
-        range.begin);
-  }
-  return resolveExclusiveDeleteRange(range, lines, false);
-}
-
-// =============================================================================
-// Backward Exclusive CharRange Construction
-// =============================================================================
-//
-// Backward exclusive motions (db, dB) produce ranges whose exclusive end is
-// the cursor position. The characterwise fallback preserves the current line;
-// Vim's delete-specific blank-prefix rule is resolved separately below.
-//
-// contentStartCol: offset for effective-line coordinate systems (e.g.,
-// leftColOffset on line 0 in TransformExplorer). Defaults to 0 for real buffers.
-
-inline ResolvedDeleteRange resolveBackwardExclusiveWordDeleteRange(
-    const CursorPos& endpoint, const CursorPos& cursor, const Lines& lines,
-    int contentStartCol = 0) {
-  if (endpoint.line < cursor.line && cursor.col != contentStartCol &&
-      VimCore::isBlankLine(lines[cursor.line]) &&
-      hasOnlyBlankPrefix(
-          lines[endpoint.line], endpoint.col,
-          endpoint.line == 0 ? contentStartCol : 0)) {
-    return ResolvedDeleteRange::linewise(
-        LineRange(endpoint.line, cursor.line + 1),
-        LinewiseDeleteCursorPolicy::OperatorMotion,
-        endpoint,
-        DeleteCursorPolicy::BackwardWordOperatorMotion,
-        contentStartCol);
-  }
-
-  if (cursor.col == contentStartCol && endpoint.line < cursor.line) {
-    int endpointContentStart = endpoint.line == 0 ? contentStartCol : 0;
-    if (endpointContentStart == 0 &&
-        hasOnlyBlankPrefix(lines[endpoint.line], endpoint.col, endpointContentStart)) {
-      return ResolvedDeleteRange::linewise(
-          LineRange(endpoint.line, cursor.line),
-          LinewiseDeleteCursorPolicy::OperatorMotion,
-          endpoint,
-          DeleteCursorPolicy::BackwardWordOperatorMotion,
-          contentStartCol);
-    }
-  }
-
-  return ResolvedDeleteRange::characterwise(
-      buildBackwardExclusiveCharRange(endpoint, cursor, lines, contentStartCol),
-      DeleteCursorPolicy::BackwardWordOperatorMotion,
-      contentStartCol);
-}
-
-// Single entry point for resolving a word-operator + motion delete
-// (dw/dW/de/dE/db/dB/dge/dgE). Internally applies the Vim quirks that vary by
-// motion shape — forward vs backward, inclusive vs exclusive — and returns a
-// `ResolvedDeleteRange`. Callers should not branch on `WordOperatorTarget`
-// themselves; new Vim quirks for word motions go inside this function (or
-// inside the per-target helpers it dispatches to), not as new resolvers.
-//
-// `leftColOffset` is the per-buffer prefix length: 0 for a real buffer or for
-// an embedded region whose line 0 starts at col 0; otherwise the number of
-// columns of protected prefix on line 0. The dispatcher derives the relevant
-// line's content-start col from `leftColOffset` per the standard convention
-// (`line == 0 ? leftColOffset : 0`).
+// Resolve a word-operator motion. `motionRange` comes from wordOperatorRange.
 inline ResolvedDeleteRange resolveWordOperatorMotion(
-    WordOperatorTarget target,
-    const CharRange& motionRange,
-    const CursorPos& cursor,
-    const Lines& lines,
-    int leftColOffset = 0) {
-  auto contentStartFor = [leftColOffset](int line) {
-    return line == 0 ? leftColOffset : 0;
-  };
+    WordOperatorTarget target, const CharRange& motionRange,
+    const CursorPos& cursor, const Lines& lines) {
   switch (target) {
     case WordOperatorTarget::DeleteToWordEnd:
       return resolveBlankLinePromotion(motionRange, lines);
     case WordOperatorTarget::DeleteBackToWordBegin:
-      // Cursor.line's content start drives the cursor.col threshold.
-      return resolveBackwardExclusiveWordDeleteRange(
-          motionRange.begin, cursor, lines, contentStartFor(cursor.line));
+      return resolveExclusiveDeleteRange(CharRange(motionRange.begin, cursor), lines);
     case WordOperatorTarget::DeleteBackToWordEnd:
       return resolveBlankLinePromotion(
           CharRange(motionRange.begin, VimCore::onePastOnSameLine(lines, cursor)), lines);
     case WordOperatorTarget::DeleteToNextWord:
-      if (motionRange.end.line > cursor.line && !lines[cursor.line].empty()) {
-        return ResolvedDeleteRange::characterwise(
-            CharRange(cursor,
-                      CursorPos(cursor.line,
-                                static_cast<int>(lines[cursor.line].size()))));
-      }
       return ResolvedDeleteRange::characterwise(motionRange);
   }
-  return ResolvedDeleteRange::characterwise(motionRange);
+  __builtin_unreachable();
 }
 
 inline ResolvedDeleteRange resolveWordOperatorChangeMotion(
-    WordOperatorTarget target,
-    const CharRange& motionRange,
-    const CursorPos& cursor,
-    const Lines& lines,
-    int leftColOffset = 0) {
-  auto contentStartFor = [leftColOffset](int line) {
-    return line == 0 ? leftColOffset : 0;
-  };
+    WordOperatorTarget target, const CharRange& motionRange,
+    const CursorPos& cursor, const Lines& lines) {
   switch (target) {
-    case WordOperatorTarget::DeleteToWordEnd:
-      return ResolvedDeleteRange::characterwise(motionRange);
     case WordOperatorTarget::DeleteBackToWordBegin:
-      return ResolvedDeleteRange::characterwise(
-          buildBackwardExclusiveCharRange(
-              motionRange.begin, cursor, lines, contentStartFor(cursor.line)));
+      return resolveExclusiveChangeRange(CharRange(motionRange.begin, cursor), lines);
     case WordOperatorTarget::DeleteBackToWordEnd:
       return ResolvedDeleteRange::characterwise(
           CharRange(motionRange.begin, VimCore::onePastOnSameLine(lines, cursor)));
+    case WordOperatorTarget::DeleteToWordEnd:
     case WordOperatorTarget::DeleteToNextWord:
-      return resolveWordOperatorMotion(
-          target, motionRange, cursor, lines, leftColOffset);
+      return ResolvedDeleteRange::characterwise(motionRange);
   }
-  return ResolvedDeleteRange::characterwise(motionRange);
+  __builtin_unreachable();
 }
 
 // =============================================================================
@@ -404,30 +188,18 @@ struct LineDeleteContext {
 // Delete text in character range. Modifies lines and updates pos.
 // CharRange is half-open [begin, end).
 // Mode determines position clamping: Normal clamps to last char, Insert allows after last char
-// Empty line removal may depend on whether the original cursor was already on
-// the range's anchor line, since this API combines deletion with cursor updates.
 void deleteRangeAndUpdatePos(
-    Lines& lines, const CharRange& range, CursorPos& pos,
-    Mode mode = Mode::Normal, LineDeleteContext context = {});
+    Lines& lines, const CharRange& range, CursorPos& pos, Mode mode = Mode::Normal);
 void deleteVisualSelection(Lines& lines, CursorPos anchor, CursorPos& pos, Mode mode);
-void deleteCharLineRangeAndUpdatePos(
-    Lines& lines, const CharLineRange& range, CursorPos& pos,
-    Mode mode = Mode::Normal, LineDeleteContext context = {});
-void deleteLineCharRangeAndUpdatePos(
-    Lines& lines, const LineCharRange& range, CursorPos& pos,
-    Mode mode = Mode::Normal, LineDeleteContext context = {});
 void deleteResolvedRangeAndUpdatePos(
     Lines& lines, const ResolvedDeleteRange& resolved, CursorPos& pos,
     Mode mode = Mode::Normal, LineDeleteContext context = {});
 
 // Delete entire lines in [beginLine, endLine). Modifies lines and updates pos.
-// Pos goes to first non-blank of the line following the deleted range.
 // Hidden context is represented by out-of-range cursor lines when deleting all
 // remaining visible lines: -1 for hidden lines above, size() for hidden below.
 void deleteLineRangeAndUpdatePos(Lines& lines, const LineRange& range, CursorPos& pos,
-                                 LineDeleteContext context = {});
-void deleteOperatorLineRangeAndUpdatePos(Lines& lines, const LineRange& range, CursorPos& pos,
-                                         LineDeleteContext context = {});
+                                 LineDeleteContext context = {}, bool endAdjusted = false);
 
 // Insert text at position. Handles newlines (splits into multiple lines).
 // After insert, pos is at end of inserted text.
@@ -439,11 +211,10 @@ void insertText(Lines& lines, CursorPos& pos, std::string_view text);
 void joinLineRange(Lines& lines, CursorPos& pos, int lineCount, bool addSpace);
 
 // o/O - open a line below/above the current one, autoindented from the current
-// line; pos moves to the end of that indent. Returns the indent length (Vim's
-// `did_ai`, stripped by an immediate <Esc>).
+// line; pos moves to the end of that indent.
 // Precondition: lines not empty
-int openLineBelow(Lines& lines, CursorPos& pos, const IndentOptions& options = {});
-int openLineAbove(Lines& lines, CursorPos& pos, const IndentOptions& options = {});
+void openLineBelow(Lines& lines, CursorPos& pos, const IndentOptions& options = {});
+void openLineAbove(Lines& lines, CursorPos& pos, const IndentOptions& options = {});
 
 } // namespace VimCore
 

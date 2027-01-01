@@ -83,7 +83,8 @@ export function VimGolfPage() {
         </section>
       </div>
       <p className="text-sm text-[#555] mt-4 mx-auto max-w-3xl">
-        Vimficiency counts keys using its Neovim model. The count includes <code>ZZ</code> and allows any final cursor position.
+        Vimficiency counts keys using its Neovim model. The count includes a final <code>ZZ</code>, which the
+        sequences below leave out, and allows any final cursor position.
         These sequences haven’t been verified by replaying them in Vim.
       </p>
 
@@ -120,6 +121,12 @@ export function VimGolfPage() {
                 <tr key={row.id} className="border-t border-border-light hover:bg-gray-50 max-sm:grid max-sm:grid-cols-3">
                   <td className="p-3 min-w-44 max-w-md wrap-anywhere max-sm:col-span-3">
                     <a className="link-brand" href={`https://www.vimgolf.com/challenges/${row.id}`}>{row.title}</a>
+                    {row.sequence && (
+                      <details className="mt-1">
+                        <summary className="cursor-pointer text-xs text-[#666]">Sequence</summary>
+                        <code className="block mt-1 p-2 max-h-60 overflow-y-auto rounded bg-gray-100 text-xs break-all">{row.sequence}</code>
+                      </details>
+                    )}
                   </td>
                   <MetricCell label="Best" value={row.best} />
                   <MetricCell label="Vimficiency" value={row.keys} />

@@ -33,35 +33,26 @@ bool wordSkipChars(int cclass, bool forward, const Lines& lines, CursorPos& pos,
 
 }  // namespace
 
-// Port of fwd_word(count, bigword, eol=true) — operator-pending forward `w`.
-//
-// Deliberate divergence: Neovim's eol checks are `i >= 1`, so landing on the
-// NUL slot (inc == 2) also stops the last word there, and nv_wordcmd's
-// adjust_cursor then backs onto the last char inclusive. We test `i == 1` so
-// the scan keeps going and reports the line crossing instead unless the caller
-// requests the literal line end for exclusive operator resolution. The interpreter
-// (shouldStopAtEndOfLine) relies on seeing goalPos on the next line to apply
-// the "dw on last word of line doesn't take the newline" rule.
-bool fwdWordOperator(CursorPos& pos, const Lines& lines, bool big, int count, bool stopAtLineEnd) {
-  const auto atLineEnd = [stopAtLineEnd](int i) { return i == 1 || (stopAtLineEnd && i == 2); };
+// Port of fwd_word(count, bigword, eol=true): the last word stops at the line end.
+bool fwdWordOperator(CursorPos& pos, const Lines& lines, bool big, int count) {
   while (--count >= 0) {
     int sclass = wordCharClassAt(lines, pos, big);
     bool lastLine = (pos.line == lines.lastLine());
     int i = inc(lines, pos);
-    if (i == -1 || (atLineEnd(i) && lastLine)) return false;
-    if (atLineEnd(i) && count == 0) return true;
+    if (i == -1 || (i >= 1 && lastLine)) return false;
+    if (i >= 1 && count == 0) return true;
 
     if (sclass != 0) {
       while (wordCharClassAt(lines, pos, big) == sclass) {
         i = inc(lines, pos);
-        if (i == -1 || (atLineEnd(i) && count == 0)) return true;
+        if (i == -1 || (i >= 1 && count == 0)) return true;
       }
     }
 
     while (wordCharClassAt(lines, pos, big) == 0) {
       if (atEmptyLine(lines, pos)) break;
       i = inc(lines, pos);
-      if (i == -1 || (atLineEnd(i) && count == 0)) return true;
+      if (i == -1 || (i >= 1 && count == 0)) return true;
     }
   }
   return true;
@@ -181,7 +172,7 @@ CurrentWordResult currentWord(CursorPos cursor, const Lines& lines, bool include
       return {CHAR_RANGE_OUTSIDE_BOUNDARY, cursor};
     }
   } else {
-    bool advanced = fwdWordOperator(cursor, lines, big, 1, true);
+    bool advanced = fwdWordOperator(cursor, lines, big, 1);
     if (cursor.col > 0) {
       oneLeftCursor(cursor, lines);
     } else if (advanced || !hasLinesBelow) {
@@ -200,7 +191,7 @@ CurrentWordResult currentWord(CursorPos cursor, const Lines& lines, bool include
     if (incl(lines, cursor) == -1) return {CHAR_RANGE_OUTSIDE_BOUNDARY, cursor};
     inclusive = true;
     if (include != (wordCharClassAt(lines, cursor, big) == 0)) {
-      if (!fwdWordOperator(cursor, lines, big, 1, true) && selected + 1 < count &&
+      if (!fwdWordOperator(cursor, lines, big, 1) && selected + 1 < count &&
           !(stopAtEndCol >= 0 && cursor.col >= stopAtEndCol)) {
         return {CHAR_RANGE_OUTSIDE_BOUNDARY, cursor};
       }

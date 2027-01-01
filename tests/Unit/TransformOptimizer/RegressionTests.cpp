@@ -262,7 +262,7 @@ TEST_F(TransformOptimizer_ManualTest, ForwardSentenceGapAtBottomBoundaryIsPruned
   };
 
   CursorPos endpoint = VimCore::sentenceOperatorEndpoint(
-      CursorPos(2, 4), effectiveLines, true, 0, true);
+      CursorPos(2, 4), effectiveLines, true, 1, 0, true);
 
   EXPECT_EQ(endpoint, POSITION_OUTSIDE_BOUNDARY);
 }

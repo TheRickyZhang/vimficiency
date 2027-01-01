@@ -13,10 +13,8 @@ export import vf.Optimizer.SequenceBinding;
 export import vf.Optimizer.TransformOptimizer.TransformState;
 export import vf.Optimizer.TransformOptimizer.GoalHandlerTypes;
 export import vf.Optimizer.TransformOptimizer.SuffixCache;
-export import vf.Types.CharLineRange;
 export import vf.Types.CharRange;
 export import vf.Types.CursorPos;
-export import vf.Types.LineCharRange;
 export import vf.Types.LineRange;
 export import vf.Types.Lines;
 

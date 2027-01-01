@@ -140,16 +140,6 @@ CursorPos motionWordCore(CursorPos pos,
                         bool skipCurrent,
                         bool lineBounded = false);
 
-// =============================================================================
-// 4. Paragraph Helpers (depends on line classification)
-// =============================================================================
-
-// Returns the first line index of the paragraph containing lineIdx.
-int paragraphStartLine(const Lines& lines, int lineIdx);
-
-// Returns the last line index of the paragraph containing lineIdx.
-int paragraphEndLine(const Lines& lines, int lineIdx);
-
 } // namespace VimCore
 
 }  // export

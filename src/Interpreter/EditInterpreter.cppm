@@ -4,8 +4,6 @@ import std.compat;
 export import vf.Interpreter.CommandParser;
 export import vf.Types.NavContext;
 export import vf.VimCore.VimOptions;
-export import vf.Types.CharLineRange;
-export import vf.Types.LineCharRange;
 export import vf.Types.Mode;
 export import vf.Types.CursorPos;
 export import vf.Types.CharRange;
@@ -53,6 +51,17 @@ struct DotRepeat {
   inline ParsedEdit asEdit() const { return ParsedEdit{base, count}; }
 };
 
+// The part of Neovim's `Ins` that decides what later Insert keys do. Thread one
+// through the edits of a sequence; an edit applied without one starts fresh.
+struct InsertState {
+  bool didAutoindent = false;    // did_ai: indent nobody typed, stripped if left alone
+  Pos start;                     // start
+  Pos startOrig;                 // start_orig: <C-w> and <C-u> stop here first
+  bool updateStartOrig = true;   // update_start_orig
+  bool moved = false;            // moved
+  bool needUndo = true;          // need_undo
+};
+
 // Edit operations that modify the buffer.
 // All functions modify lines and pos in place.
 namespace Edit {
@@ -69,13 +78,10 @@ void applyEdit(Lines& lines, CursorPos& pos, Mode& mode, const ParsedEdit& edit,
                DotRepeat* lastEdit = nullptr, bool hasLinesBelow = false,
                int leftColOffset = 0, int rightColOffset = 0,
                bool hasLinesAbove = false,
-               // Vim's `did_ai` flag for the autoindent strip on `<Esc>`.
-               // Set by `<CR>` to the length of autoindent inserted; cleared
-               // by any user typing other than the autoindent itself or `<BS>`
-               // that wipes it. Caller threads this across token applies so
-               // multi-token sequences (`i<CR><Esc>`, `iX<CR><Esc>`) see
-               // consistent state.
-               int* pendingAutoindentLen = nullptr, const IndentOptions& options = {});
+               InsertState* insertState = nullptr, const IndentOptions& options = {});
+
+// Literal text typed in Insert mode.
+void typeText(Lines& lines, CursorPos& pos, InsertState& insert, std::string_view text);
 
 enum class EditParseErrorKind {
   MalformedSpecialKey,

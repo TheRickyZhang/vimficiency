@@ -15,10 +15,8 @@ export import vf.Optimizer.GlobalRuntimeOptions;
 export import vf.Optimizer.SequenceBinding;
 export import vf.Optimizer.TransformOptimizer.TransformOptimizerParams;
 export import vf.Optimizer.TransformOptimizer.TransformState;
-export import vf.Types.CharLineRange;
 export import vf.Types.CharRange;
 export import vf.Types.CursorPos;
-export import vf.Types.LineCharRange;
 export import vf.Types.LineRange;
 export import vf.Types.Lines;
 export import vf.VimCore.VimCore;
@@ -287,9 +285,7 @@ void TransformExplorer::exploreFullLineEdits(
   }
   for (const auto& spec : specs) {
     emitResolvedDeletion(
-        VimCore::ResolvedDeleteRange::linewise(
-            LineRange(cursor.line, cursor.line + 1),
-            VimCore::LinewiseDeleteCursorPolicy::LinewiseCommand),
+        VimCore::ResolvedDeleteRange::linewise(LineRange(cursor.line, cursor.line + 1)),
         lines,
         SequenceBinding(KeyedSequence::byId(spec.ksId), effortFor(spec.ksId)),
         onDeletion);
@@ -327,8 +323,8 @@ void TransformExplorer::exploreParagraphEdits(
     OnDeletion&& onDeletion) {
   int lastLine = lines.lastLine();
   bool hasLinesOutside = Forward ? boundary_.hasLinesBelow() : boundary_.hasLinesAbove();
-  int endpointLine = VimCore::motionParagraphEndpoint<Forward, LineEdgeType::NextEdge>(
-      cursor.line, lines, hasLinesOutside);
+  int endpointLine = VimCore::motionParagraphEndpoint(
+      cursor.line, lines, Forward, hasLinesOutside);
 
   if (endpointLine == VimCore::LINE_OUTSIDE_BOUNDARY) return;
 
@@ -349,16 +345,19 @@ void TransformExplorer::exploreParagraphEdits(
       }
       if (end <= cursor) continue;
 
+      // At the last line } lands on the last character and is inclusive.
       CharRange rawRange(cursor, end);
-      auto resolved = VimCore::resolveExclusiveDeleteRange(rawRange, lines, true);
-      auto changeResolved = VimCore::resolveExclusiveChangeRange(rawRange, lines);
+      auto resolved = endpointIsEof ? VimCore::resolveBlankLinePromotion(rawRange, lines)
+                                    : VimCore::resolveExclusiveDeleteRange(rawRange, lines);
+      auto changeResolved = endpointIsEof ? VimCore::ResolvedDeleteRange::characterwise(rawRange)
+                                          : VimCore::resolveExclusiveChangeRange(rawRange, lines);
       emitResolvedEditAction(resolved, changeResolved, lines, cmd, onDeletion);
     } else {
       CursorPos begin(endpointLine, 0);
       if (begin >= cursor) continue;
 
       CharRange rawRange(begin, cursor);
-      auto resolved = VimCore::resolveExclusiveDeleteRange(rawRange, lines, true);
+      auto resolved = VimCore::resolveExclusiveDeleteRange(rawRange, lines);
       auto changeResolved = VimCore::resolveExclusiveChangeRange(rawRange, lines);
       emitResolvedEditAction(resolved, changeResolved, lines, cmd, onDeletion);
     }
@@ -386,7 +385,7 @@ void TransformExplorer::exploreSentenceEdits(
       : (boundary_.hasLinesBelow() && cursor.line == lastLine);
   if (ambiguousAnchor) return;
   CursorPos endpoint = VimCore::sentenceOperatorEndpoint(
-      cursor, lines, Forward, boundaryOffset, hasLinesOutside);
+      cursor, lines, Forward, 1, boundaryOffset, hasLinesOutside);
 
   if (endpoint == POSITION_OUTSIDE_BOUNDARY) return;
 
@@ -395,13 +394,13 @@ void TransformExplorer::exploreSentenceEdits(
     if constexpr (Forward) {
       if (endpoint <= cursor) continue;
       CharRange rawRange(cursor, endpoint);
-      auto resolved = VimCore::resolveExclusiveDeleteRange(rawRange, lines, true);
+      auto resolved = VimCore::resolveExclusiveDeleteRange(rawRange, lines);
       auto changeResolved = VimCore::resolveExclusiveChangeRange(rawRange, lines);
       emitResolvedEditAction(resolved, changeResolved, lines, cmd, onDeletion);
     } else {
       if (endpoint >= cursor) continue;
       CharRange rawRange(endpoint, cursor);
-      auto resolved = VimCore::resolveExclusiveDeleteRange(rawRange, lines, true);
+      auto resolved = VimCore::resolveExclusiveDeleteRange(rawRange, lines);
       auto changeResolved = VimCore::resolveExclusiveChangeRange(rawRange, lines);
       emitResolvedEditAction(resolved, changeResolved, lines, cmd, onDeletion);
     }
@@ -423,9 +422,9 @@ void TransformExplorer::exploreWordEdits(
     }
     SequenceBinding cmd(KeyedSequence::byId(spec.ksId), effortFor(spec.ksId));
     auto resolved = VimCore::resolveWordOperatorMotion(
-        spec.target, range, cursor, lines, boundary.leftColOffset);
+        spec.target, range, cursor, lines);
     auto changeResolved = VimCore::resolveWordOperatorChangeMotion(
-        spec.target, range, cursor, lines, boundary.leftColOffset);
+        spec.target, range, cursor, lines);
     emitResolvedEditAction(resolved, changeResolved, lines, cmd, onDeletion);
   }
 }
@@ -586,11 +585,9 @@ void TransformExplorer::exploreCountedWordEdits(
         continue;
       }
       auto resolved = VimCore::resolveWordOperatorMotion(
-          spec.target, CharRange(lastBegin, cursor), cursor, lines,
-          boundary.leftColOffset);
+          spec.target, CharRange(lastBegin, cursor), cursor, lines);
       auto changeResolved = VimCore::resolveWordOperatorChangeMotion(
-          spec.target, CharRange(lastBegin, cursor), cursor, lines,
-          boundary.leftColOffset);
+          spec.target, CharRange(lastBegin, cursor), cursor, lines);
       emitResolvedEditAction(
           resolved, changeResolved, lines,
           SequenceBinding(KeyedSequence::byId(spec.ksId), countedEffort, lastCount),

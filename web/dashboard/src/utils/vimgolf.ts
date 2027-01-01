@@ -15,6 +15,7 @@ export interface Challenge {
   title: string;
   best?: number;
   keys?: number;
+  sequence?: string;
   band?: number;
   outcome: Outcome;
   detail?: string;
@@ -44,6 +45,7 @@ export function summarizeVimGolf(data: VimGolfData) {
       || !outcomeNames.includes(row.outcome)
       || (row.outcome === 'Scored') !== (row.keys !== undefined)
       || (row.keys !== undefined && !positiveInteger(row.keys))
+      || (row.sequence !== undefined && (typeof row.sequence !== 'string' || row.outcome !== 'Scored'))
       || (row.best !== undefined && !positiveInteger(row.best))) {
       throw new Error(`Invalid VimGolf challenge ${row?.id}`);
     }

@@ -160,13 +160,11 @@ TEST(ErrorHandlingTest, ParseMovementsSplitsCharFindRepeats) {
 }
 
 
-// Test that SequenceToKeys throws for unknown key sequences
-// TEST(ErrorHandlingTest, TokenizerThrowsForUnknownSequence) {
-//   const auto& tokenizer = globalSequenceToKeys();
-//
-//   // Emoji or special chars not in the keyboard model should throw
-//   EXPECT_THROW(tokenizer.tokenize("\x01"), runtime_error);  // Control char
-// }
+TEST(ErrorHandlingTest, TokenizerSkipsUnknownBytes) {
+  const auto& tokenizer = globalSequenceToKeys();
+  EXPECT_TRUE(tokenizer.tokenize("\x01").empty());
+  EXPECT_EQ(tokenizer.tokenize("a\x01" "b").size(), tokenizer.tokenize("ab").size());
+}
 
 TEST(ErrorHandlingTest, TokenizerAcceptsValidSequences) {
   const auto& tokenizer = globalSequenceToKeys();

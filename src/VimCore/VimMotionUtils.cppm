@@ -37,15 +37,19 @@ void motionGe(CursorPos& pos, const Lines& lines, bool big);
 // Paragraph Motions
 // =============================================================================
 
-void motionParagraphPrev(CursorPos& pos, const Lines& lines);
-void motionParagraphNext(CursorPos& pos, const Lines& lines);
+// A count that runs past the buffer fails and leaves the cursor in place.
+bool motionParagraphPrev(CursorPos& pos, const Lines& lines, int count = 1);
+bool motionParagraphNext(CursorPos& pos, const Lines& lines, int count = 1);
+
+// Port of Neovim's startPS: an empty line, a form feed, or an nroff macro.
+bool startsParagraph(const Lines& lines, int line);
 
 // =============================================================================
 // Sentence Motions
 // =============================================================================
 
-void motionSentencePrev(CursorPos& pos, const Lines& lines);
-void motionSentenceNext(CursorPos& pos, const Lines& lines);
+bool motionSentencePrev(CursorPos& pos, const Lines& lines, int count = 1);
+bool motionSentenceNext(CursorPos& pos, const Lines& lines, int count = 1);
 
 // Port of Neovim's findsent: leaves cursor at the raw motion target
 // (potentially col == lines[line].size() to represent the NUL/past-EOL
@@ -54,15 +58,11 @@ void motionSentenceNext(CursorPos& pos, const Lines& lines);
 // the sentence text object use it raw.
 bool findSentenceForOperator(CursorPos& cursor, const Lines& lines, bool forward, int count);
 
-// Operator-pending w stops at empty lines and preserves the line-end distinction.
-void motionWForOperator(CursorPos& pos, const Lines& lines, bool big);
-
 // Count-aware operator-pending word motions. Mirror Vim's bck_word /
 // bckend_word / fwd_word / end_word with a count; return `false` when the
 // motion FAILs (Vim's `do_pending_operator` clearopbeep), `true` when it
 // completes successfully even if the cursor stopped at a boundary mid-count.
-bool fwdWordOperator(CursorPos& pos, const Lines& lines, bool big, int count,
-                     bool stopAtLineEnd = false);
+bool fwdWordOperator(CursorPos& pos, const Lines& lines, bool big, int count);
 bool endWord(CursorPos& pos, const Lines& lines, bool big, int count,
              bool stopAtCurrentWord, bool stopAtEmptyLine = false);
 bool bckWordOperator(CursorPos& pos, const Lines& lines, bool big, int count);

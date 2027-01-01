@@ -74,4 +74,5 @@ FUZZ_TEST_F(VerifyWordTextObjects, WordTextObjectsMatchOracle)
                 {TextObjectSpec{{"abc", "", "bac"}, 1, 4, 2}},
                 {TextObjectSpec{{"a", ""}, 0, 2, 5}},
                 {TextObjectSpec{{"a  b, c"}, 2, 5, 3}},
-                {TextObjectSpec{{"", "", "c"}, 0, 7, 2}}});
+                {TextObjectSpec{{"", "", "c"}, 0, 7, 2}},
+                {TextObjectSpec{{" ", "", "", ""}, 0, 7, 2}}});

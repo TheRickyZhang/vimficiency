@@ -234,15 +234,12 @@ if(VIMF_WASM)
     src/Optimizer/GlobalRuntimeOptions.cppm
     src/Types/BracketFlags.cppm
     src/Types/CharInterval.cppm
-    src/Types/CharLineRange.cppm
     src/Types/CharRange.cppm
     src/Types/CountPrefixLimits.cppm
     src/Types/CursorPos.cppm
     src/Types/EdgeType.cppm
     src/Types/KeyNotation.cppm
     src/Types/LandingType.cppm
-    src/Types/LineCharRange.cppm
-    src/Types/LineEdgeType.cppm
     src/Types/LineRange.cppm
     src/Types/Lines.cppm
     src/Types/NoChar.cppm

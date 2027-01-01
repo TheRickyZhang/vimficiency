@@ -15,7 +15,7 @@ BufferNavIndex::BufferNavIndex(const Lines& buffer) {
   const auto indexParagraphs = [&](CursorPos pos, auto motion, std::vector<Pos>& stops) {
     while (true) {
       const Pos before = pos.pos();
-      motion(pos, buffer);
+      motion(pos, buffer, 1);
       if (pos.pos() == before) break;
       stops.push_back(pos.pos());
     }

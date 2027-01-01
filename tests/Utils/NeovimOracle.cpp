@@ -48,7 +48,7 @@ std::string convertSpecialKeys(const std::string& keys) {
         bool matched = true;
         static constexpr std::string_view names[] = {
             "esc", "escape", "cr", "enter", "return", "nl", "tab", "bs", "backspace",
-            "del", "delete", "space", "bar", "bslash", "gt"};
+            "del", "delete", "space", "bar", "bslash", "gt", "left", "right", "up", "down"};
         if (std::ranges::contains(names, tagLower)) {
           result += keys.substr(i, closePos - i + 1);
         } else if (tagLower == "lt") {

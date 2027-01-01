@@ -2,7 +2,6 @@ export module vf.VimCore.VimEndpointUtils;
 
 import std.compat;
 export import vf.Boundary.TransformBoundary;
-export import vf.Types.LineEdgeType;
 export import vf.Types.CharRange;
 export import vf.Types.LineRange;
 export import vf.Types.Lines;
@@ -115,7 +114,14 @@ CharRange wordOperatorRange(CursorPos cursor,
                             bool isBigWord,
                             WordBoundaryContext boundary = {});
 
-CharRange quotePairRange(std::string_view line, Pos open, int closeCol, bool isInner);
+// `inclusive` matters when `range.end` sits at column 0: Neovim moves only an
+// exclusive end back a line. The default range is invalid: no object here.
+struct TextObjectRange {
+  CharRange range = CHAR_RANGE_OUTSIDE_BOUNDARY;
+  bool inclusive = false;
+};
+
+CharRange quotePairRange(std::string_view line, Pos open, int closeCol, bool isInner, int count = 1);
 bool isBackslashEscaped(std::string_view line, int col);
 std::size_t nextUnescapedQuote(std::string_view line, std::size_t from, char quote);
 
@@ -123,6 +129,7 @@ CharRange quoteTextObjectRange(CursorPos cursor,
                                const Lines& lines,
                                bool isInner,
                                char quote,
+                               int count = 1,
                                int leftColOffset = 0,
                                int rightColOffset = 0);
 
@@ -131,13 +138,14 @@ std::pair<int, int> bracketForwardEntryColumns(const Lines& lines, Pos opener, c
                                             bool hasHiddenLinesAbove);
 CursorPos matchingBracketClose(const Lines& lines, CursorPos opener, char close, int lastLine);
 
-CharRange bracketTextObjectRange(CursorPos cursor,
-                                 const Lines& lines,
-                                 bool isInner,
-                                 char open,
-                                 char close,
-                                 int leftColOffset = 0,
-                                 int rightColOffset = 0);
+TextObjectRange bracketTextObjectRange(CursorPos cursor,
+                                       const Lines& lines,
+                                       bool isInner,
+                                       char open,
+                                       char close,
+                                       int count = 1,
+                                       int leftColOffset = 0,
+                                       int rightColOffset = 0);
 
 // =============================================================================
 // Paragraph Endpoint/CharRange Computation
@@ -151,28 +159,11 @@ CharRange bracketTextObjectRange(CursorPos cursor,
 //   backward: returns LINE_OUTSIDE_BOUNDARY if endpoint <= 0
 //             (pass hasLinesAbove)
 //
-// LineEdgeType is DIRECTION-INDEPENDENT:
-//   BlockEdge: edge of current same-type block (blank or non-blank)
-//   GapEdge:   edge of blank line run (adjacent to paragraph)
-//   NextEdge:  start/end of next different-type block
-
-template<bool Forward, LineEdgeType Edge>
-int motionParagraphEndpoint(int cursorLine,
-                            const Lines& lines,
+int motionParagraphEndpoint(int cursorLine, const Lines& lines, bool forward,
                             bool hasLinesOutside = false);
 
-// Returns the line range for a paragraph text object.
-// If boundaries >= 0 and result would cross:
-//   returns LINE_RANGE_OUTSIDE_BOUNDARY if range.beginLine <= topBoundary or range.endLine > bottomBoundary
-//
-// From boundary-logic.md:
-//   dip: (Backward, BlockEdge) + (Forward, BlockEdge)
-//   dap: depends on cursor position and trailing blank lines
-LineRange paragraphTextObjectRange(int cursorLine,
-                                   const Lines& lines,
-                                   bool isInner,
-                                   int topBoundary = -1,
-                                   int bottomBoundary = -1);
+// LINE_RANGE_OUTSIDE_BOUNDARY when the count runs past the buffer.
+LineRange paragraphTextObjectRange(int cursorLine, const Lines& lines, bool isInner, int count = 1);
 
 // =============================================================================
 // Sentence Endpoint/CharRange Computation
@@ -191,21 +182,15 @@ CursorPos sentenceMotionEndpoint(CursorPos cursor,
 CursorPos sentenceOperatorEndpoint(CursorPos cursor,
                                    const Lines& lines,
                                    bool forward,
+                                   int count = 1,
                                    int boundaryOffset = 0,
                                    bool hasLinesOutside = false);
 
 // Returns the range for a sentence text object.
-// If boundaries are valid and result would cross:
-//   returns CHAR_RANGE_OUTSIDE_BOUNDARY if range.begin <= leftBoundary or range.end > rightBoundary
-//
-// From boundary-logic.md:
 //   dis: sentence content
 //   das: sentence content plus trailing separator, or leading separator if needed
-CharRange sentenceTextObjectRange(CursorPos cursor,
-                              const Lines& lines,
-                              bool isInner,
-                              CursorPos leftBoundary = POSITION_OUTSIDE_BOUNDARY,
-                              CursorPos rightBoundary = POSITION_OUTSIDE_BOUNDARY);
+TextObjectRange sentenceTextObjectRange(CursorPos cursor, const Lines& lines, bool isInner,
+                                        int count = 1);
 
 // =============================================================================
 // Scroll Endpoint Computation

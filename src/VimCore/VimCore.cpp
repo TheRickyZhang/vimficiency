@@ -194,28 +194,4 @@ template CursorPos motionWordCore<false, EdgeType::WordEdge>(CursorPos, const Li
 template CursorPos motionWordCore<false, EdgeType::GapEdge>(CursorPos, const Lines&, bool, bool, bool);
 template CursorPos motionWordCore<false, EdgeType::NextEdge>(CursorPos, const Lines&, bool, bool, bool);
 
-// =============================================================================
-// 3. Paragraph Helpers
-// =============================================================================
-
-// Returns the first line index of the paragraph containing lineIdx.
-// If lineIdx is on separator lines, the "paragraph" is that empty-line run.
-int paragraphStartLine(const Lines& lines, int lineIdx) {
-  bool blank = isParagraphSeparatorLine(lines[lineIdx]);
-  int i = lineIdx;
-  while (i > 0 && isParagraphSeparatorLine(lines[i - 1]) == blank)
-    --i;
-  return i;
-}
-
-// Returns the last line index of the paragraph containing lineIdx.
-// If lineIdx is on separator lines, the "paragraph" is that empty-line run.
-int paragraphEndLine(const Lines& lines, int lineIdx) {
-  bool blank = isParagraphSeparatorLine(lines[lineIdx]);
-  int i = lineIdx;
-  while (i < lines.lastLine() && isParagraphSeparatorLine(lines[i + 1]) == blank)
-    ++i;
-  return i;
-}
-
 } // namespace VimCore
