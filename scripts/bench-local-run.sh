@@ -33,7 +33,7 @@ if ! command -v ccache >/dev/null 2>&1; then
 fi
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-# Strip any embedded userinfo (e.g. bench-main.yml sets origin to
+# Strip any embedded userinfo (e.g. bench-main.yml rewrites origin to
 # https://x-access-token:<GITHUB_TOKEN>@github.com/... for push auth). The
 # clean URL is the only thing written into data.json/explore.json; without
 # this strip the token lands in those files and GitHub push protection
@@ -182,8 +182,8 @@ run_suite CompositionOpt composition_result.json
 
 # --- gh-pages worktree (eager so the baseline step can read from it) ---
 # Same .git sharing argument as the source worktree above. The gh-pages
-# worktree is on the actual gh-pages branch (not detached) so commits we
-# make below advance the branch and can be pushed straight to origin.
+# worktree is detached: actions/checkout deletes every local branch, and
+# recreates the whole repo if one is checked out in a worktree.
 
 # Migrate prior clone-based layout if present.
 if [ -d "$GHPAGES_REPO/.git" ]; then
@@ -199,11 +199,9 @@ fi
 
 git -C "$REPO_ROOT" fetch --quiet origin gh-pages
 if [ ! -e "$GHPAGES_REPO/.git" ]; then
-  # -B (re)points the local gh-pages branch at origin/gh-pages; --force
-  # tolerates stale worktree entries that worktree prune already cleared.
-  git -C "$REPO_ROOT" worktree add -B gh-pages --force "$GHPAGES_REPO" origin/gh-pages
+  git -C "$REPO_ROOT" worktree add --detach --force "$GHPAGES_REPO" origin/gh-pages
 fi
-git -C "$GHPAGES_REPO" reset --hard origin/gh-pages
+git -C "$GHPAGES_REPO" checkout --quiet --detach --force origin/gh-pages
 
 # --- Baseline: pulled from the parent commit's previously-recorded numbers ---
 # Same physical machine that recorded the parent is recording this commit,
@@ -405,14 +403,14 @@ if git diff --cached --quiet; then
 else
   git commit -m "$COMMIT_TITLE" -m "Source commit: $PUSHED_SHA"
   echo "[push] origin gh-pages"
-  if ! git push origin gh-pages; then
+  if ! git push origin HEAD:refs/heads/gh-pages; then
     # Single retry after a remote update — covers the case where another local
     # run finished between our fetch and push. The commit content is small;
     # rebase resolves cleanly except for direct conflicts on the same files.
     echo "[push] failed; fetching and retrying once"
     git fetch origin gh-pages
     git rebase origin/gh-pages
-    git push origin gh-pages
+    git push origin HEAD:refs/heads/gh-pages
   fi
 fi
 

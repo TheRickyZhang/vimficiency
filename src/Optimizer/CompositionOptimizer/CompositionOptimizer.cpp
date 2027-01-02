@@ -270,8 +270,7 @@ optimizeImpl(
 
   while (!pq.empty() && ctx.totalPops < params.maxNodesPopped) {
     if (ctx.control.cancelledOrPastDeadline(ctx.totalPops)) break;
-    Entry current = pq.top();
-    pq.pop();
+    Entry current = Search::popBest(pq);
     const CompositionState& s = current.state;
     ctx.totalPops++;
     CursorPos pos = s.getPos();
@@ -280,8 +279,7 @@ optimizeImpl(
     if (editsCompleted == ctx.totalEdits() && pos == goalPos) {
       ctx.nodesProcessed++;
       double effort = s.getRunningEffort().getEffort();
-      debug("GOAL #" + to_string(results.size()) + ":",
-            "\"" + s.getSequence().str() + "\"", "effort:", effort);
+      debug("GOAL", results.size(), "seq:", s.getSequence().view(), "effort:", effort);
       results.emplace_back(s.getSequence(), s.getRunningEffort());
       if constexpr (Trace::collecting) {
         resultSpans.push_back(
@@ -303,7 +301,7 @@ optimizeImpl(
     ctx.nodesProcessed++;
     ctx.trackState(s);
 
-    debug("pop:", "\"" + s.getSequence().str() + "\"",
+    debug("pop:", s.getSequence().view(),
           "pos:", pos, "edits:", editsCompleted,
           "cost:", s.getCost(), "effort:", s.getEffort());
 
@@ -363,6 +361,9 @@ optimizeImpl(
       continue;
     }
     CompositionStrategies::enumerateLineBreakReplacements(nextEdit, currentLines, params.transform.indent, dispatchInsertion);
+    if (pos == nextEdit.endPos) {
+      CompositionStrategies::enumerateBackspaceReplacements(nextEdit, currentLines, params.transform.indent, dispatchInsertion);
+    }
 
     const TransformResult& transformResult = ctx.edits[editsCompleted].transformResult;
 
@@ -370,7 +371,7 @@ optimizeImpl(
     const bool canEditHere = transformResult.forEachEditFrom(
         pos, ctx.getLinesAfter(editsCompleted + 1),
         [&](const Result& res, const CursorPos& editGoalPos) {
-          debug("  edit found at", pos, "seq:", "\"" + res.getSequence().str() + "\"",
+          debug("  edit found at", pos, "seq:", res.getSequence().view(),
                 "cost:", res.getCost(), "goalPos:", editGoalPos);
           enqueueEditTransition(
               current, res.getSequence(), res.getPenalty(), editGoalPos, editsCompleted + 1);
@@ -392,7 +393,7 @@ optimizeImpl(
     // Edit: J plan. It always starts with `J`, so activation is column-insensitive.
     const auto& joinPlan = ctx.edits[editsCompleted].joinPlan;
     if (joinPlan && pos.line == joinPlan->entryLine) {
-      debug("  J plan at", pos, "seq:", "\"" + joinPlan->sequence.str() + "\"",
+      debug("  J plan at", pos, "seq:", joinPlan->sequence.view(),
             "effort:", joinPlan->effort);
       enqueueEditTransition(
           current, joinPlan->sequence, joinPlan->penalty, joinPlan->goalPos, editsCompleted + 1);
@@ -410,10 +411,8 @@ optimizeImpl(
             });
       }
 
-      debug("  motion search from", pos, "to edit region [" +
-            to_string(nextEdit.beginPos.line) + "," + to_string(nextEdit.beginPos.col)
-            + ")-[" + to_string(nextEdit.endPos.line) + "," +
-            to_string(nextEdit.endPos.col) + ")");
+      debug("  motion search from", pos, "to edit region", nextEdit.beginPos, "-",
+            nextEdit.endPos);
 
       // Split the solved starts at the cursor so a gap does not become a zero-motion goal.
       const vector<CursorPos>& starts = transformResult.startPositions();

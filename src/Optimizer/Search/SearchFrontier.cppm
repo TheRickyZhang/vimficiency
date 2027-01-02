@@ -45,21 +45,20 @@ inline bool enqueueRangeState(State&& state,
   return true;
 }
 
-template<class State, class PriorityQueue, class CostMap, class PendingByStart,
-         class StartActive>
-inline bool enqueueImprovedTransformState(State&& state,
-                                     PriorityQueue& pq,
-                                     CostMap& costMap,
-                                     PendingByStart& pendingByStart,
-                                     const StartActive& startActive,
-                                     int maxEqualArrivals) {
-  const int startIndex = state.getStartIndex();
-  if (!startActive[startIndex]) return false;
+// Takes the key and cost alone, so a state is only built once admitted. The
+// caller must push an admitted state: it is already counted as pending.
+template<class Key, class CostMap, class PendingByStart, class StartActive>
+inline bool admitImprovedTransformState(const Key& key,
+                                        double newCost,
+                                        CostMap& costMap,
+                                        PendingByStart& pendingByStart,
+                                        const StartActive& startActive,
+                                        int maxEqualArrivals) {
+  if (!startActive[key.startIndex]) return false;
 
   // A start keeps at most `maxEqualArrivals` results, so a state needs no more
   // equal-cost ways in than that.
-  const double newCost = state.getCost();
-  auto [it, fresh] = costMap.try_emplace(state.getKey(), newCost, 0);
+  auto [it, fresh] = costMap.try_emplace(key, newCost, 0);
   auto& queued = it->second;
   if (!fresh) {
     if (newCost > queued.cost) return false;
@@ -68,9 +67,17 @@ inline bool enqueueImprovedTransformState(State&& state,
     queued.cost = newCost;
   }
   queued.arrivals++;
-  pendingByStart[startIndex]++;
-  pq.push(std::move(state));
+  pendingByStart[key.startIndex]++;
   return true;
+}
+
+// Moves the best state out. The queues order states by cost and start index
+// alone, which a move leaves in place for pop().
+template<class PriorityQueue>
+inline typename PriorityQueue::value_type popBest(PriorityQueue& pq) {
+  auto best = std::move(const_cast<typename PriorityQueue::value_type&>(pq.top()));
+  pq.pop();
+  return best;
 }
 
 }  // namespace Search

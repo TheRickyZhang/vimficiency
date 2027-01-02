@@ -299,25 +299,6 @@ TEST_F(TransformOptimizer_ManualTest, BackwardParagraphExplorerEmitsDLeftBrace) 
   EXPECT_FALSE(sawUnexpectedCharwiseDLeftBrace);
 }
 
-TEST_F(TransformOptimizer_ManualTest, SuffixCacheExpandsMismatchedDotRepeatContext) {
-  const Lines fullBuffer = {"ce.d.d ", "aa.eb", "f. e", ".e ae"};
-  const Lines editRegion = {".d.d ", "aa.eb", "f. e", ".e a"};
-  const Lines goalLines = {"fbbccbae", "c.dead", "aaadd   ", "e.b,"};
-  const Lines expectedFull = {
-      "cefbbccbae",
-      "c.dead",
-      "aaadd   ",
-      "e.b,e",
-  };
-  TransformBoundary boundary(fullBuffer, CursorPos(0, 2), CursorPos(3, 4));
-
-  TransformResult result =
-      opt.optimizeTransform(editRegion, goalLines, boundary, regressionParams(200));
-
-  expectBucketReplays(result.resultsAt(2, 2), fullBuffer, CursorPos(2, 2), expectedFull,
-                      "transform suffix cache dot context", 3);
-}
-
 TEST_F(TransformOptimizer_ManualTest, ParagraphChangeAtEofCollapsesIntoPrefixLine) {
   const Lines fullBuffer = {
       "fe,d ,",

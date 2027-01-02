@@ -48,19 +48,16 @@ jobs:
           # Tells bench-local-run.sh to skip the flock-based single-flight
           # (the concurrency group above already serializes runs).
           CI: "true"
-          GH_TOKEN: ${{ github.token }}
-        # checkout's token auth (http.extraheader) doesn't reliably survive the
-        # repo "recreate" that the persistent worktree cache triggers across
-        # runs, so the script's `git fetch/push origin gh-pages` lost
-        # credentials ("could not read Username"). Embed the job token in the
-        # origin URL (workspace .git config, shared by the worktrees the script
-        # creates) so network git ops authenticate regardless. Token is
-        # job-scoped and reset by checkout on the next run.
+          # Authenticates the script's fetch/push of gh-pages. Don't put the
+          # token in origin's URL instead: checkout deletes a repo whose origin
+          # URL it doesn't recognize, which orphans the cached worktrees and
+          # makes the next run download and build everything again.
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/${{ github.repository }}
         run: |
           # The runner has no global git identity, so deploy commits would
           # otherwise be attributed to the auto-detected user@hostname.local.
           git config user.name "Ricky Zhang"
           git config user.email "140441625+TheRickyZhang@users.noreply.github.com"
-          git remote set-url origin \
-            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
           scripts/bench-local-run.sh "${{ github.sha }}" main

@@ -37,7 +37,7 @@ void appendInsertionStrategy(
     int targetLine,
     int beginCol,
     int endCol,
-    string tokenSequence,
+    const string& tokenSequence,
     CursorPos landingPos,
     double distance) {
   if (targetLine < 0) return;

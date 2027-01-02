@@ -53,10 +53,25 @@ static bool isWordBoundaryChar(char c) {
 // Internal: represents an edit operation
 enum class EditOp { KEEP, DELETE, INSERT };
 
+// V at the start of every round, kept for the traceback. Round d reads only
+// diagonals [-d-1, d+1], so only those are saved, all rounds in one buffer.
+class Trace {
+public:
+  void saveRound(const vector<int>& V, int offset, int d) {
+    saved_.insert(saved_.end(), V.begin() + offset - d - 1, V.begin() + offset + d + 2);
+  }
+  // Indexed by diagonal: round(d)[k].
+  const int* round(int d) const {
+    const size_t begin = (size_t)d * (d + 2);  // rounds before d hold 2e + 3 each
+    return saved_.data() + begin + d + 1;
+  }
+
+private:
+  vector<int> saved_;
+};
+
 // Traceback from the saved history to reconstruct edit operations
-static vector<EditOp> myersTraceback(
-    const vector<vector<int>>& trace,
-    int d_final, int n, int m, int offset) {
+static vector<EditOp> myersTraceback(const Trace& trace, int d_final, int n, int m) {
 
   vector<EditOp> ops;
   int x = n, y = m;
@@ -64,13 +79,13 @@ static vector<EditOp> myersTraceback(
   // Work backwards from d_final to d=1
   for (int d = d_final; d > 0; d--) {
     int k = x - y;
-    const vector<int>& V_prev = trace[d];
+    const int* V_prev = trace.round(d);
 
     // Determine which direction we came from
     int prev_k;
     bool was_insert;
 
-    if (k == -d || (k != d && V_prev[k - 1 + offset] < V_prev[k + 1 + offset])) {
+    if (k == -d || (k != d && V_prev[k - 1] < V_prev[k + 1])) {
       // Came from k+1 (insert: moved down)
       prev_k = k + 1;
       was_insert = true;
@@ -81,7 +96,7 @@ static vector<EditOp> myersTraceback(
     }
 
     // CursorPos at end of previous round on prev_k diagonal
-    int end_x = V_prev[prev_k + offset];
+    int end_x = V_prev[prev_k];
     int end_y = end_x - prev_k;
 
     // CursorPos right after the edit (before snake/diagonal extension)
@@ -132,14 +147,13 @@ static vector<EditOp> tracePath(const string& a, const string& b) {
   // V[k + offset] = furthest x position reached on diagonal k
   // Diagonal k means: x - y = k
   vector<int> V(V_size, 0);
-  vector<vector<int>> trace;  // History for traceback
+  Trace trace;
 
   // Sentinel: V[1] = 0 allows the algorithm to start cleanly
   V[1 + offset] = 0;
 
   for (int d = 0; d <= max_d; d++) {
-    // Save V at the start of this round for traceback
-    trace.push_back(V);
+    trace.saveRound(V, offset, d);
 
     for (int k = -d; k <= d; k += 2) {
       int x;
@@ -166,7 +180,7 @@ static vector<EditOp> tracePath(const string& a, const string& b) {
 
       // Check if we've reached the goal
       if (x >= n && y >= m) {
-        return myersTraceback(trace, d, n, m, offset);
+        return myersTraceback(trace, d, n, m);
       }
     }
   }
@@ -373,7 +387,7 @@ vector<DiffState> calculate(const Lines& initialLines, const Lines& goalLines) {
     size_t i = 0;
     while (i < result.size()) {
       if (i + 1 < result.size()) {
-        const DiffState& a = result[i];
+        DiffState& a = result[i];
         const DiffState& b = result[i + 1];
 
         if (a.isPureInsertion() && b.isPureInsertion() &&
@@ -383,20 +397,17 @@ vector<DiffState> calculate(const Lines& initialLines, const Lines& goalLines) {
             b.beginPos.col == 0) {
           int lineLen = static_cast<int>(initialLines[a.beginPos.line].size());
           if (a.beginPos.col == lineLen) {
-            DiffState mergedDiff = a;
-            mergedDiff.insertedText += "\n";
-            merged.push_back(std::move(mergedDiff));
+            a.insertedText += '\n';
+            merged.push_back(std::move(a));
             i += 2;
             continue;
           }
         }
       }
-      merged.push_back(result[i]);
+      merged.push_back(std::move(result[i]));
       i++;
     }
-    if (merged.size() != result.size()) {
-      result = std::move(merged);
-    }
+    result = std::move(merged);
   }
 
   return result;

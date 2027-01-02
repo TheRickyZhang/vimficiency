@@ -91,6 +91,19 @@ struct TilingChunk {
   double cost;
 };
 
+// Every command that starts in a span and ends by its end, for sweeping that
+// span many times. Commands that can never win are left out.
+struct SpanCommands {
+  struct Command {
+    double cost;
+    int end;
+    bool hasChange;
+  };
+  int begin = 0;
+  std::vector<size_t> first;  // position begin + i starts commands [first[i], first[i+1])
+  std::vector<Command> commands;
+};
+
 // Cheapest chain of counted commands over raw initial spans. Each command has
 // Vim's own reach from the cursor, so a position pushes every command it can
 // start to that command's one end.
@@ -116,6 +129,7 @@ public:
   double changeQuery(int begin, int end, Before before = {});
   // The chunks of the cheapest tiling of [begin, end), in order.
   std::vector<TilingChunk> cover(int begin, int end, Before before = {});
+  SpanCommands commandsWithin(int begin, int end, Before before);
   // Every single command that starts at p.
   std::vector<TilingChunk> commandsFrom(int p, Before before = {});
 
@@ -148,24 +162,25 @@ public:
   template<class Seed, class Sink>
   void sweep(int begin, int end, Before before, Seed&& seed, Sink&& sink) {
     if (begin >= end) return;
-    for (int ri = begin; ri <= end; ri++) reach_[ri] = change_[ri] = Arrival{.at = ri};
     Cursors cur = cursorsAt(begin);
-    for (int ri = begin; ri <= end; ri++) {
-      for (size_t type = 0; type < cur.size(); type++) {
-        const std::vector<int>& at = index_->landings(static_cast<LandingType>(type));
-        while (cur[type] < (int)at.size() && at[cur[type]] <= ri) cur[type]++;
+    sweepSpan(begin, end, seed, sink, [&](int ri, auto&& push) {
+      advance(cur, ri);
+      each(ri, cur, before, end, push);
+    });
+  }
+
+  // The same over precomputed commands, which arrive without a kind or count.
+  template<class Seed, class Sink>
+  void sweep(const SpanCommands& span, Seed&& seed, Sink&& sink) {
+    const int end = span.begin + (int)span.first.size() - 1;
+    if (span.begin >= end) return;
+    sweepSpan(span.begin, end, seed, sink, [&](int ri, auto&& push) {
+      const int i = ri - span.begin;
+      for (size_t c = span.first[i]; c < span.first[i + 1]; c++) {
+        const SpanCommands::Command& command = span.commands[c];
+        push(command.end, command.cost, CHUNK_CHAR, 0, command.hasChange);
       }
-      if (ri > begin) sink(ri, reach_[ri], change_[ri]);
-      Arrival base = reach_[ri];
-      const double own = seed(ri);
-      if (own < base.cost) base = Arrival{.cost = own, .seed = ri, .at = ri};
-      if (base.cost >= INF || ri == end) continue;
-      each(ri, cur, before, end, [&](int q, double add, ChunkKind kind, int k, bool hasChange) {
-        const Arrival next{base.cost + add, base.seed, q, ri, kind, (int8_t)k};
-        if (next.cost < reach_[q].cost) reach_[q] = next;
-        if (hasChange && next.cost < change_[q].cost) change_[q] = next;
-      });
-    }
+    });
   }
 
 private:
@@ -178,6 +193,31 @@ private:
   using Cursors = std::array<int, static_cast<size_t>(LandingType::COUNT)>;
 
   Cursors cursorsAt(int p) const;
+  // Moves cursors at an earlier position on to p.
+  inline void advance(Cursors& cur, int p) const {
+    for (size_t type = 0; type < cur.size(); type++) {
+      const std::vector<int>& at = index_->landings(static_cast<LandingType>(type));
+      while (cur[type] < (int)at.size() && at[cur[type]] <= p) cur[type]++;
+    }
+  }
+
+  // commandsAt(ri, push) pushes each command that starts at ri.
+  template<class Seed, class Sink, class CommandsAt>
+  void sweepSpan(int begin, int end, Seed& seed, Sink& sink, CommandsAt&& commandsAt) {
+    for (int ri = begin; ri <= end; ri++) reach_[ri] = change_[ri] = Arrival{.at = ri};
+    for (int ri = begin; ri <= end; ri++) {
+      if (ri > begin) sink(ri, reach_[ri], change_[ri]);
+      Arrival base = reach_[ri];
+      const double own = seed(ri);
+      if (own < base.cost) base = Arrival{.cost = own, .seed = ri, .at = ri};
+      if (base.cost >= INF || ri == end) continue;
+      commandsAt(ri, [&](int q, double add, ChunkKind kind, int k, bool hasChange) {
+        const Arrival next{base.cost + add, base.seed, q, ri, kind, (int8_t)k};
+        if (next.cost < reach_[q].cost) reach_[q] = next;
+        if (hasChange && next.cost < change_[q].cost) change_[q] = next;
+      });
+    }
+  }
   void buildLineCovers();
   // The most a delete pays for whole lines next to kept text, wherever it
   // starts or stops. `through` credits the cheapest of dd and dap; these two
@@ -220,20 +260,25 @@ private:
     if (ri < lineEnd) {
       for (const bool big : {false, true}) {
         const Chunk& chunk = chunk_[big ? BIG_WORD : WORD];
-        const int firstBegin =
-            cur[static_cast<size_t>(big ? LandingType::BigWordBegin : LandingType::WordBegin)];
-        for (int k = 1; k <= mxcnt_; k++) {
-          const int q = ix.nextWordStop(big, ri, firstBegin, k);
-          if (q < 0 || q > limit) break;
-          fn(q, chunk.cost(k), big ? CHUNK_BIG_WORD : CHUNK_WORD, k, false);
-        }
-        const int firstEnd =
-            cur[static_cast<size_t>(big ? LandingType::BigWordEnd : LandingType::WordEnd)];
-        for (int k = 1; k <= mxcnt_; k++) {
-          const int q = ix.wordEndStop(big, ri, firstEnd, k);
-          if (q < 0 || q > limit) break;
-          fn(q, chunk.cost(k), big ? CHUNK_BIG_WORD_END : CHUNK_WORD_END, k, true);
-        }
+        // `w` and `e` counts stay inside the cursor's line.
+        const LandingType begin = big ? LandingType::BigWordBegin : LandingType::WordBegin;
+        const std::vector<int>& begins = ix.landings(begin);
+        int next = cur[static_cast<size_t>(begin)], k = 1;
+        for (; k <= mxcnt_ && next < (int)begins.size() && begins[next] < lineEnd &&
+               begins[next] <= limit;
+             k++, next++)
+          fn(begins[next], chunk.cost(k), big ? CHUNK_BIG_WORD : CHUNK_WORD, k, false);
+        // The last word of a line: the delete stops at the line break.
+        if (k <= mxcnt_ && lineEnd <= limit && !ix.lastCharBlank(line))
+          fn(lineEnd, chunk.cost(k), big ? CHUNK_BIG_WORD : CHUNK_WORD, k, false);
+
+        const LandingType end = big ? LandingType::BigWordEnd : LandingType::WordEnd;
+        const std::vector<int>& ends = ix.landings(end);
+        next = cur[static_cast<size_t>(end)];
+        for (k = 1; k <= mxcnt_ && next < (int)ends.size() && ends[next] < lineEnd &&
+                    ends[next] < limit;
+             k++, next++)
+          fn(ends[next] + 1, chunk.cost(k), big ? CHUNK_BIG_WORD_END : CHUNK_WORD_END, k, true);
       }
       if (lineEnd <= limit) fn(lineEnd, toLineEnd_, CHUNK_LINE_END, 1, true);
     } else if (ri < ix.size()) {

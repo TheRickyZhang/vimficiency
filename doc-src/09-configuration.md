@@ -55,8 +55,9 @@ The distance heuristic is intentionally inadmissible (it can overestimate), so
 a higher `distanceWeight` searches faster but may miss the cheapest sequence;
 `distanceWeight = 0` recovers optimality at the cost of speed.
 
-The search for each individual edit has its own `distanceWeight`, `0.35`, which
-this key does not change.
+Two searches have a default of their own: `0.9` for sessions that only move the
+cursor, and `0.35` for each individual edit. This key replaces the first but not
+the second.
 
 ## Recall and session safety
 

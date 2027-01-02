@@ -43,21 +43,4 @@ BufferDeleteIndex::BufferDeleteIndex(const BufferNavIndex& landings, const strin
       landings_[type].push_back(lineBegin_[pos.line] + pos.col);
 }
 
-int BufferDeleteIndex::nextWordStop(bool big, int p, int first, int k) const {
-  const vector<int>& begins =
-      landings(big ? LandingType::BigWordBegin : LandingType::WordBegin);
-  const int line = lineOf_[p], end = lineEnd_[line];
-  const int at = first + k - 1;
-  if (at < (int)begins.size() && begins[at] < end) return begins[at];
-  // The last word of a line: the delete stops at the line break.
-  const bool lastOnLine = at == first || (at - 1 < (int)begins.size() && begins[at - 1] < end);
-  return lastOnLine && p < end && !lastCharBlank_[line] ? end : -1;
-}
-
-int BufferDeleteIndex::wordEndStop(bool big, int p, int first, int k) const {
-  const vector<int>& ends = landings(big ? LandingType::BigWordEnd : LandingType::WordEnd);
-  const int at = first + k - 1;
-  return at < (int)ends.size() && ends[at] < lineEnd_[lineOf_[p]] ? ends[at] + 1 : -1;
-}
-
 }  // namespace VimDiff

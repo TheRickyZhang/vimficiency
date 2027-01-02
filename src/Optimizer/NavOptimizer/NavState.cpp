@@ -25,14 +25,8 @@ void NavState::applyCountedMotionImpl(const KeyedSequence& baseMotion, int cnt,
     movementSequence.append(CountToKeys::textForCount(cnt));
   }
   movementSequence.append(baseMotion.seq.view());
-  if (abs(cnt) <= 1) {
-    effort = runningEffort.append(baseMotion.keys, config);
-  } else {
-    PhysicalKeys keys;
-    keys.append(CountToKeys::keysForCount(abs(cnt)));
-    keys.append(baseMotion.keys);
-    effort = runningEffort.append(keys, config);
-  }
+  if (abs(cnt) > 1) runningEffort.append(CountToKeys::keysForCount(abs(cnt)), config);
+  effort = runningEffort.append(baseMotion.keys, config);
   if (extraPenalty > 0.0) {
     runningEffort.addPenalty(extraPenalty);
     effort = runningEffort.getEffort();

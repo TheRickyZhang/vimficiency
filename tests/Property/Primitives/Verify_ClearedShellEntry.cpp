@@ -1,8 +1,8 @@
 // Primitive-level oracle property test for the cleared-shell entry + collapse
 // pair in ChangeGoalHandler. The cleared shell is the buffer shape
-// `[pre, "", ..., "", suf]` that `isGoalReached` accepts before the typed
-// completion runs. From any cursor position in that shell, applying
-// `enterAndCollapseClearedShell` followed by <Esc> must produce
+// `[pre, "", ..., "", suf]`, or the one line `pre + suf`, that `isGoalReached`
+// accepts before the typed completion runs. From any cursor position in that
+// shell, each of `clearedShellEntries` followed by <Esc> must produce
 // `[pre + suf]` with cursor positioned at end-of-pre (col == pre.size() - 1
 // after the implicit <Esc> backup, or 0 if pre is empty).
 
@@ -35,7 +35,7 @@ auto LineDomain(int minLen, int maxLen) {
 struct ClearedShellSpec {
   string pre;
   string suf;
-  int middleCount;        // number of empty middle lines [0..3]
+  int middleCount;        // number of empty middle lines [0..3], -1 for one line
   int cursorLineRaw;      // raw, clamped into [0, totalLines)
   int cursorColRaw;       // raw, clamped into line's bounds
 };
@@ -44,7 +44,7 @@ auto ClearedShellSpecDomain() {
   return fuzztest::StructOf<ClearedShellSpec>(
       LineDomain(0, 6),
       LineDomain(0, 6),
-      fuzztest::InRange<int>(0, 3),
+      fuzztest::InRange<int>(-1, 3),
       fuzztest::InRange<int>(0, 10),
       fuzztest::InRange<int>(0, 10));
 }
@@ -52,24 +52,20 @@ auto ClearedShellSpecDomain() {
 class VerifyClearedShellEntry {
  public:
   void EntryAndCollapseMatchOracle(const ClearedShellSpec& spec) {
-    int middles = clamp(spec.middleCount, 0, 3);
-    int totalLines = 1 + middles + 1;
-    // pre line + middles + suf line; if pre and suf are both empty, the
-    // shell still has at least 2 lines, which is what the optimizer reaches
-    // through the deletion path.
-
+    const int middles = spec.middleCount;
     Lines shell;
-    shell.push_back(spec.pre);
-    for (int i = 0; i < middles; i++) shell.push_back("");
-    shell.push_back(spec.suf);
+    if (middles < 0) {
+      shell.push_back(spec.pre + spec.suf);
+    } else {
+      shell.push_back(spec.pre);
+      for (int i = 0; i < middles; i++) shell.push_back("");
+      shell.push_back(spec.suf);
+    }
 
+    const int totalLines = shell.size();
     int cursorLine = clamp(spec.cursorLineRaw, 0, totalLines - 1);
     int lineLen = static_cast<int>(shell[cursorLine].size());
     int cursorCol = lineLen == 0 ? 0 : clamp(spec.cursorColRaw, 0, lineLen - 1);
-
-    KeyedSequence seq;
-    ChangeGoalHandler::enterAndCollapseClearedShell(seq, shell, CursorPos(cursorLine, cursorCol));
-    seq += KeyedSequence::Esc;
 
     string joined = spec.pre + spec.suf;
     Lines expectedLines{joined};
@@ -80,13 +76,22 @@ class VerifyClearedShellEntry {
     int expectedCol = spec.pre.empty() ? 0 : static_cast<int>(spec.pre.size()) - 1;
     CursorPos expectedPos(0, expectedCol);
 
-    string context = "cleared-shell entry + collapse, pre='" + spec.pre +
-                     "' suf='" + spec.suf + "' middles=" + to_string(middles) +
-                     " cursor=(" + to_string(cursorLine) + "," + to_string(cursorCol) + ")";
-
-    OracleReplay::expectMatchesOracle(
-        oracle_, shell, CursorPos(cursorLine, cursorCol),
-        seq.seq.view(), expectedLines, expectedPos, Mode::Normal, context);
+    const CursorPos cursor(cursorLine, cursorCol);
+    auto entries = ChangeGoalHandler::clearedShellEntries(shell, cursor, spec.pre.size());
+    // In one line, only a cursor beside the insert column can enter directly.
+    if (middles >= 0) EXPECT_FALSE(entries.empty());
+    const auto anyColumn =
+        ChangeGoalHandler::clearedShellEntries(shell, {cursorLine, 0}, spec.pre.size(), false);
+    if (middles >= 0) EXPECT_FALSE(anyColumn.empty());
+    entries.insert(entries.end(), anyColumn.begin(), anyColumn.end());
+    for (KeyedSequence seq : entries) {
+      seq += KeyedSequence::Esc;
+      string context = "cleared-shell entry '" + seq.seq.str() + "', pre='" + spec.pre +
+                       "' suf='" + spec.suf + "' middles=" + to_string(middles) +
+                       " cursor=(" + to_string(cursorLine) + "," + to_string(cursorCol) + ")";
+      OracleReplay::expectMatchesOracle(
+          oracle_, shell, cursor, seq.seq.view(), expectedLines, expectedPos, Mode::Normal, context);
+    }
   }
 
  private:

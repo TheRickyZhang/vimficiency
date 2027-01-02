@@ -81,6 +81,7 @@ local function fire_with_window(recall_alias, gate, kind)
 
   local active = session_store.get_active(recall_alias)
   if not active then return false end  -- queue too young or no clean boundary
+  if active.cancel_finish then return false end  -- the user is already recalling it
 
   -- Pin the resolved id; recall aliases are time-varying.
   local id = active.id

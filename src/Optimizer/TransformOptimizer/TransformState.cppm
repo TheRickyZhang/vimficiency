@@ -123,6 +123,12 @@ public:
   inline CursorPos getPos() const { return pos_; }
   inline Mode getMode() const { return mode_; }
   inline uint64_t getLinesHash() const { return linesHash_; }
+  inline TransformStateKey getKey(int startIndex) const { return getKey(startIndex, pos_); }
+  // The key with the cursor moved to `pos`.
+  inline TransformStateKey getKey(int startIndex, CursorPos pos) const {
+    return TransformStateKey(
+        linesHash_, static_cast<int>(lines_.size()), pos, mode_, startIndex);
+  }
 };
 
 // What a goal's path is remembered by once the goal pops: the plain completion,
@@ -165,77 +171,82 @@ struct TransformPathStep {
         updatesDotRepeat(updatesDotRepeat) {}
 };
 
-// Pure editor mutations used by optimizer exploration and replay verification.
+// Editor mutations used by optimizer exploration and replay verification. Each
+// takes the state by value: move one in to reuse its storage.
 class TransformSimulator {
 public:
   [[nodiscard]] inline static TransformEditorState withPos(
-      const TransformEditorState& state, CursorPos newPos) {
-    TransformEditorState newState = state;
-    newState.pos_ = newPos;
-    return newState;
+      TransformEditorState state, CursorPos newPos) {
+    state.pos_ = newPos;
+    return state;
   }
 
   [[nodiscard]] inline static TransformEditorState afterLinewiseDeletion(
-    const TransformEditorState& state, int line,
+    TransformEditorState state, int line,
     VimCore::LineDeleteContext context = {}) {
-    TransformEditorState newState = state;
     VimCore::deleteLineRangeAndUpdatePos(
-        newState.lines_, LineRange(line, line + 1), newState.pos_, context);
-    newState.refreshHash();
-    return newState;
+        state.lines_, LineRange(line, line + 1), state.pos_, context);
+    state.refreshHash();
+    return state;
+  }
+
+  // A linewise change keeps one empty line, with the cursor on it.
+  [[nodiscard]] inline static TransformEditorState afterLinewiseChange(
+      TransformEditorState state, LineRange range) {
+    state.lines_[range.beginLine] = "";
+    state.lines_.erase(state.lines_.begin() + range.beginLine + 1,
+                       state.lines_.begin() + range.endLine);
+    state.pos_ = CursorPos(range.beginLine, 0);
+    state.refreshHash();
+    return state;
   }
 
   [[nodiscard]] inline static TransformEditorState afterMultiLinewiseDeletion(
-      const TransformEditorState& state, LineRange range,
+      TransformEditorState state, LineRange range,
       VimCore::LineDeleteContext context = {}) {
-    TransformEditorState newState = state;
-    VimCore::deleteLineRangeAndUpdatePos(newState.lines_, range, newState.pos_, context);
-    newState.refreshHash();
-    return newState;
+    VimCore::deleteLineRangeAndUpdatePos(state.lines_, range, state.pos_, context);
+    state.refreshHash();
+    return state;
   }
 
   [[nodiscard]] inline static TransformEditorState afterResolvedDeletion(
-      const TransformEditorState& state,
+      TransformEditorState state,
       const VimCore::ResolvedDeleteRange& resolved,
       VimCore::LineDeleteContext context = {}) {
-    TransformEditorState newState = state;
     VimCore::deleteResolvedRangeAndUpdatePos(
-        newState.lines_, resolved, newState.pos_, Mode::Normal, context);
-    newState.refreshHash();
-    return newState;
+        state.lines_, resolved, state.pos_, Mode::Normal, context);
+    state.refreshHash();
+    return state;
   }
 
   [[nodiscard]] inline static TransformEditorState afterResolvedChangeDeletion(
-      const TransformEditorState& state,
+      TransformEditorState state,
       const VimCore::ResolvedDeleteRange& resolved,
       VimCore::LineDeleteContext context = {}) {
-    TransformEditorState newState = state;
     VimCore::deleteResolvedRangeAndUpdatePos(
-        newState.lines_, resolved, newState.pos_, Mode::Insert, context);
-    newState.refreshHash();
-    return newState;
+        state.lines_, resolved, state.pos_, Mode::Insert, context);
+    state.refreshHash();
+    return state;
   }
 
   [[nodiscard]] inline static TransformEditorState afterJoin(
-      const TransformEditorState& state, bool addSpace) {
-    TransformEditorState newState = state;
-    VimCore::joinLineRange(newState.lines_, newState.pos_, 2, addSpace);
-    newState.refreshHash();
-    return newState;
+      TransformEditorState state, bool addSpace) {
+    VimCore::joinLineRange(state.lines_, state.pos_, 2, addSpace);
+    state.refreshHash();
+    return state;
   }
 
   [[nodiscard]] inline static TransformEditorState afterMultiJoin(
-      const TransformEditorState& state, int count, bool addSpace) {
-    TransformEditorState newState = state;
+      TransformEditorState state, int count, bool addSpace) {
     int lineCount = std::max(count, 2);
     if (lineCount == 2) {
-      VimCore::joinLineRange(newState.lines_, newState.pos_, 2, addSpace);
+      VimCore::joinLineRange(state.lines_, state.pos_, 2, addSpace);
     } else {
       VimCore::joinLineRange(
-          newState.lines_, newState.pos_, lineCount, addSpace);
+          state.lines_, state.pos_, lineCount, addSpace);
     }
-    newState.refreshHash();
-    return newState;
+    state.refreshHash();
+    return state;
   }
 };
 
@@ -263,6 +274,16 @@ class TransformState {
   inline TransformState(TransformEditorState editor, int startIndex, double initialCost)
       : editor(std::move(editor)), startIndex(startIndex), cost_(initialCost) {}
 
+  // `base` advanced by `command` to `editor`.
+  inline TransformState(const TransformState& base, TransformEditorState editor,
+                        std::string_view command, DotRepeat lastEdit)
+      : editor(std::move(editor)), startIndex(base.startIndex),
+        lastEdit_(std::move(lastEdit)), runningEffort(base.runningEffort) {
+    seq_.reserve(base.seq_.size() + command.size());
+    seq_ += base.seq_;
+    seq_ += command;
+  }
+
 public:
   // For priority queue ordering (min-heap) - default uses cost (A*)
   inline bool operator>(const TransformState& other) const { return cost_ > other.cost_; }
@@ -278,11 +299,7 @@ public:
   inline int getStartIndex() const { return startIndex; }
   inline size_t getLinesHash() const { return editor.getLinesHash(); }
 
-  inline TransformStateKey getKey() const {
-    return TransformStateKey(
-        editor.getLinesHash(), static_cast<int>(editor.getLines().size()),
-        editor.getPos(), editor.getMode(), startIndex);
-  }
+  inline TransformStateKey getKey() const { return editor.getKey(startIndex); }
   inline double getEffort() const { return effort_; }
   inline double getCost() const { return cost_; }
   inline const std::string& getSeq() const { return seq_; }
@@ -290,7 +307,7 @@ public:
   inline bool hasLastEdit() const { return !lastEdit_.empty(); }
   inline EntryCurswant getEntryCurswant() const { return entryCurswant_; }
   inline const RunningEffort& getRunningEffort() const { return runningEffort; }
-  inline std::shared_ptr<const TransformPathStep> getPathTail() const { return pathTail_; }
+  inline const std::shared_ptr<const TransformPathStep>& getPathTail() const { return pathTail_; }
 
   inline friend std::ostream& operator<<(std::ostream& os, const TransformState& state) {
     os << state.seq_ << " (cost=" << state.cost_ << ")";
@@ -332,22 +349,15 @@ class TransformStateFactory {
         ? EntryCurswant::Required : base.entryCurswant_;
   }
 
-  inline void appendCommand(TransformState& state, std::string_view cmd,
-                     const RunningEffort& precomputed,
-                     double heuristicCost) const {
-    state.seq_ += cmd;
+  inline TransformState advance(const TransformState& base, TransformEditorState editor,
+                                std::string_view command, const RunningEffort& precomputed,
+                                DotRepeat lastEdit, double heuristicCost,
+                                EntryCurswant entryCurswant) const {
+    TransformState state(base, std::move(editor), command, std::move(lastEdit));
+    state.entryCurswant_ = extendEntryCurswant(base, entryCurswant, state.editor);
     state.effort_ = state.runningEffort.appendFrom(precomputed, config);
     state.cost_ = effortWeight * state.effort_ + heuristicCost;
-  }
-
-  inline void appendCountedCommand(TransformState& state, int count,
-                            std::string_view baseCmd,
-                            const RunningEffort& precomputed,
-                            double heuristicCost) const {
-    if (count > 0) state.seq_ += std::to_string(count);
-    state.seq_ += baseCmd;
-    state.effort_ = state.runningEffort.appendFrom(precomputed, config);
-    state.cost_ = effortWeight * state.effort_ + heuristicCost;
+    return state;
   }
 
 public:
@@ -364,6 +374,15 @@ public:
     return TransformState(std::move(editor), startIndex, initialCost);
   }
 
+  // The cost of the state that a command typed after `base` leads to.
+  [[nodiscard]] inline double costAfter(const TransformState& base,
+                                        const RunningEffort& precomputed,
+                                        double heuristicCost) const {
+    return effortWeight *
+               RunningEffort::merge(base.runningEffort, precomputed, config).getEffort() +
+           heuristicCost;
+  }
+
   [[nodiscard]] inline TransformState afterCommand(
       const TransformState& base,
       TransformEditorState editor,
@@ -371,10 +390,8 @@ public:
       const RunningEffort& precomputed,
       double heuristicCost,
       EntryCurswant entryCurswant) const {
-    TransformState state = base;
-    state.editor = std::move(editor);
-    state.entryCurswant_ = extendEntryCurswant(base, entryCurswant, state.editor);
-    appendCommand(state, cmd, precomputed, heuristicCost);
+    TransformState state = advance(base, std::move(editor), cmd, precomputed, base.lastEdit_,
+                                   heuristicCost, entryCurswant);
     recordPathStep(state, base, std::string(cmd), false);
     return state;
   }
@@ -387,12 +404,11 @@ public:
       const RunningEffort& precomputed,
       double heuristicCost,
       EntryCurswant entryCurswant) const {
-    TransformState state = base;
-    state.editor = std::move(editor);
-    state.entryCurswant_ = extendEntryCurswant(base, entryCurswant, state.editor);
-    appendCountedCommand(state, count, baseCmd, precomputed, heuristicCost);
-    state.lastEdit_ = DotRepeat{std::string(baseCmd), count};
-    recordPathStep(state, base, countedCommandString(count, baseCmd), true);
+    std::string command = countedCommandString(count, baseCmd);
+    TransformState state = advance(base, std::move(editor), command, precomputed,
+                                   DotRepeat{std::string(baseCmd), count}, heuristicCost,
+                                   entryCurswant);
+    recordPathStep(state, base, std::move(command), true);
     return state;
   }
 
@@ -405,12 +421,9 @@ public:
       DotRepeat lastEdit,
       EntryCurswant entryCurswant,
       std::shared_ptr<const GoalCompletion> completion) const {
-    TransformState state = base;
-    state.editor = std::move(editor);
-    state.entryCurswant_ = extendEntryCurswant(base, entryCurswant, state.editor);
-    appendCommand(state, cmd, precomputed, 0.0);
     bool hasEdit = !lastEdit.empty();
-    state.lastEdit_ = std::move(lastEdit);
+    TransformState state = advance(base, std::move(editor), cmd, precomputed,
+                                   std::move(lastEdit), 0.0, entryCurswant);
     auto step = std::make_shared<TransformPathStep>(
         base.pathTail_, state.editor, state.lastEdit_,
         std::string(cmd), cmd == ".", hasEdit);

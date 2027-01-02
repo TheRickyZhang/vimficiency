@@ -23,7 +23,7 @@ enum class KSId : uint8_t {
 #undef KS_ENUM_VALUE
 
 inline constexpr int KS_COUNT = static_cast<int>(KSId::COUNT);
-static_assert(KS_COUNT == 64, "Expected 64 static KeyedSequence constants");
+static_assert(KS_COUNT == 68, "Expected 68 static KeyedSequence constants");
 
 // =============================================================================
 // KeyedSequence

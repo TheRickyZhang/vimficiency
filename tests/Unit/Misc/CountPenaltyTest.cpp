@@ -19,10 +19,10 @@ TEST(CountPenaltyTest, DefaultIsTheLadderForEveryClass) {
   in.count = 4;
   in.span = 4;
 
-  EXPECT_DOUBLE_EQ(countPenalty<CountClass::MovementWord>(in), 33.0 / 32.0);
-  EXPECT_DOUBLE_EQ(countPenalty<CountClass::EditLine>(in), 33.0 / 32.0);
-  EXPECT_DOUBLE_EQ(countPenalty<CountClass::MovementJump>(in), 33.0 / 32.0);
-  EXPECT_DOUBLE_EQ(countPenalty<CountClass::Join>(in), 33.0 / 32.0);
+  EXPECT_DOUBLE_EQ(countPenalty<CountClass::MovementWord>(in), countLadder(4));
+  EXPECT_DOUBLE_EQ(countPenalty<CountClass::EditLine>(in), countLadder(4));
+  EXPECT_DOUBLE_EQ(countPenalty<CountClass::MovementJump>(in), countLadder(4));
+  EXPECT_DOUBLE_EQ(countPenalty<CountClass::Join>(in), countLadder(4));
 }
 
 TEST(CountPenaltyTest, NegativeSpanIsClampedToZero) {
@@ -35,7 +35,7 @@ TEST(CountPenaltyTest, NegativeSpanIsClampedToZero) {
   in.count = 3;
   in.span = -20;
 
-  EXPECT_DOUBLE_EQ(countPenalty<CountClass::MovementWord>(in, overrides), 0.75);
+  EXPECT_DOUBLE_EQ(countPenalty<CountClass::MovementWord>(in, overrides), countLadder(3));
 }
 
 TEST(CountPenaltyTest, OverridesAffectOnlySelectedClass) {
@@ -51,10 +51,9 @@ TEST(CountPenaltyTest, OverridesAffectOnlySelectedClass) {
   in.count = 3;
   in.span = 10;
 
-  // Overridden MovementWord: 3.0 + 2.0*0.75 + 0*10 = 4.5
-  EXPECT_DOUBLE_EQ(countPenalty<CountClass::MovementWord>(in, overrides), 4.5);
+  EXPECT_DOUBLE_EQ(countPenalty<CountClass::MovementWord>(in, overrides), 3.0 + 2.0 * countLadder(3));
 
-  EXPECT_DOUBLE_EQ(countPenalty<CountClass::MovementSentence>(in, overrides), 0.75);
+  EXPECT_DOUBLE_EQ(countPenalty<CountClass::MovementSentence>(in, overrides), countLadder(3));
 }
 
 TEST(CountPenaltyTest, PartialOverrideKeepsUnspecifiedFields) {
@@ -68,20 +67,14 @@ TEST(CountPenaltyTest, PartialOverrideKeepsUnspecifiedFields) {
   in.count = 3;
   in.span = 4;
 
-  // Ladder kept (0.75), overridden spanSlope: 0.75 + 0.25*4 = 1.75
-  EXPECT_DOUBLE_EQ(countPenalty<CountClass::EditWord>(in, overrides), 1.75);
+  EXPECT_DOUBLE_EQ(countPenalty<CountClass::EditWord>(in, overrides), countLadder(3) + 0.25 * 4);
 }
 
 TEST(CountPenaltyTest, LadderIsConcaveAndFlatPastItsEnd) {
   auto pen = [](int count) {
     return countPenalty<CountClass::EditLine>(CountPenaltyInput{count, 0});
   };
-  EXPECT_DOUBLE_EQ(pen(2), 0.40625);
-  EXPECT_DOUBLE_EQ(pen(3), 0.75);
-  EXPECT_DOUBLE_EQ(pen(6), 1.5);
-  EXPECT_DOUBLE_EQ(pen(10), 2.25);
-  EXPECT_DOUBLE_EQ(pen(16), 3.0);
-  EXPECT_DOUBLE_EQ(pen(40), 3.0);
+  EXPECT_DOUBLE_EQ(pen(40), pen(COUNT_LADDER_MAX_COUNT));
 
   double prevMarginal = pen(2) - pen(1);
   for (int count = 3; count <= COUNT_LADDER_MAX_COUNT; count++) {

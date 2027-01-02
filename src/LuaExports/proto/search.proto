@@ -98,6 +98,8 @@ message AnalyzeResult {
   // `results` is empty because no modeled sequence comes within
   // exploreFactor × user_cost; the user's keys beat the model.
   bool unbeaten = 5;
+  // Wall time of the search itself, without the wait for a poll.
+  double analyze_ms = 6;
 }
 
 message ParamDefault {

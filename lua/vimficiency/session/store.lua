@@ -19,6 +19,7 @@
 ---@field abort_recall            fun(buf: integer, win: integer?, tick: integer?)
 ---
 --- Lifecycle
+---@field begin_finish            fun(record: VF.Session.Active, cancel: fun())
 ---@field convert_to_finished     fun(id: string, result: VF.Session.Result, kind?: VF.Session.Kind): boolean
 ---@field add_finished            fun(alias: string, result: VF.Session.Result, saved_filename: string|nil): string
 ---@field remove                  fun(id: string)
@@ -113,6 +114,7 @@ end
 ---@field stream_sub   string|nil        # Atom listener name this record owns (mark/watch); nil for recall (shared listener)
 ---@field lossy_warned boolean|nil       # Mark/watch only: the once-per-session lossy_mappings = "warn" notice has been shown
 ---@field watch_disarm fun()|nil         # Watch only: disarm for the idle end-trigger armed at :Vimfy watch. Called on finish/destroy so the timer and listener are released.
+---@field cancel_finish fun()|nil        # Set while the result is being computed: stops that search. Called on destroy.
 
 --- `result` carries key_count, kind, and the only persisted clock,
 --- `finished_wall_epoch`.
@@ -164,7 +166,7 @@ end
 ---@field commands VF.Session.Command[]|nil # The atoms user_seq concatenates, one per Neovim command. Absent on files saved before it existed
 ---@field key_count integer            # Captured key events at finish (authoritative; user_seq is bytes, not keys)
 ---@field finished_wall_epoch integer  # os.time() at finish. Wall clock because it is saved to disk; monotonic values do not survive a reboot
----@field analyze_ms number|nil        # Wall-time of the optimizer analyze() FFI call only (ms); running-model telemetry
+---@field analyze_ms number|nil        # Wall time of the search alone (ms); running-model telemetry
 ---@field kind? VF.Session.Kind        # Set by convert_to_finished; always present on saved files
 
 --- Normalized view-model for list/suggest UIs.
@@ -273,6 +275,8 @@ end
 
 local function atom_count(active)
   if active.atoms then return #active.atoms end
+  -- A finishing record can outlive its stream.
+  if active.cancel_finish then return #M.captured_atoms(active) end
   return recall_streams[active.buf].tail.index - active.recall_start.index
 end
 
@@ -394,13 +398,19 @@ end
 -- Internal mutators
 --------------------------------------------------------------------------------
 
+---@param active VF.Session.Active
+local function detach_capture(active)
+  if active.watch_disarm then active.watch_disarm() end
+  if active.stream_sub then atom_stream.remove_listener(active.stream_sub) end
+end
+
 --- Detach atom capture for a record and drop it from whichever table holds it.
 ---@param id string
 local function destroy_record(id)
   local active = active_sessions[id]
   if active then
-    if active.watch_disarm then active.watch_disarm() end
-    if active.stream_sub then atom_stream.remove_listener(active.stream_sub) end
+    detach_capture(active)
+    if active.cancel_finish then active.cancel_finish() end
   end
   active_sessions[id] = nil
   finished_sessions[id] = nil
@@ -520,6 +530,15 @@ function M.remove(id)
   destroy_record(id)
 end
 
+--- Stop capturing for a record whose result is being computed. It stays active
+--- until `convert_to_finished`; removing it first calls `cancel`.
+---@param record VF.Session.Active
+---@param cancel fun()
+function M.begin_finish(record, cancel)
+  detach_capture(record)
+  record.cancel_finish = cancel
+end
+
 --- Move an active session to `finished_sessions` without touching its indexes,
 --- then save and log it.
 ---@param id string
@@ -536,8 +555,7 @@ function M.convert_to_finished(id, result, kind)
       tostring(active.kind) .. " -> " .. tostring(kind))
   end
 
-  if active.watch_disarm then active.watch_disarm() end
-  if active.stream_sub then atom_stream.remove_listener(active.stream_sub) end
+  detach_capture(active)
 
   local finished = {
     id               = id,
@@ -778,13 +796,14 @@ function M.ingest_recall_atom(atom)
 end
 
 --- `buf`'s active recall records can no longer be finished: drop them and the
---- predecessor mark, so the next atom reseeds.
+--- predecessor mark, so the next atom reseeds. One already finishing has read
+--- what it needs.
 ---@param buf integer
 local function drop_recall(buf)
   if not recall_streams[buf] then return end
   for _, id in ipairs(vim.list_slice(recall_id_order)) do
     local rec = active_sessions[id]
-    if rec and rec.buf == buf then M.remove(id) end
+    if rec and rec.buf == buf and not rec.cancel_finish then M.remove(id) end
   end
   recall_streams[buf] = nil
 end

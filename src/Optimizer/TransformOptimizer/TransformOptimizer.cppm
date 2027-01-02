@@ -27,7 +27,7 @@ struct TransformOptimizer {
   TransformResult optimizeTransform(
       const Lines& initialLines,
       const Lines& goalLines,
-      TransformBoundary transformBoundary,
+      const TransformBoundary& transformBoundary,
       TransformOptimizerParams params = {},
       int bufferBeginLine = 0,
       int bufferBeginCol = 0,
@@ -36,7 +36,7 @@ struct TransformOptimizer {
 
   TransformResult optimizePureDeletion(
       const Lines& initialLines,
-      TransformBoundary transformBoundary,
+      const TransformBoundary& transformBoundary,
       TransformOptimizerParams params = {},
       int bufferBeginLine = 0,
       int bufferBeginCol = 0,
@@ -50,7 +50,7 @@ private:
   TransformResult optimizeImpl(
       const Lines& initialLines,
       const Lines& goalLines,
-      TransformBoundary transformBoundary,
+      const TransformBoundary& transformBoundary,
       TransformOptimizerParams params,
       int bufferBeginLine,
       int bufferBeginCol,

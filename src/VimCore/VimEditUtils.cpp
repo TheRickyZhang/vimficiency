@@ -85,8 +85,12 @@ void deleteRangeAndUpdatePos(Lines& lines, const CharRange& range, CursorPos& po
   assert(r.end.col >= 0 && r.end.col <= lines.getSize(r.end.line));
 
   string& first = lines[r.begin.line];
-  first = first.substr(0, r.begin.col) + lines[r.end.line].substr(r.end.col);
-  lines.erase(lines.begin() + r.begin.line + 1, lines.begin() + r.end.line + 1);
+  if (r.begin.line == r.end.line) {
+    first.erase(r.begin.col, r.end.col - r.begin.col);
+  } else {
+    first.replace(r.begin.col, string::npos, lines[r.end.line], r.end.col, string::npos);
+    lines.erase(lines.begin() + r.begin.line + 1, lines.begin() + r.end.line + 1);
+  }
   pos = mode == Mode::Insert ? r.begin : lines.clamp(r.begin);
   pos.setCol(pos.col);
 }

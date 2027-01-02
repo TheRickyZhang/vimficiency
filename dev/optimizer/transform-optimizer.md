@@ -47,7 +47,7 @@ On the user's history at `distanceWeight` 1, filling at pop instead of at genera
 
 The path chain shares predecessors across branches and releases unused steps when the last reference dies. The trade-off is an allocation and a small amount of metadata per successor, including losing successors. Only a popped goal needs the full walk. Replaying its generated text would interpret command semantics a second time when the structured search has already computed the necessary states.
 
-The cache shares suffixes across starts. A suffix whose first dot depends on the preceding edit needs an explicit spelling for callers with another dot context. [Dot-context regression](../../tests/Unit/TransformOptimizer/RegressionTests.cpp)
+The cache shares suffixes across starts. A suffix whose first dot depends on the preceding edit needs an explicit spelling for callers with another dot context. [Dot-context property test](../../tests/Property/Verify_TransformOptimizerResults.cpp)
 
 ### Hits record early
 
@@ -59,9 +59,16 @@ The hit is therefore only a trigger. `cheapestQueuedGoalByStart` holds the cheap
 
 Precomputed per-line base indices allow a constant-time lookup while accounting for the first line's prefix. A full table for every source line and column would require more storage. [Result lookup](../../src/Optimizer/TransformOptimizer/TransformResult.cppm)
 
-## dw/dW → dwi/dWi (not cw/cW)
+## From the last delete to typing
 
-A terminal `dw` can consume whitespace that `cw` would leave behind. Retaining the literal delete and entering Insert preserves that geometry, regardless of how many results are kept or which candidate reaches the goal first. Interactive Explore needs the individual executable action before it can observe progress and suggest the remaining insertion. [Change conversion](../../src/Optimizer/TransformOptimizer/ChangeGoalHandler.cpp) · [Frontier cases](../../tests/Unit/Explore/RecommendationTest.cpp)
+The last delete usually becomes a change, but the change does not always leave the same text. `cw` keeps the blanks that `dw` deletes, and `cc` keeps the line and its indent. So each last delete offers every form that works and only the cheapest under the user's keyboard is queued:
+
+- the change form, with `<BS>` or `<Del>` to join leftover lines (`cc<BS>`)
+- the delete itself plus the cheapest way into Insert (`dwi`, `ddA`, `ddI`)
+- `cw` with `<Del>` for the blanks
+- `ddO` or `ddo` once every line of the edit is gone, typed after the indent copied from the neighbouring line
+
+A whole-line change is checked on the line it keeps, not on where the delete would leave the cursor: that is often outside the edit. `Xi` and `i<BS>` start just after the edit, where Transform has no start, so composition offers them. Interactive Explore needs the individual executable action before it can observe progress and suggest the remaining insertion. [Change conversion](../../src/Optimizer/TransformOptimizer/ChangeGoalHandler.cpp) · [Forced choices](../../tests/Unit/TransformOptimizer/LastDeleteTest.cpp) · [Frontier cases](../../tests/Unit/Explore/RecommendationTest.cpp)
 
 ## Autoindent Handling
 

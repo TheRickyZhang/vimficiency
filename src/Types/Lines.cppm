@@ -192,18 +192,22 @@ struct Lines final : std::vector<Line> {
   }
 };
 
+// Searches use the hash in place of the lines, so it has to tell them apart.
 inline uint64_t hashLines(const Lines& lines) {
   uint64_t h = 0xcbf29ce484222325ULL;
-  for (const auto& line : lines) {
-    for (char c : line) {
-      h ^= static_cast<uint64_t>(static_cast<unsigned char>(c));
-      h *= 0x100000001b3ULL;
+  const auto mix = [&](uint64_t word) {
+    h = (h ^ word) * 0x9e3779b97f4a7c15ULL;
+    h ^= h >> 32;
+  };
+  for (const std::string& line : lines) {
+    for (size_t i = 0; i < line.size(); i += sizeof(uint64_t)) {
+      uint64_t word = 0;
+      std::memcpy(&word, line.data() + i, std::min(sizeof(word), line.size() - i));
+      mix(word);
     }
-    h ^= '\n';
-    h *= 0x100000001b3ULL;
+    mix(line.size());
   }
-  h ^= lines.size();
-  h *= 0x100000001b3ULL;
+  mix(lines.size());
   return h;
 }
 

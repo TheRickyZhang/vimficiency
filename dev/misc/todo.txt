@@ -45,7 +45,6 @@ int main() {
 - Right now our parsing handles find state like: faw;, where the second ; works from the current position even after a w in between.
 - Really ensure that the suffix cache handling with . is correct AND performant.
 Local-only RunningEffort context in NavOptimize
-- Improve onLinewiseGoal semantics - currently very lengthy
 - Wait until https://github.com/google/fuzztest/pull/2082 gets merged to fix annoying watchdog issue
 
 

@@ -24,9 +24,10 @@
     F(int,  fMotionThreshold,      withFMotionThreshold,    3)                          \
     /* Heuristic = distanceWeight * (shape(lines) + colWeight * shape(cyclic cols)).    \
        distanceShape: 0 log2(1+d), 1 d^0.35, 2 sqrt, 3 linear. Their scales differ, so  \
-       compare them at retuned distanceWeights: about 1, 1.5, 1 and 0.2. */             \
+       compare them at retuned distanceWeights: about 1, 1.5, 1 and 0.2.                \
+       NavOptimizerParams replaces the base distanceWeight default with 0.9. */         \
     F(int,    distanceShape, withDistanceShape, 2)                                      \
-    F(double, colWeight,     withColWeight,     0.75)
+    F(double, colWeight,     withColWeight,     0.5)
 
 #define NAV_OWN_FIELDS(F)                                                               \
     F(int, maxResultsPerEndPos, withMaxResultsPerEndPos, 1)

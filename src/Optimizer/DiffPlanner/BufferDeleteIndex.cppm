@@ -23,6 +23,7 @@ public:
   // The line break's offset, or size() on the last line.
   inline int lineEnd(int line) const { return lineEnd_[line]; }
   inline bool blankLine(int line) const { return blankLine_[line]; }
+  inline bool lastCharBlank(int line) const { return lastCharBlank_[line]; }
 
   // Lines that start a paragraph, ascending, then lineCount().
   inline const std::vector<int>& paragraphLines() const { return paragraphLines_; }
@@ -40,12 +41,6 @@ public:
     const std::vector<int>& at = landings(type);
     return (int)(std::upper_bound(at.begin(), at.end(), p) - at.begin());
   }
-
-  // End of `{k}dw`/`{k}dW` from p, where `first` is firstLandingAfter of the
-  // word-begin landings; -1 when the delete would leave p's line.
-  int nextWordStop(bool big, int p, int first, int k) const;
-  // End of `{k}de`/`{k}dE`, with `first` over the word-end landings.
-  int wordEndStop(bool big, int p, int first, int k) const;
 
 private:
   std::vector<int> lineOf_, lineBegin_, lineEnd_;

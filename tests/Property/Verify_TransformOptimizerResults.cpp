@@ -107,7 +107,7 @@ EmbeddedEditRegion toEmbeddedRegion(EmbeddedRegionSpec spec, bool hasOutsideLine
   result.prefix = std::move(spec.prefix);
   result.suffix = std::move(spec.suffix);
 
-  if (hasOutsideLines) result.fullBuffer.push_back("above");
+  if (hasOutsideLines) result.fullBuffer.push_back("  above");
   result.startLine = result.fullBuffer.size();
   for (int i = 0; i <= result.editRegion.lastLine(); i++) {
     string line = result.editRegion[i];
@@ -120,9 +120,20 @@ EmbeddedEditRegion toEmbeddedRegion(EmbeddedRegionSpec spec, bool hasOutsideLine
   result.endLine = result.fullBuffer.lastLine();
   result.endCol = static_cast<int>(result.fullBuffer[result.endLine].size()) -
                   static_cast<int>(result.suffix.size());
-  if (hasOutsideLines) result.fullBuffer.push_back("below");
+  if (hasOutsideLines) result.fullBuffer.push_back("    below");
 
   return result;
+}
+
+// 0 is uniform, 1 is QWERTY, and the rest give each key its own cost, so that
+// every way to finish an edit is cheapest on some keyboard.
+Config generatedKeyboard(int keyboard) {
+  if (keyboard == 1) return Config::qwerty();
+  Config config = Config::uniform();
+  if (keyboard == 0) return config;
+  mt19937 random(keyboard);
+  for (auto& key : config.keyInfo) key.base_cost = 0.5 + random() % 16 / 2.0;
+  return config;
 }
 
 string contextForLines(const string& label, const Lines& source, const Lines& goal) {
@@ -269,7 +280,7 @@ class TransformOptimizerGeneratedPropertyTest {
   }
 
   void MultiLineEmbeddedAlternativesReplay(const EmbeddedChangeSpec& spec, int startIndex,
-                                           bool useQwerty, bool hasOutsideLines) {
+                                           int keyboard, bool hasOutsideLines) {
     auto test = toEmbeddedRegion({spec.editRegion, spec.prefix, spec.suffix}, hasOutsideLines);
     Lines goal(spec.goal);
     if (goal == test.editRegion) return;
@@ -277,7 +288,7 @@ class TransformOptimizerGeneratedPropertyTest {
     const CursorPos begin(test.startLine, test.startCol);
     TransformOptimizerParams params;
     params.withMaxResults(160).withMaxResultsPerStartPos(20);
-    TransformOptimizer optimizer(useQwerty ? Config::qwerty() : Config::uniform());
+    TransformOptimizer optimizer(generatedKeyboard(keyboard));
     const auto boundary = test.makeBoundary();
     const auto res = goal == Lines{""}
         ? optimizer.optimizePureDeletion(test.editRegion, boundary, params, begin.line, begin.col, begin)
@@ -290,8 +301,8 @@ class TransformOptimizerGeneratedPropertyTest {
     expected.front().insert(0, spec.prefix);
     expected.back() += spec.suffix;
     if (hasOutsideLines) {
-      expected.insert(expected.begin(), "above");
-      expected.push_back("below");
+      expected.insert(expected.begin(), "  above");
+      expected.push_back("    below");
     }
     res.forEachEditFrom(start, expected, [&](const Result& result, CursorPos landing) {
       EXPECT_TRUE(OracleReplay::matches(oracle_, test.fullBuffer, start, result.getSequence().str(),
@@ -368,7 +379,8 @@ FUZZ_TEST_F(
 
 FUZZ_TEST_F(TransformOptimizerGeneratedPropertyTest, MultiLineEmbeddedAlternativesReplay)
     .WithDomains(EmbeddedChangeSpecDomain(), fuzztest::InRange<int>(0, 31),
-                 fuzztest::Arbitrary<bool>(), fuzztest::Arbitrary<bool>())
-    .WithSeeds({{EmbeddedChangeSpec{{"", "word", ""}, {"Q"}, "", ""}, 5, true, true},
-                {EmbeddedChangeSpec{{"end", "x"}, {""}, "abc", "Z"}, 0, true, true},
-                {EmbeddedChangeSpec{{"6", " ", "    $"}, {"", " "}, "~a ", " ]"}, 5, true, false}});
+                 fuzztest::InRange<int>(0, 1000), fuzztest::Arbitrary<bool>())
+    .WithSeeds({{EmbeddedChangeSpec{{"", "word", ""}, {"Q"}, "", ""}, 5, 1, true},
+                {EmbeddedChangeSpec{{"end", "x"}, {""}, "abc", "Z"}, 0, 1, true},
+                {EmbeddedChangeSpec{{"6", " ", "    $"}, {"", " "}, "~a ", " ]"}, 5, 1, false},
+                {EmbeddedChangeSpec{{"|^", " +~", "M"}, {"#", "~"}, "=k", "p~"}, 15, 988, false}});
