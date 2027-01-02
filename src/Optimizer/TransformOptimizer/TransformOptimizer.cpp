@@ -374,7 +374,8 @@ TransformResult TransformOptimizer::optimizeImpl(const Lines &initialLines, cons
         params.minPrefixCount,
         onDeletion, onJoin,
         [&](LineRange range, const SequenceBinding& sourceCmd) {
-          dispatch.deleteCountedLinewise(range, sourceCmd);
+          dispatch.deleteResolved(
+              ResolvedEditAction(VimCore::ResolvedDeleteRange::linewise(range), true), sourceCmd);
         },
         onCountedJoin);
     ::maybeMarkStartExhausted(pendingByStart, startActive, terminalStarts, activeStart);

@@ -73,20 +73,18 @@ concept GoalHandlerCore = requires(
 };
 
 // ChangeGoalEmitter: the change-mode-only contract.
-// These on*Goal methods synthesize goal completions after each transition.
 // Only ChangeGoalHandler satisfies this; DeletionGoalHandler does not (and
 // should not — deletion mode continues searching instead of emitting goals).
 template<class T>
 concept ChangeGoalEmitter = requires(
-    T handler,
-    const TransformEditorState& editorState,
+    const T handler,
     const TransformState& constState,
-    const TransformEditorState* repeatLanding,
+    const Lines& lines,
     LineRange lineRange,
+    const ClearingDelete& clearing,
     const SequenceBinding& cmd) {
-  { handler.onDeletionGoal(editorState, constState, cmd, repeatLanding) } -> std::same_as<GoalStates>;
-  { handler.onLinewiseGoal(editorState, constState, lineRange, cmd, repeatLanding) } -> std::same_as<GoalStates>;
-  { handler.onJoinGoal(editorState, constState, cmd) } -> std::same_as<GoalStates>;
+  { handler.isGoalReachedByLineChange(lines, lineRange) } -> std::same_as<bool>;
+  { handler.onClearingDelete(constState, cmd, clearing) } -> std::same_as<GoalStates>;
 };
 
 // Remaining-work estimate for a non-goal state. `typedTerm` is the same for
@@ -221,117 +219,85 @@ struct TransformTransitionDispatcher {
         motionCmd.effort, hCost, entryCurswant));
   }
 
-  void emitChangeGoalForResolved(const TransformEditorState& afterDeletion,
-                                 const VimCore::ResolvedDeleteRange& resolved,
-                                 const SequenceBinding& sourceCmd,
-                                 const TransformEditorState* repeatLanding) {
-    if constexpr (!PureDeletion) {
-      switch (resolved.kind) {
-        case VimCore::ResolvedDeleteRangeKind::Characterwise:
-          emitGoalStates(mode.onDeletionGoal(
-              afterDeletion, baseState, sourceCmd, repeatLanding));
-          return;
-        case VimCore::ResolvedDeleteRangeKind::Linewise:
-          emitGoalStates(mode.onLinewiseGoal(
-              afterDeletion, baseState, resolved.lineRange, sourceCmd, repeatLanding));
-          return;
-      }
-    }
-  }
-
   void deleteResolved(const ResolvedEditAction& action,
                       const SequenceBinding& sourceCmd) {
     const VimCore::ResolvedDeleteRange& deleteEffect = action.deleteEffect;
-    if (!action.deleteEffectValid) {
-      if constexpr (PureDeletion) return;
-    }
-    if constexpr (PureDeletion) {
-      if (deleteEffect.kind == VimCore::ResolvedDeleteRangeKind::Linewise &&
-          deleteEffect.lineRange.lineCount() > maxLinewiseDeleteCount) {
-        return;
-      }
-    }
-    EntryCurswant entryCurswant = entryCurswantOf(deleteEffect);
+    const EntryCurswant entryCurswant = entryCurswantOf(deleteEffect);
+    const bool linewise = deleteEffect.kind == VimCore::ResolvedDeleteRangeKind::Linewise;
     TransformEditorState& afterDeletion = trial.afterDeletion;
-    bool deleteReachedGoal = false;
-    bool changeCanReachGoal = true;
+    bool cleared = false;
+    if constexpr (PureDeletion) {
+      if (!action.deleteEffectValid) return;
+      if (linewise && deleteEffect.lineRange.lineCount() > maxLinewiseDeleteCount) return;
+    }
     if (action.deleteEffectValid) {
       afterDeletion = baseState.getEditorState();
       afterDeletion = TransformSimulator::afterResolvedDeletion(
           std::move(afterDeletion), deleteEffect, lineDeleteContext(transformBoundary));
-      if constexpr (!PureDeletion) {
-        // Without an effect of its own, the change leaves the same lines.
-        if (!action.changeEffect) {
-          changeCanReachGoal = mode.isGoalReached(afterDeletion.getLines());
-        }
-      }
-      deleteReachedGoal = finishTransition(afterDeletion, sourceCmd, entryCurswant);
+      cleared = finishTransition(afterDeletion, sourceCmd, entryCurswant);
     }
     if constexpr (PureDeletion) {
-      if (!deleteReachedGoal) return;
+      if (!cleared || cursorLineOutOfBounds(afterDeletion)) return;
       continueWithEdit(std::move(afterDeletion), sourceCmd, 0.0, entryCurswant);
     } else {
-      if (!changeCanReachGoal) return;
-      const VimCore::ResolvedDeleteRange& changeEffect =
-          action.effectForChange();
-      if (action.changeEffectValid) {
-        TransformEditorState& afterChangeDeletion = trial.afterChangeDeletion;
-        afterChangeDeletion = baseState.getEditorState();
-        afterChangeDeletion = TransformSimulator::afterResolvedChangeDeletion(
-            std::move(afterChangeDeletion), changeEffect, lineDeleteContext(transformBoundary));
-        if (canEmitGoalFrom(afterChangeDeletion)) {
-          emitChangeGoalForResolved(afterChangeDeletion, changeEffect, sourceCmd,
-                                    deleteReachedGoal ? &afterDeletion : nullptr);
-          return;
-        }
+      ClearingDelete clearing;
+      if (cleared) {
+        clearing.afterDelete = &afterDeletion;
+        clearing.deleteEffect = &deleteEffect;
+        clearing.deletesEveryLine =
+            linewise && deleteEffect.lineRange.lineCount() == std::ssize(baseState.getLines());
+        clearing.landingColumnKnown = entryCurswant == EntryCurswant::Ignored ||
+            (baseState.getPathTail() && baseState.getEntryCurswant() == EntryCurswant::Ignored);
       }
-      if (action.changeEffect) return;
-      if (!deleteReachedGoal) return;
-      emitChangeGoalForResolved(afterDeletion, deleteEffect, sourceCmd, &afterDeletion);
-    }
-  }
-
-  void deleteCountedLinewise(LineRange range, const SequenceBinding& sourceCmd) {
-    if constexpr (PureDeletion) {
-      if (range.lineCount() > maxLinewiseDeleteCount) return;
-    }
-    TransformEditorState afterDeletion =
-        TransformSimulator::afterMultiLinewiseDeletion(
-            baseState.getEditorState(), range, lineDeleteContext(transformBoundary));
-    if (!finishTransition(afterDeletion, sourceCmd, LINEWISE_COMMAND_CURSWANT)) return;
-    if constexpr (PureDeletion) {
-      continueWithEdit(std::move(afterDeletion), sourceCmd, 0.0, LINEWISE_COMMAND_CURSWANT);
-    } else {
-      emitGoalStates(mode.onLinewiseGoal(afterDeletion, baseState, range, sourceCmd, &afterDeletion));
+      if (action.changeEffectValid && applyClearingChange(action, cleared)) {
+        clearing.afterChange = &trial.afterChangeDeletion;
+        clearing.changeEffect = &action.effectForChange();
+      }
+      if (clearing.afterDelete || clearing.afterChange) {
+        emitGoalStates(mode.onClearingDelete(baseState, sourceCmd, clearing));
+      }
     }
   }
 
   void joinLines(bool addSpace, const SequenceBinding& sourceCmd) {
-    TransformEditorState afterJoin =
-        TransformSimulator::afterJoin(baseState.getEditorState(), addSpace);
-    if (!finishTransition(afterJoin, sourceCmd, EntryCurswant::Ignored)) return;
-    if constexpr (PureDeletion) {
-      continueWithEdit(std::move(afterJoin), sourceCmd, 0.0, EntryCurswant::Ignored);
-    } else {
-      emitGoalStates(mode.onJoinGoal(afterJoin, baseState, sourceCmd));
-    }
+    finishJoin(TransformSimulator::afterJoin(baseState.getEditorState(), addSpace), sourceCmd);
   }
 
   void joinCountedLines(bool addSpace, const SequenceBinding& sourceCmd) {
-    TransformEditorState afterJoin =
-        TransformSimulator::afterMultiJoin(
-            baseState.getEditorState(), sourceCmd.count, addSpace);
+    finishJoin(TransformSimulator::afterMultiJoin(
+                   baseState.getEditorState(), sourceCmd.count, addSpace), sourceCmd);
+  }
+
+private:
+  void finishJoin(TransformEditorState afterJoin, const SequenceBinding& sourceCmd) {
     if (!finishTransition(afterJoin, sourceCmd, EntryCurswant::Ignored)) return;
     if constexpr (PureDeletion) {
       continueWithEdit(std::move(afterJoin), sourceCmd, 0.0, EntryCurswant::Ignored);
     } else {
-      emitGoalStates(mode.onJoinGoal(afterJoin, baseState, sourceCmd));
+      emitGoalStates(mode.onClearingDelete(baseState, sourceCmd, {.afterDelete = &afterJoin}));
     }
   }
 
-private:
+  // Leaves the change's result in `trial.afterChangeDeletion` when it clears the edit.
+  bool applyClearingChange(const ResolvedEditAction& action, bool deleteCleared) {
+    const VimCore::ResolvedDeleteRange& effect = action.effectForChange();
+    TransformEditorState& after = trial.afterChangeDeletion;
+    if (effect.kind == VimCore::ResolvedDeleteRangeKind::Linewise) {
+      if (!mode.isGoalReachedByLineChange(baseState.getLines(), effect.lineRange)) return false;
+      after = baseState.getEditorState();
+      after = TransformSimulator::afterLinewiseChange(std::move(after), effect.lineRange);
+      return true;
+    }
+    // Without an effect of its own, the change leaves the same lines.
+    if (!action.changeEffect && !deleteCleared) return false;
+    after = baseState.getEditorState();
+    after = TransformSimulator::afterResolvedChangeDeletion(
+        std::move(after), effect, lineDeleteContext(transformBoundary));
+    return protectedTextPreserved(after) && mode.isGoalReached(after) && !cursorLineOutOfBounds(after);
+  }
+
   void emitGoalStates(GoalStates&& goals) {
-    emitGoalState(std::move(goals.primary));
+    if (goals.primary) emitGoalState(std::move(*goals.primary));
     if (goals.dotVariant) emitGoalState(std::move(*goals.dotVariant));
   }
 
@@ -344,14 +310,13 @@ private:
     best = Result(Sequence(goal.getSeq()), goal.getRunningEffort(), entryCurswant);
   }
 
+  // True when `next` has only the text around the edit left; otherwise queues it.
   bool finishTransition(TransformEditorState& next, const SequenceBinding& sourceCmd,
                         EntryCurswant entryCurswant) {
     const Lines& nextLines = next.getLines();
-    bool lineOutOfBounds = next.getPos().line < 0 ||
-                           next.getPos().line >= static_cast<int>(nextLines.size());
     if (!protectedTextPreserved(next)) return false;
-    if (stateReachedGoal(next)) return !lineOutOfBounds;
-    if (lineOutOfBounds) return false;
+    if (mode.isGoalReached(nextLines)) return true;
+    if (cursorLineOutOfBounds(next)) return false;
     if (cursorOutsideEditableRegion(next) && !restsOnProtectedLine(next)) return false;
 
     continueWithEdit(
@@ -361,21 +326,8 @@ private:
     return false;
   }
 
-  bool canEmitGoalFrom(const TransformEditorState& state) const {
-    const Lines& lines = state.getLines();
-    bool lineOutOfBounds = state.getPos().line < 0 ||
-                           state.getPos().line >= static_cast<int>(lines.size());
-    return protectedTextPreserved(state) &&
-           stateReachedGoal(state) &&
-           !lineOutOfBounds;
-  }
-
-  bool stateReachedGoal(const TransformEditorState& state) const {
-    if constexpr (PureDeletion) {
-      return mode.isGoalReached(state.getLines());
-    } else {
-      return mode.isGoalReached(state);
-    }
+  static bool cursorLineOutOfBounds(const TransformEditorState& state) {
+    return state.getPos().line < 0 || state.getPos().line > state.getLines().lastLine();
   }
 
   bool cursorOutsideEditableRegion(const TransformEditorState& state) const {

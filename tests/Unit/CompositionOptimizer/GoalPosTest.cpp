@@ -397,3 +397,36 @@ TEST_F(CompositionOptimizerGoalPosTest, EditPastColumnOneThousand) {
     verifyGoalReached(r, initial, pos, goal, pos, "long line");
   }
 }
+
+// The cursor starts just after the one character to replace. Expensive keys
+// leave one way in, whatever the real weights are.
+TEST_F(CompositionOptimizerGoalPosTest, ReplacesTheCharacterBeforeTheCursor) {
+  const Lines initial = {"(ab)"}, goal = {"(az)"};
+  const CursorPos start(0, 3), end(0, 2);
+  const vector<pair<string, vector<Key>>> cases = {
+      {"hsz<Esc>", {Key::Key_I, Key::Key_R}},
+      {"Xiz<Esc>", {Key::Key_H, Key::Key_Backspace}},
+      {"i<BS>z<Esc>", {Key::Key_H, Key::Key_X}},
+  };
+  for (const auto& [expected, expensive] : cases) {
+    Config custom = Config::uniform();
+    vector<Key> keys = {Key::Key_B, Key::Key_C, Key::Key_D, Key::Key_F, Key::Key_T, Key::Key_0};
+    keys.insert(keys.end(), expensive.begin(), expensive.end());
+    for (Key key : keys)
+      custom.keyInfo[static_cast<size_t>(key)].base_cost = 50;
+    CompositionOptimizer optimizer{custom};
+    const auto result = optimizer.optimize(initial, start, goal, end, CompositionOptimizerParams{});
+    ASSERT_FALSE(result.getResults().empty()) << expected;
+    EXPECT_EQ(result.getResults()[0].getSequence().str(), expected);
+    verifyGoalReached(result.getResults()[0], initial, start, goal, end, expected);
+  }
+}
+
+// `k` keeps the wanted column, so a line delete after it lands there and not in column 0.
+TEST_F(CompositionOptimizerGoalPosTest, TypingAfterALineDeleteIgnoresTheLandingColumn) {
+  const Lines initial = {" ", " ", " ", "...~"}, goal = {" ", "", " ...~"};
+  const auto result = opt.optimize(initial, {3, 3}, goal, {0, 0}, CompositionOptimizerParams{}.withMaxResults(20));
+  ASSERT_FALSE(result.getResults().empty());
+  for (const Result& found : result.getResults())
+    verifyGoalReached(found, initial, {3, 3}, goal, {0, 0}, found.getSequence().str());
+}

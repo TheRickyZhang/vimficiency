@@ -968,7 +968,7 @@
   #show list: set text(size: 17pt)
   #v(1fr)
   #let (W, H) = (308pt, 168pt)
-  #let (max-nodes, max-cost) = (15, 13)
+  #let (max-nodes, max-cost) = (15, 10)
   #let x(s) = W * s / max-nodes
   #let y(c) = H * (1 - c / max-cost)
   #let tick(body) = text(size: 12pt, fill: soft, body)
@@ -991,7 +991,7 @@
     spacing: 7pt,
     text(size: 15pt, weight: "semibold", title),
     text(size: 12pt, key),
-    pad(left: 52pt, top: 4pt, box(width: W, height: H + 38pt, {
+    pad(left: 52pt, top: 12pt, box(width: W, height: H + 38pt, {
       place(dx: -54pt, box(height: H, align(horizon, rotate(-90deg, reflow: true, tick[extra cost of the answer]))))
       for c in (0, 5, 10) {
         place(dy: y(c), line(length: W, stroke: 0.7pt + rule-color))
@@ -1009,12 +1009,11 @@
         align: (center + horizon, left + horizon),
         line(length: 22pt, stroke: (paint: ink, thickness: 2.2pt, dash: "dotted")), [1–5 lines away],
         line(length: 22pt, stroke: 2.2pt + ink), [6+ lines away],
-        box(width: 12pt, height: 0.7em, place(center + horizon, dy: 0.5pt, star)), [what we use],
+        box(width: 12pt, height: 0.7em, place(center + horizon, dy: 0.5pt, star)), [#text(style: "italic")[w] = 0.9],
       ))))
     })),
   )
-  - One key can cross any distance, so the estimate should flatten out
-  - A weaker estimate finds better answers, but only by exploring more nodes
+  - Row and column distance are natural metrics to use. Adding a function of them worked best
   #v(1fr)
   #grid(
     columns: (1fr, 1fr),
@@ -1038,59 +1037,32 @@
       },
     ),
   )
-  #v(-12pt)
-  #align(center, text(size: 14pt, fill: soft)[Each curve is one heuristic at different weights: A\* ranks nodes by effort so far + #text(fill: ink)[w] × h])
   #v(1fr)
-  - We choose $h = sqrt("lines") + 1/2 sqrt("cols")$, $w = 0.9$: a good balance of nodes explored and solution quality
-  #v(1fr)
-]
-
-// Costs are the search's own with uniform key costs; the estimate is 0.9 * (sqrt(lines) + 1/2 sqrt(columns)).
-#slide([Wrapping the Columns])[
-  #v(1fr)
-  #let row = 21pt
-  #let code(body, fill: paper) = text(size: 15pt, fill: fill, raw(body))
-  #let head(body) = text(size: 14pt, fill: soft, body)
-  #let cell(r, c, char, color, body, ink-color: paper) = {
-    place(dx: 12pt + c * char, dy: 8pt + r * row + 2pt, rect(width: char, height: row - 4pt, radius: 2pt, fill: color))
-    place(dx: 12pt + c * char, dy: 8pt + r * row, box(height: row, align(horizon, code(body, fill: ink-color))))
-  }
-  #grid(
-    columns: (1fr, 420pt),
-    column-gutter: 30pt,
-    align: horizon,
-    [
-      - The start of a line is one key from the end of the line above
-      - So measure columns as if every line wraps around
-      - This helped every shape we tried, so it is always on
-      - Columns also count for less than lines: 0, \$ and f reach across one in a key or two
-    ],
-    stack(
-      spacing: 14pt,
-      context {
-        let char = measure(code("m")).width
-        box(width: 100%, height: row * search-program.len() + 16pt, fill: panel, radius: 6pt, {
-          for (r, line) in search-program.enumerate() { place(dx: 12pt, dy: 8pt + r * row, box(height: row, align(horizon, code(line)))) }
-          cell(1, 26, char, paper, "r", ink-color: ink)
-          cell(10, 10, char, accent, ";")
-          cell(11, 0, char, tried, "}")
-          let label(r, c, body) = place(dx: 12pt + c * char, dy: 8pt + r * row, box(height: row, align(horizon, body)))
-          label(10, 13, code("b", fill: rgb("#8fb6dc")) + text(size: 13pt, fill: rgb("#9aa1a9"))[ #h(4pt) then one key back to the target])
-          label(11, 13, code("}", fill: rgb("#8fb6dc")) + text(size: 13pt, fill: rgb("#9aa1a9"))[ #h(4pt) lands here])
-        })
+  - We choose $h = 0.9 (sqrt("lines") + 1/2 sqrt("cols"_"wrap"))$: a good balance of nodes explored and quality
+  - #grid(
+      columns: 2,
+      align: top,
+      {
+        // Drawn by hand: underbrace's own brace is heavier and taller.
+        let brace(w) = curve(
+          stroke: 0.6pt + soft,
+          curve.move((0pt, 0pt)),
+          curve.quad((0pt, 2pt), (3pt, 2pt)),
+          curve.line((w / 2 - 3pt, 2pt)),
+          curve.quad((w / 2, 2pt), (w / 2, 4pt)),
+          curve.quad((w / 2, 2pt), (w / 2 + 3pt, 2pt)),
+          curve.line((w - 3pt, 2pt)),
+          curve.quad((w, 2pt), (w, 0pt)),
+        )
+        let labeled(term, label) = context {
+          let under = stack(spacing: 2.5pt, brace(measure(term).width), text(size: 15pt, fill: soft, font: "Noto Sans", label))
+          $limits(#box(height: 0.75em, term))_#pad(top: 4pt, align(center, under))$
+        }
+        $"cols"_"wrap" = min lr(\(, size: #1em) #labeled($|g - c|$, "straight"), #labeled($c + (L_g - g)$, "wrap left"), #labeled($(L_c - c) + g$, "wrap right") lr(\), size: #1em)$
       },
-      text(size: 15pt, grid(
-        columns: (1fr, auto, auto, auto),
-        inset: (x, y) => (left: if x == 0 { 0pt } else { 14pt }, y: 6pt),
-        align: (x, y) => (if x == 0 { left } else { right }) + horizon,
-        stroke: (x, y) => if y > 0 { (top: 1pt + rule-color) },
-        head[after #raw("}")], head[columns away], head[estimate], head[actual, #raw("b")],
-        [straight], [10], [2.32], [1],
-        [wrapped], [1], text(fill: accent, weight: "semibold")[1.35], [1],
-      )),
-    ),
-  )
-  #v(1.3fr)
+      [, since we can wrap columns by changing lines],
+    )
+  #v(1fr)
 ]
 
 // Every start's answer from TransformOptimizer with uniform key costs: 21 nodes for all four.
@@ -1117,6 +1089,169 @@
     left-over("(l+r", 3), step("dB", span: 3), left-over("r", 0), step("s"),
   )
   #v(1fr)
+]
+
+#slide([From Delete to Change])[
+  #show list: set text(size: 17pt)
+  - Idea: turn the last delete into a change, so we don't need an extra key to enter Insert
+  - But, there are lots of edge cases to be wary of!
+  #v(8pt)
+  #set text(size: 18pt)
+  // Typst shrinks raw text to 0.8em; this undoes it.
+  #show raw: set text(size: 1.25em)
+  #let none-here = text(fill: soft)[none]
+  // Sits on the same baseline as cells that also hold plain text.
+  #let line(command) = command + sym.zws
+  #let when(condition) = text(fill: soft, condition)
+  #table(
+    columns: (0.55fr, 0.75fr, 1.9fr, 2fr),
+    inset: (x: 10pt, y: 6.5pt),
+    align: top + left,
+    stroke: (_, y) => if 0 < y { (top: 0.7pt + rule-color) },
+    ..([delete], [change], [edge case], [options (keep the cheapest)]).map(h => text(fill: soft, h)),
+    line(`x`), line(`s`), [], line(`s`),
+    line(`X`), none-here, [no change form], [`hs`, `Xi`, `i<BS>`],
+    line(`dw`), line(`cw`), [does not delete trailing spaces], [`dwi`, `cw<Del>`],
+    line(`dd`), line(`cc`), [does not delete leading spaces], grid(
+      columns: 2,
+      column-gutter: 14pt,
+      row-gutter: 11pt,
+      when[line stays], line(`cc`),
+      when[join above], [`cc<BS>`, `ddA`],
+      when[join below], [`cc<Del>`, `ddI`],
+      when[drop the indent], [`0C`, `ddO`],
+    ),
+    line(`.`), text(fill: soft)[original's], [repeats the original delete], [`.i`, or original's change],
+  )
+  #v(1fr)
+]
+
+// DRAFT. Both paths replay in Neovim; the one starting with w is among the optimizer's cheapest.
+#slide([Composition States])[
+  - Edits happen in a fixed order, so the number done tells us the whole buffer
+  - Paths with the same cursor and count merge, keeping the cheapest
+  - We leave out the last edit for now, so . can't repeat across edits
+  #v(1fr)
+  #context {
+    let size = 34pt
+    let code(body, fill: paper) = text(size: size, fill: fill, raw(body))
+    let char = measure(code("m")).width
+    let (left, height) = (130pt, 38pt)
+    let rows = (52pt, 148pt, 244pt)
+    let x(c) = left + 12pt + (c + 0.5) * char
+    let strip(r, body, cells) = {
+      place(dy: rows.at(r), box(width: left - 14pt, height: height, align(right + horizon, text(size: 16pt, fill: soft)[#r #if r == 1 [edit] else [edits] done])))
+      place(dx: left, dy: rows.at(r), box(width: 24pt + body.len() * char, height: height, fill: panel, radius: 6pt))
+      place(dx: left + 12pt, dy: rows.at(r), box(height: height, align(horizon, code(body))))
+      for c in cells {
+        place(dx: x(c) - char / 2, dy: rows.at(r) + 3pt, rect(width: char, height: height - 6pt, radius: 2pt, fill: accent))
+        place(dx: x(c) - char / 2, dy: rows.at(r), box(height: height, align(horizon, code(body.at(c)))))
+      }
+    }
+    let head(x, y) = place(polygon(fill: soft, (x - 4pt, y - 7pt), (x + 4pt, y - 7pt), (x, y)))
+    let move(r, a, b, bend, key) = {
+      let y = rows.at(r) - 1pt
+      place(curve(stroke: 1.4pt + soft, curve.move((x(a), y)), curve.cubic((x(a), y - bend), (x(b), y - bend), (x(b), y - 6pt))))
+      head(x(b), y)
+      place(dx: (x(a) + x(b)) / 2 - 30pt, dy: y - bend * 0.75 - 18pt, box(width: 60pt, align(center, text(size: 20pt, raw(key)))))
+    }
+    let edit(r, a, b, shift, key, side) = {
+      let (top, bottom) = (rows.at(r) + height + 1pt, rows.at(r + 1) - 1pt)
+      place(line(start: (x(a), top), end: (x(b) + shift, bottom - 6pt), stroke: 1.4pt + accent))
+      place(polygon(fill: accent, (x(b) + shift - 4pt, bottom - 7pt), (x(b) + shift + 4pt, bottom - 7pt), (x(b) + shift, bottom)))
+      let w = 130pt
+      place(
+        dx: if side == "left" { calc.min(x(a), x(b)) - w - 10pt } else { calc.max(x(a), x(b)) + 12pt },
+        dy: top + 16pt,
+        box(width: w, align(if side == "left" { right } else { std.left }, text(size: 20pt, fill: accent, raw(key)))),
+      )
+    }
+    box(width: 100%, height: rows.last() + height, {
+      strip(0, "int cc = some_long_name + dd;", (0, 4, 5))
+      strip(1, "int zy = some_long_name + dd;", (5, 26))
+      strip(2, "int zy = some_long_name + wx;", (27,))
+      move(0, 0, 4, 8pt, "w")
+      move(0, 0, 5, 40pt, "ee")
+      edit(0, 4, 5, -5pt, "ce zy<Esc>", "left")
+      edit(0, 5, 5, 5pt, "ciw zy<Esc>", "right")
+      move(1, 5, 26, 30pt, "$b")
+      edit(1, 26, 27, 0pt, "ce wx<Esc>", "left")
+    })
+  }
+  #v(1fr)
+]
+
+// DRAFT. Totals are the search's own heuristic along its answer wcezy<Esc>$bcewx<Esc>, uniform key costs: each
+// edit's median is 5, and distance is 1/2 sqrt(columns). Nodes are the 1,804 recorded edits that got an answer,
+// composition search only, to the first answer, with and without the median costs.
+#slide([Composition Heuristic])[
+  - By effort alone, finishing an edit looks worse than never starting it
+  - So we add an estimate of what is left, which keeps every total near the real cost
+  #v(1fr)
+  #let (spent, near, edits) = (rgb("#7f8891"), tried, accent)
+  #let unit = 27pt
+  #let key(color, body) = box(baseline: 1pt, rect(width: 11pt, height: 11pt, radius: 2pt, fill: color)) + h(5pt) + body
+  #let bar(..parts) = stack(dir: ltr, ..parts.pos().filter(p => p.at(0) > 0).map(((n, color)) => rect(
+    width: n * unit, height: 25pt, fill: color, inset: 0pt,
+    if n >= 1 { align(center + horizon, text(size: 13pt, fill: white, str(n))) },
+  )))
+  #grid(
+    columns: (auto, 1fr),
+    column-gutter: 34pt,
+    align: (left + horizon, left + horizon),
+    stack(
+      spacing: 14pt,
+      pad(left: 104pt, text(size: 14pt, key(spent)[keys so far] + h(16pt) + key(near)[distance] + h(16pt) + key(edits)[edits left])),
+      box({
+        grid(
+          columns: (92pt, auto, auto),
+          column-gutter: (12pt, 8pt),
+          row-gutter: 9pt,
+          align: (right + horizon, left + horizon, left + horizon),
+          ..(
+            ([start], ((0, spent), (1, near), (10, edits)), "11"),
+            (raw("w"), ((1, spent), (0, near), (10, edits)), "11"),
+            (raw("ce zy<Esc>"), ((6, spent), (1.4, near), (5, edits)), "12.4"),
+            (raw("$b"), ((8, spent), (0, near), (5, edits)), "13"),
+            (raw("ce wx<Esc>"), ((13, spent),), "13"),
+          ).map(((step, parts, total)) => (text(size: 17pt, step), bar(..parts), text(size: 15pt, weight: "semibold", total))).flatten(),
+        )
+      }),
+    ),
+    stack(
+      spacing: 12pt,
+      text(size: 15pt)[The real cost is 13. Totals start lower because moves between later edits aren't counted],
+      line(length: 100%, stroke: 1pt + rule-color),
+      text(size: 14pt, fill: soft)[Nodes explored without "edits left"],
+      text(size: 15pt, grid(
+        columns: (1fr, auto),
+        row-gutter: 8pt,
+        [1 edit], [same],
+        [2 edits], [1.1×],
+        [3–4 edits], text(weight: "semibold", fill: accent)[1.4×],
+      )),
+    ),
+  )
+  #v(1fr)
+  #{
+    let brace(w, color) = curve(
+      stroke: 0.8pt + color,
+      curve.move((0pt, 0pt)),
+      curve.quad((0pt, 2pt), (3pt, 2pt)),
+      curve.line((w / 2 - 3pt, 2pt)),
+      curve.quad((w / 2, 2pt), (w / 2, 4pt)),
+      curve.quad((w / 2, 2pt), (w / 2 + 3pt, 2pt)),
+      curve.line((w - 3pt, 2pt)),
+      curve.quad((w, 2pt), (w, 0pt)),
+    )
+    let labeled(term, color, label) = context {
+      let under = stack(spacing: 2.5pt, brace(measure(term).width, color), text(size: 15pt, fill: color, font: "Noto Sans", label))
+      $limits(#term)_#pad(top: 4pt, align(center, under))$
+    }
+    [- $h = #labeled($sqrt("lines") + 1/2 sqrt("cols"_"wrap")$, near, "distance to the next edit") + #labeled($sum_"edits left" "median"("edit cost")$, edits, "edits left")$]
+  }
+  - The median is over the edit's starts, since we haven't chosen where to land yet
+  #v(0.5fr)
 ]
 
 #slide([Composing Moves and Edits])[
@@ -1170,6 +1305,73 @@
     state(("aa b \"zz\"",), (0, 7)),
   )
   #v(1fr)
+]
+
+// DRAFT. Results are Neovim's.
+#slide([Joining Lines])[
+  - The deleted text starts past the last character, where the cursor can't stand
+  - But J and gJ ignore the column, so we can #text(fill: tried, weight: "semibold")[land anywhere on the line]
+  - J leaves one space and gJ changes nothing else, so we try both
+  #v(1fr)
+  #let size = 24pt
+  // `parts` are (text, fill) runs, one array per line.
+  #let code(..lines) = box(fill: panel, radius: 6pt, inset: (x: 14pt, y: 11pt), stack(
+    spacing: 8pt,
+    ..lines.pos().map(parts => box(height: 24pt, align(horizon, parts.map(((body, color)) => box(
+      fill: color, outset: (y: 4pt), text(size: size, fill: paper, raw(body)),
+    )).join()))),
+  ))
+  #let head(body) = text(size: 16pt, fill: soft, body)
+  #let verdict(ok) = text(size: 15pt, weight: "semibold", fill: if ok { rgb("#4c7d50") } else { mark }, if ok [goal] else [wrong spacing])
+  #let result(ok, ..parts) = stack(spacing: 8pt, code(parts.pos()), verdict(ok))
+  #grid(
+    columns: (1fr, 1fr, 1fr),
+    column-gutter: 14pt,
+    row-gutter: (12pt, 26pt),
+    align: horizon,
+    head[before, #text(fill: mark)[text to delete] in red], text(size: 24pt, raw("J")), text(size: 24pt, raw("gJ")),
+    code((("if (x)", tried), (" ", mark)), (("  ", mark), ("return y;", none))),
+    result(true, ("if (x) return y;", none)),
+    result(false, ("if (x)", none), ("  ", mark), ("return y;", none)),
+    code((("foo(", tried), (" ", mark)), (("bar)", none),)),
+    result(false, ("foo(", none), (" ", mark), ("bar)", none)),
+    result(true, ("foo(bar)", none)),
+  )
+  #v(1.2fr)
+]
+
+// DRAFT. Landing columns are from CompositionStrategies::enumerateInsertions.
+#slide([Pure Insertions])[
+  - Nothing is deleted, so there are no starts to solve, only ways into Insert mode
+  - Each one works from its own #text(fill: tried, weight: "semibold")[landing spots]
+  - A, I, o and O work from the whole line, which often saves the move
+  #v(1fr)
+  // `range` is the (line, first column, end column) the command works from.
+  #let strip(command, lines, range) = context {
+    let code(body) = text(size: 26pt, fill: paper, raw(body))
+    let char = measure(code("m")).width
+    let (row, first, end) = range
+    grid(
+      columns: (20pt, auto),
+      column-gutter: 8pt,
+      align: horizon,
+      text(size: 22pt, raw(command)),
+      box(width: 24pt + 9 * char, height: 12pt + 30pt * lines.len(), fill: panel, radius: 6pt, {
+        place(dx: 12pt + first * char, dy: 8pt + 30pt * row, rect(width: (end - first) * char, height: 26pt, radius: 2pt, fill: tried))
+        for (r, line) in lines.enumerate() { place(dx: 12pt, dy: 6pt + 30pt * r, box(height: 30pt, align(horizon, code(line)))) }
+      }),
+    )
+  }
+  #let kind(name, ..strips) = stack(spacing: 14pt, text(size: 18pt, weight: "semibold", fill: accent, name), ..strips)
+  #grid(
+    columns: (1fr, 1fr, 1fr),
+    column-gutter: 16pt,
+    align: top,
+    kind([Add ; at the end], strip("A", ("  foo(x)",), (0, 0, 8)), strip("a", ("  foo(x)",), (0, 7, 8))),
+    kind([Add ! at the start], strip("I", ("  foo(x)",), (0, 0, 8)), strip("i", ("  foo(x)",), (0, 2, 3)), strip("a", ("  foo(x)",), (0, 1, 2))),
+    kind([Add a line between], strip("o", ("foo();", "baz();"), (0, 0, 6)), strip("O", ("foo();", "baz();"), (1, 0, 6))),
+  )
+  #v(1.2fr)
 ]
 
 #if not HIDE_SLIDES { slide([Composition in Code], outlined: false)[

@@ -3,6 +3,7 @@ export module vf.Boundary.TransformBoundary;
 import std.compat;
 export import vf.Types.CursorPos;
 export import vf.Types.Lines;
+export import vf.VimCore.VimOptions;
 
 export {
 
@@ -25,6 +26,11 @@ struct TransformBoundary {
   inline const std::string& suffix() const { return suffix_; }
   inline bool hasLinesAbove() const { return hasLinesAbove_; }
   inline bool hasLinesBelow() const { return hasLinesBelow_; }
+
+  // Deleting every line of the edit lands on the line below, or above when none
+  // is below. `o`/`O` there copies this indent. Unknown for a join residual.
+  inline bool knowsLandingLine() const { return knowsLandingLine_; }
+  inline const std::string& landingIndent() const { return landingIndent_; }
 
   inline int leftColOffset() const { return static_cast<int>(prefix_.size()); }
   inline int rightColOffset() const { return static_cast<int>(suffix_.size()); }
@@ -49,6 +55,8 @@ private:
   std::string suffix_;
   bool hasLinesAbove_ = false;
   bool hasLinesBelow_ = false;
+  bool knowsLandingLine_ = false;
+  std::string landingIndent_;
 };
 
 }  // export

@@ -192,6 +192,26 @@ void enumerateLineBreakReplacements(const DiffState& diff, const Lines& lines, c
   emit(breaks, 1, "i");
 }
 
+// Replacing one character with the cursor just after it. Transform starts on the
+// character, so it only has `hs`.
+template <class OnStrategy>
+void enumerateBackspaceReplacements(const DiffState& diff, const Lines& lines, const IndentOptions& options, OnStrategy&& cb) {
+  if (diff.isPureInsertion() || diff.isPureDeletion() || diff.beginPos.line != diff.endPos.line) return;
+  const std::string_view line = lines[diff.endPos.line];
+  const int endCol = diff.endPos.col;
+  if (endCol >= std::ssize(line) || VimChar::previous(line, endCol) != diff.beginPos.col) return;
+
+  const Lines inserted = diff.insertedLines();
+  const auto typed = buildTypedCommands(inserted, "", diff.boundary.prefix(), diff.boundary.suffix(), options);
+  const auto goal = typedCommandsExitCursor(diff.beginPos, inserted, diff.boundary.suffix(), options);
+  auto emit = [&](const std::string& entry) {
+    cb(Insertion{diff.endPos.line, endCol, endCol + 1, entry, entry + typed.seq.str(), goal, diff.endPos});
+  };
+  emit("Xi");
+  // Inside the indent <BS> can delete several columns.
+  if (!VimCore::isBlankLine(line.substr(0, endCol))) emit("i<BS>");
+}
+
 inline CursorPos textObjectDeleteLanding(const DiffState& diff, const Lines& lines) {
   Lines line{lines[diff.beginPos.line]};
   CursorPos landing(0, diff.beginPos.col);

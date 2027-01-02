@@ -46,26 +46,12 @@ KeyedSequence buildExpandedDotPrefix(const SuffixProgram& program,
   return prefix;
 }
 
-struct LinewiseChangeShape {
-  int lineCount;
-  int cursorLine;
-};
-
-LinewiseChangeShape linewiseChangeShapeForCommand(
-    const TransformState& base,
-    LineRange range) {
-  int rangeLineCount = range.endLine - range.beginLine;
-  return {
-      static_cast<int>(base.getLines().size()) - rangeLineCount + 1,
-      range.beginLine};
-}
-
 }  // namespace
 
 ChangeGoalHandler::ChangeGoalHandler(
     const Lines& effectiveLines, int leftColOffset, int,
     double effortWeight, const Config& config,
-    const TransformBoundary&, const Lines& initialLines,
+    const TransformBoundary& transformBoundary, const Lines& initialLines,
     const Lines& goalLines, const string& pre,
     const string& suf, const string& preSuf, const IndentOptions& indent)
     : effectiveLines(effectiveLines),
@@ -88,6 +74,13 @@ ChangeGoalHandler::ChangeGoalHandler(
       afterIndentEffort = RunningEffort(typedAfterIndent.keys, config);
     }
   }
+
+  if (transformBoundary.knowsLandingLine() && preSuf.empty()) {
+    openLine = transformBoundary.hasLinesBelow() ? &KeyedSequence::O : &KeyedSequence::o;
+    typedOnOpenedLine = buildTypedCommands(
+        goalLines, indent.openedIndent(transformBoundary.landingIndent()), "", "", indent);
+    onOpenedLineEffort = RunningEffort(typedOnOpenedLine.keys, config);
+  }
 }
 
 bool ChangeGoalHandler::isGoalReached(const Lines& lines) const {
@@ -109,6 +102,16 @@ bool ChangeGoalHandler::isGoalReached(const TransformEditorState& state) const {
   return pos.line == 0 && pos.col == static_cast<int>(pre.size());
 }
 
+bool ChangeGoalHandler::isGoalReachedByLineChange(const Lines& lines, LineRange range) const {
+  const int lineCount = std::ssize(lines);
+  const auto blank = [](const auto& line) { return line.empty(); };
+  const bool prefixKept = range.beginLine == 0 ? pre.empty() : lines[0] == pre;
+  const bool suffixKept = range.endLine == lineCount ? suf.empty() : lines.back() == suf;
+  return prefixKept && suffixKept &&
+         all_of(lines.begin() + min(1, range.beginLine), lines.begin() + range.beginLine, blank) &&
+         all_of(lines.begin() + range.endLine, lines.begin() + max(range.endLine, lineCount - 1), blank);
+}
+
 bool ChangeGoalHandler::isDotRepeat(const TransformState& base, const SequenceBinding& sourceCmd) const {
   const DotRepeat& last = base.getLastEdit();
   return !last.empty() &&
@@ -119,15 +122,32 @@ bool ChangeGoalHandler::isDotRepeat(const TransformState& base, const SequenceBi
 // Static helpers
 
 // In a multiline shell <Del> joins only after the prefix, and <BS> joins only at column zero.
-void ChangeGoalHandler::enterAndCollapseClearedShell(
-    KeyedSequence& keys, const Lines& lines, CursorPos pos) {
-  if (lines.size() > 1 && pos.line == 0 && !lines.front().empty()) {
-    keys += KeyedSequence::A;
-  } else {
-    if (pos.line > 0 && pos.col != 0) keys += KeyedSequence::Zero;
-    keys += KeyedSequence::i;
+vector<KeyedSequence> ChangeGoalHandler::clearedShellEntries(
+    const Lines& lines, CursorPos pos, int prefixSize, bool columnKnown) {
+  const string_view line = lines[pos.line];
+  const int lineSize = line.size();
+  const int insertCol = lines.size() == 1 ? prefixSize : pos.line == 0 ? lineSize : 0;
+  const KeyedSequence collapse = buildCollapseSequence(lines.size(), pos.line);
+  if (lineSize <= 1) columnKnown = true;
+
+  vector<KeyedSequence> entries;
+  auto add = [&](KeyedSequence entry) {
+    entry += collapse;
+    entries.push_back(std::move(entry));
+  };
+  if (columnKnown && pos.col == insertCol && (insertCol < lineSize || lineSize == 0)) add(KeyedSequence::i);
+  if (insertCol == lineSize) add(KeyedSequence::A);
+  if (insertCol == 0 && (pos.col != 0 || !columnKnown)) {
+    KeyedSequence fromStart = KeyedSequence::Zero;
+    fromStart += KeyedSequence::i;
+    add(std::move(fromStart));
   }
-  keys += buildCollapseSequence(lines.size(), pos.line);
+  const int indentEnd = VimCore::isBlankLine(line) ? lineSize : VimCore::firstNonBlankColInLine(line);
+  if (insertCol == indentEnd) add(KeyedSequence::I);
+  if (lineSize == 0 || (columnKnown && insertCol > 0 && pos.col == VimChar::previous(line, insertCol))) {
+    add(KeyedSequence::a);
+  }
+  return entries;
 }
 
 void ChangeGoalHandler::appendOptionalCount(KeyedSequence& out, int count, const KeyedSequence& base) {
@@ -206,14 +226,6 @@ CursorPos ChangeGoalHandler::seedPositionForStart(int startIndex, const Lines& i
   CursorPos pos = initialLines.cursorFromFlatIndexClamped(startIndex);
   if (pos.line == 0) pos.setCol(pos.col + leftColOffset);
   return pos;
-}
-
-KeyedSequence ChangeGoalHandler::buildChangePrefix(
-    const SequenceBinding& sourceCmd,
-    const Lines& postDelLines, const CursorPos& postDelPos) {
-  KeyedSequence prefix = deleteToChangeChar(sourceCmd);
-  prefix += buildCollapseSequence(postDelLines.size(), postDelPos.line);
-  return prefix;
 }
 
 // Suffix cache methods
@@ -329,107 +341,143 @@ void ChangeGoalHandler::cacheSuffixesOfGoal(const TransformState& goal) {
 
 // Goal emission methods
 
-GoalStates ChangeGoalHandler::emitEditGoal(
-    const TransformEditorState& postCompletionState, const TransformState& base,
-    const SequenceBinding& sourceCmd,
-    KeyedSequence goalCompletionCmd,
-    const TypedGoalVariants& typedVariants,
-    const TransformEditorState* repeatLanding) {
-  double completionPenalty = sourceCmd.effort.getPenalty();
+void ChangeGoalHandler::keepCheaper(
+    Ending& cheapest, const TransformState& base, KeyedSequence command,
+    const KeyedSequence& typedText, const RunningEffort& typedTextEffort, double penalty) const {
+  RunningEffort effort = mergeGoalSuffixEffort(command, typedTextEffort, penalty, config);
+  const double total = RunningEffort::merge(base.getRunningEffort(), effort, config).getEffort();
+  if (total > cheapest.total - 1e-9) return;
+  cheapest = Ending{std::move(command), &typedText, &typedTextEffort, penalty, effort, total};
+}
 
-  debug("emitEditGoal:",
-        "sourceBase:", sourceCmd.base.seq.view(),
-        "sourceCount:", sourceCmd.count,
-        "goalCompletion:", goalCompletionCmd.seq.view(),
-        "typed:", typedVariants.normalTyped.sequence.seq.view(),
-        "baseSeq:", base.getSeq(),
-        "postPos:", postCompletionState.getPos());
+void ChangeGoalHandler::offerChange(
+    Ending& cheapest, const TransformState& base, const SequenceBinding& sourceCmd,
+    const ClearingDelete& clearing) const {
+  const double penalty = sourceCmd.effort.getPenalty();
+  const TransformEditorState& after = *clearing.afterChange;
+  const int line = after.getPos().line;
+  const KeyedSequence collapse = buildCollapseSequence(after.getLines().size(), line);
 
-  RunningEffort normalEffort = mergeGoalSuffixEffort(
-      goalCompletionCmd, typedVariants.normalTyped.effort, completionPenalty, config);
-  Sequence normalSeq = goalCompletionCmd.seq;
-  normalSeq.append(typedVariants.normalTyped.sequence.seq.view());
-
-  debug("emitEditGoal: fullNormalSeq:", normalSeq.view());
-
-  auto completion = make_shared<const GoalCompletion>(GoalCompletion{
-      std::move(goalCompletionCmd), completionPenalty, typedVariants.normalTyped.sequence,
-      typedVariants.normalTyped.effort});
-
-  TransformStateFactory states(config, effortWeight);
-  TransformState normalState = states.afterGoalCommand(
-      base, postCompletionState, normalSeq.view(), normalEffort,
-      DotRepeat{string(sourceCmd.base.seq.view()), sourceCmd.count},
-      EntryCurswant::Ignored, completion);
-
-  GoalStates result{std::move(normalState), nullopt};
-
-  if (repeatLanding && isDotRepeat(base, sourceCmd)) {
-    KeyedSequence dotSeq(".", KeyedSequence::Period.keys);
-    enterAndCollapseClearedShell(dotSeq, repeatLanding->getLines(), repeatLanding->getPos());
-    RunningEffort dotPrefixEffort(dotSeq.keys, config);
-    RunningEffort dotEffort = RunningEffort::merge(dotPrefixEffort, typedVariants.dotTyped.effort, config);
-    dotSeq.seq.append(typedVariants.dotTyped.sequence.seq.view());
-
-    result.dotVariant = states.afterGoalCommand(
-        base, *repeatLanding, dotSeq.seq.view(), dotEffort, base.getLastEdit(),
-        EntryCurswant::Ignored, completion);
+  if (clearing.changeEffect->kind == VimCore::ResolvedDeleteRangeKind::Characterwise) {
+    const string_view baseCmd = sourceCmd.base.seq.view();
+    // `cw` leaves the blanks after the word; offerChangeWord handles them.
+    if (baseCmd == "dw" || baseCmd == "dW") return;
+    KeyedSequence command = deleteToChangeChar(sourceCmd);
+    command += collapse;
+    keepCheaper(cheapest, base, std::move(command), typed, typedEffort, penalty);
+    return;
   }
 
+  const string_view sourceLine = base.getLines()[clearing.changeEffect->lineRange.beginLine];
+  KeyedSequence command = deleteToChangeLine(sourceCmd, sourceLine, indent.autoindent);
+  if (command.seq.view() == "0C") {
+    command += collapse;
+    keepCheaper(cheapest, base, std::move(command), typed, typedEffort, penalty);
+    command = deleteToChangeLine(sourceCmd, sourceLine, false);
+  }
+  const bool useAfterIndent = indent.autoindent && line == 0 && !goalFirstIndent.empty();
+  if (indent.autoindent) {
+    command += computeIndentAdjustment(IndentOptions::leadingIndent(sourceLine),
+                                       useAfterIndent ? goalFirstIndent : "", indent);
+  }
+  command += collapse;
+  keepCheaper(cheapest, base, std::move(command), useAfterIndent ? typedAfterIndent : typed,
+              useAfterIndent ? afterIndentEffort : typedEffort, penalty);
+}
+
+void ChangeGoalHandler::offerDeleteThenInsert(
+    Ending& cheapest, const TransformState& base, const KeyedSequence& deleteKeys, double penalty,
+    const ClearingDelete& clearing) const {
+  const TransformEditorState& after = *clearing.afterDelete;
+  const CursorPos pos = after.getPos();
+  if (pos.line < 0 || pos.line > after.getLines().lastLine()) {
+    if (!clearing.deletesEveryLine || !openLine) return;
+    KeyedSequence command = deleteKeys;
+    command += *openLine;
+    keepCheaper(cheapest, base, std::move(command), typedOnOpenedLine, onOpenedLineEffort, penalty);
+    return;
+  }
+  for (const KeyedSequence& entry : clearedShellEntries(
+           after.getLines(), pos, pre.size(), clearing.landingColumnKnown)) {
+    KeyedSequence command = deleteKeys;
+    command += entry;
+    keepCheaper(cheapest, base, std::move(command), typed, typedEffort, penalty);
+  }
+}
+
+// `cw` stops before the blanks that `dw` deletes, so <Del> takes them.
+void ChangeGoalHandler::offerChangeWord(
+    Ending& cheapest, const TransformState& base, const SequenceBinding& sourceCmd,
+    const ClearingDelete& clearing) const {
+  const string_view baseCmd = sourceCmd.base.seq.view();
+  if (baseCmd != "dw" && baseCmd != "dW") return;
+  const VimCore::ResolvedDeleteRange& effect = *clearing.deleteEffect;
+  const CharRange& range = effect.charRange;
+  if (effect.kind != VimCore::ResolvedDeleteRangeKind::Characterwise ||
+      range.begin.line != range.end.line) return;
+
+  const string_view line = base.getLines()[range.begin.line];
+  const string_view deleted = line.substr(range.begin.col, range.end.col - range.begin.col);
+  // On a blank, `cw` does not stop at the end of the word.
+  if (deleted.find_first_of(" \t") == 0) return;
+  const int blanks = std::ssize(deleted) - 1 - static_cast<int>(deleted.find_last_not_of(" \t"));
+  KeyedSequence command = withOptionalCount(sourceCmd.count, sourceCmd.base.asChange());
+  command.append(KeyedSequence::Del, blanks);
+  command += buildCollapseSequence(clearing.afterDelete->getLines().size(), range.begin.line);
+  keepCheaper(cheapest, base, std::move(command), typed, typedEffort, sourceCmd.effort.getPenalty());
+}
+
+TransformEditorState ChangeGoalHandler::clearedState(const TransformEditorState& afterDelete) const {
+  if (afterDelete.getLines().size() > 1) return afterDelete;
+  return TransformSimulator::withPos(afterDelete, CursorPos(0, pre.size()));
+}
+
+GoalStates ChangeGoalHandler::onClearingDelete(
+    const TransformState& base, const SequenceBinding& sourceCmd,
+    const ClearingDelete& clearing) const {
+  Ending cheapest;
+  if (clearing.afterChange) offerChange(cheapest, base, sourceCmd, clearing);
+  if (clearing.afterDelete) {
+    offerDeleteThenInsert(cheapest, base, withOptionalCount(sourceCmd.count, sourceCmd.base),
+                          sourceCmd.effort.getPenalty(), clearing);
+    if (clearing.deleteEffect) offerChangeWord(cheapest, base, sourceCmd, clearing);
+  }
+
+  GoalStates result;
+  if (!cheapest.typed) return result;
+
+  auto completion = make_shared<const GoalCompletion>(GoalCompletion{
+      cheapest.command, cheapest.penalty, *cheapest.typed, *cheapest.typedEffort});
+  TransformStateFactory states(config, effortWeight);
+  Sequence seq = cheapest.command.seq;
+  seq.append(cheapest.typed->seq.view());
+  result.primary = states.afterGoalCommand(
+      base, clearing.afterChange ? *clearing.afterChange : clearedState(*clearing.afterDelete),
+      seq.view(), cheapest.effort, DotRepeat{string(sourceCmd.base.seq.view()), sourceCmd.count},
+      EntryCurswant::Ignored, completion);
+
+  if (!clearing.afterDelete || !isDotRepeat(base, sourceCmd)) return result;
+  Ending cheapestDot;
+  offerDeleteThenInsert(cheapestDot, base, KeyedSequence::Period, 0.0, clearing);
+  if (!cheapestDot.typed) return result;
+  Sequence dotSeq = cheapestDot.command.seq;
+  dotSeq.append(cheapestDot.typed->seq.view());
+  result.dotVariant = states.afterGoalCommand(
+      base, clearedState(*clearing.afterDelete), dotSeq.view(), cheapestDot.effort,
+      base.getLastEdit(), EntryCurswant::Ignored, completion);
   return result;
 }
 
 Result ChangeGoalHandler::resultFromClearedGoal(const TransformState& base) const {
-  KeyedSequence completion;
-  enterAndCollapseClearedShell(completion, base.getLines(), base.getPos());
-  completion += typed;
-
-  RunningEffort completionEffort(completion.keys, config);
-  RunningEffort totalEffort =
-      RunningEffort::merge(base.getRunningEffort(), completionEffort, config);
+  Ending cheapest;
+  const TransformEditorState& editor = base.getEditorState();
+  offerDeleteThenInsert(cheapest, base, {}, 0.0, {.afterDelete = &editor});
+  CHECK(cheapest.typed, "a cleared goal has no way to enter Insert");
 
   Sequence seq = Sequence(base.getSeq());
-  seq.append(completion.seq.view());
-  return Result(seq, totalEffort);
-}
-
-GoalStates ChangeGoalHandler::onDeletionGoal(
-    const TransformEditorState& afterDel, const TransformState& base,
-    const SequenceBinding& sourceCmd, const TransformEditorState* repeatLanding) {
-  KeyedSequence prefix = buildChangePrefix(sourceCmd, afterDel.getLines(), afterDel.getPos());
-  TypedGoalVariants typedVariants{{typed, typedEffort}, {typed, typedEffort}};
-  return emitEditGoal(afterDel, base, sourceCmd, std::move(prefix), typedVariants, repeatLanding);
-}
-
-GoalStates ChangeGoalHandler::onLinewiseGoal(
-    const TransformEditorState& afterDel, const TransformState& base, LineRange range,
-    const SequenceBinding& sourceCmd, const TransformEditorState* repeatLanding) {
-  const auto [ccLineCount, line] = linewiseChangeShapeForCommand(base, range);
-  KeyedSequence changeCmd = deleteToChangeLine(sourceCmd, base.getLines()[line], indent.autoindent);
-  KeyedSequence changePrefix = changeCmd;
-  const bool keepsIndent = indent.autoindent && changeCmd.seq.view() != "0C";
-  const bool joinsPrevious = ccLineCount > 1 && line > 0;
-  const bool useAfterIndent = keepsIndent && !joinsPrevious && !goalFirstIndent.empty();
-  if (keepsIndent) {
-    const auto sourceIndent = IndentOptions::leadingIndent(base.getLines()[line]);
-    changePrefix += computeIndentAdjustment(sourceIndent, useAfterIndent ? goalFirstIndent : "", indent);
-  }
-  changePrefix += buildCollapseSequence(ccLineCount, line);
-
-  const auto& suffixTyped = useAfterIndent ? typedAfterIndent : typed;
-  const auto& suffixEffort = useAfterIndent ? afterIndentEffort : typedEffort;
-  TypedGoalVariants typedVariants{{suffixTyped, suffixEffort}, {typed, typedEffort}};
-  return emitEditGoal(afterDel, base, sourceCmd, std::move(changePrefix), typedVariants, repeatLanding);
-}
-
-GoalStates ChangeGoalHandler::onJoinGoal(
-    const TransformEditorState& afterJn, const TransformState& base,
-    const SequenceBinding& sourceCmd) {
-  KeyedSequence goalCompletionCmd;
-  appendOptionalCount(goalCompletionCmd, sourceCmd.count, sourceCmd.base);
-  enterAndCollapseClearedShell(goalCompletionCmd, afterJn.getLines(), afterJn.getPos());
-  TypedGoalVariants typedVariants{{typed, typedEffort}, {typed, typedEffort}};
-  return emitEditGoal(afterJn, base, sourceCmd, std::move(goalCompletionCmd), typedVariants, &afterJn);
+  seq.append(cheapest.command.seq.view());
+  seq.append(cheapest.typed->seq.view());
+  return Result(seq, RunningEffort::merge(base.getRunningEffort(), cheapest.effort, config));
 }
 
 SuffixCacheHit ChangeGoalHandler::findCachedSuffix(const TransformState& s) {

@@ -91,6 +91,29 @@ Choices made without asking; say if you disagree:
 9. Offer <C-w> in Insert mode. The replay model has it. About 26% of recorded
    inserts use it; <C-u> is under 1%.
 
+31. Navigate to text objects from another line. Navigation only aims at solved
+   starts inside the edit, and a text object is tried only once the cursor is on
+   its line. From the line above, "cc dd" -> "zy" gives }Bci"zy<Esc> (8 keys)
+   where jci"zy<Esc> (7) works. Insertions already aim at their whole entry range.
+
+34. Plan: repeat an edit with . across planned edits. Composition's state leaves
+   out the last edit, so . only works inside one edit. "foo" -> "hello" twice
+   costs 17 keys where cwhello<Esc>$b. costs 10. Estimated on the frozen problems
+   (2027-01-01, key counts, movement ignored, current plans): 1.5% of total cost
+   in sessions (95% 0.8 to 2.4, from 19 of them), 0.14% in the journal.
+   - Only when neighbouring edits insert or delete the same text, so other
+     searches stay the same.
+   - For those, Transform keeps the cheapest repeatable answer per start beside
+     the cheapest one (xshell<Esc> beats cwhello<Esc> today), and the last edit
+     joins the composition state. Design this step first.
+   - Navigation must also aim at places where . works.
+   - Leave the planner alone at first. Judge with vimfy_quality.
+
+35. Fix only part of a joined line. A join plan clears and retypes what differs
+   because its leftover edit has no kept text and cannot move. "foo(a,", "    bb)"
+   -> "foo(a, c)" gives jDC<BS> c)<Esc>B (9 keys) where Jlcec<Esc> (6) works.
+   Diffing the joined line against the goal would give a smaller edit.
+
 
 == P3. Cleanup and small gains
 

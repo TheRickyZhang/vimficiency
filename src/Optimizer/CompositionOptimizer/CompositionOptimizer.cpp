@@ -361,6 +361,9 @@ optimizeImpl(
       continue;
     }
     CompositionStrategies::enumerateLineBreakReplacements(nextEdit, currentLines, params.transform.indent, dispatchInsertion);
+    if (pos == nextEdit.endPos) {
+      CompositionStrategies::enumerateBackspaceReplacements(nextEdit, currentLines, params.transform.indent, dispatchInsertion);
+    }
 
     const TransformResult& transformResult = ctx.edits[editsCompleted].transformResult;
 

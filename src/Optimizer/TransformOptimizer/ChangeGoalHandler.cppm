@@ -43,6 +43,11 @@ struct ChangeGoalHandler {
   KeyedSequence typedAfterIndent;
   RunningEffort afterIndentEffort;
 
+  // The line `o`/`O` opens once every line of the edit is gone.
+  const KeyedSequence* openLine = nullptr;
+  KeyedSequence typedOnOpenedLine;
+  RunningEffort onOpenedLineEffort;
+
   ChangeGoalHandler(const Lines& effectiveLines, int leftColOffset, int rightColOffset,
                     double effortWeight, const Config& config,
                     const TransformBoundary& transformBoundary, const Lines& initialLines,
@@ -51,6 +56,7 @@ struct ChangeGoalHandler {
 
   bool isGoalReached(const Lines& lines) const;
   bool isGoalReached(const TransformEditorState& state) const;
+  bool isGoalReachedByLineChange(const Lines& lines, LineRange range) const;
 
   SuffixCacheHit findCachedSuffix(const TransformState& s);
 
@@ -67,17 +73,10 @@ struct ChangeGoalHandler {
 
   Result resultFromClearedGoal(const TransformState& base) const;
 
-  // Goal emission methods — return states for the dispatcher to emit.
-  // Only called in change mode (not pure deletion).
-  GoalStates onDeletionGoal(const TransformEditorState& afterDel, const TransformState& base,
-                            const SequenceBinding& sourceCmd, const TransformEditorState* repeatLanding);
-
-  GoalStates onLinewiseGoal(const TransformEditorState& afterDel, const TransformState& base,
-                            LineRange range, const SequenceBinding& sourceCmd,
-                            const TransformEditorState* repeatLanding);
-
-  GoalStates onJoinGoal(const TransformEditorState& afterJn, const TransformState& base,
-                        const SequenceBinding& sourceCmd);
+  // Finishes `base` with the last delete `sourceCmd`, typing the goal text in
+  // the cheapest way under `config`.
+  GoalStates onClearingDelete(const TransformState& base, const SequenceBinding& sourceCmd,
+                              const ClearingDelete& clearing) const;
 
   // Stateless command-form helpers — exposed so depth-1 frontiers
   // (TransformFrontier::enumerateDepth1DeletionStructurals) can convert
@@ -90,7 +89,11 @@ struct ChangeGoalHandler {
   static KeyedSequence deleteToChangeLine(const SequenceBinding& sourceCmd,
                                           std::string_view lineContent, bool autoindent);
 
-  static void enterAndCollapseClearedShell(KeyedSequence& keys, const Lines& lines, CursorPos pos);
+  // Every way to enter Insert where the typed text goes and join the shell's
+  // lines. `prefixSize` is the length of the text before the edit. Without
+  // `columnKnown`, every entry works from any column of the line.
+  static std::vector<KeyedSequence> clearedShellEntries(
+      const Lines& lines, CursorPos pos, int prefixSize, bool columnKnown = true);
 
   struct SuffixCommandInfo {
     bool isDotRepeat = false;
@@ -98,14 +101,14 @@ struct ChangeGoalHandler {
   };
 
 private:
-  struct KeyedSegment {
-    const KeyedSequence& sequence;
-    const RunningEffort& effort;
-  };
-
-  struct TypedGoalVariants {
-    KeyedSegment normalTyped;
-    KeyedSegment dotTyped;
+  // Keys from the last delete up to the typed text, and that text.
+  struct Ending {
+    KeyedSequence command;
+    const KeyedSequence* typed = nullptr;
+    const RunningEffort* typedEffort = nullptr;
+    double penalty = 0.0;
+    RunningEffort effort;
+    double total = std::numeric_limits<double>::infinity();
   };
 
   bool isDotRepeat(const TransformState& base, const SequenceBinding& sourceCmd) const;
@@ -117,9 +120,6 @@ private:
                                              const RunningEffort& typedSuffixEffort,
                                              double completionPenalty,
                                              const Config& config);
-
-  static KeyedSequence buildChangePrefix(const SequenceBinding& sourceCmd,
-                                         const Lines& postDelLines, const CursorPos& postDelPos);
 
   // Suffix cache helpers
   std::vector<RunningEffort> buildRawSuffixEfforts(const SuffixProgram& program,
@@ -133,13 +133,17 @@ private:
       int nextIndex,
       const DotRepeat& lastEdit) const;
 
-  // Core goal emission — returns states instead of calling back.
-  GoalStates emitEditGoal(const TransformEditorState& postCompletionState,
-                          const TransformState& base,
-                          const SequenceBinding& sourceCmd,
-                          KeyedSequence goalCompletionCmd,
-                          const TypedGoalVariants& typedVariants,
-                          const TransformEditorState* repeatLanding);
+  void keepCheaper(Ending& cheapest, const TransformState& base, KeyedSequence command,
+                   const KeyedSequence& typedText, const RunningEffort& typedTextEffort,
+                   double penalty) const;
+  void offerChange(Ending& cheapest, const TransformState& base,
+                   const SequenceBinding& sourceCmd, const ClearingDelete& clearing) const;
+  void offerDeleteThenInsert(Ending& cheapest, const TransformState& base,
+                             const KeyedSequence& deleteKeys, double penalty,
+                             const ClearingDelete& clearing) const;
+  void offerChangeWord(Ending& cheapest, const TransformState& base,
+                       const SequenceBinding& sourceCmd, const ClearingDelete& clearing) const;
+  TransformEditorState clearedState(const TransformEditorState& afterDelete) const;
 
   static CursorPos seedPositionForStart(int startIndex, const Lines& initialLines, int leftColOffset);
 };

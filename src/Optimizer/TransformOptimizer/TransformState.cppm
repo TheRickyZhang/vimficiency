@@ -190,6 +190,17 @@ public:
     return state;
   }
 
+  // A linewise change keeps one empty line, with the cursor on it.
+  [[nodiscard]] inline static TransformEditorState afterLinewiseChange(
+      TransformEditorState state, LineRange range) {
+    state.lines_[range.beginLine] = "";
+    state.lines_.erase(state.lines_.begin() + range.beginLine + 1,
+                       state.lines_.begin() + range.endLine);
+    state.pos_ = CursorPos(range.beginLine, 0);
+    state.refreshHash();
+    return state;
+  }
+
   [[nodiscard]] inline static TransformEditorState afterMultiLinewiseDeletion(
       TransformEditorState state, LineRange range,
       VimCore::LineDeleteContext context = {}) {

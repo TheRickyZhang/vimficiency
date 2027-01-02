@@ -29,14 +29,15 @@ struct SuffixKey {
   int lineCount;
   int line;
   int col;
+  int targetCol;  // where `dd`, `j` and `k` in the suffix land
   Mode mode;
 
   inline SuffixKey(uint64_t lh, int lc, CursorPos p, Mode m)
-      : linesHash(lh), lineCount(lc), line(p.line), col(p.col), mode(m) {}
+      : linesHash(lh), lineCount(lc), line(p.line), col(p.col), targetCol(p.targetCol), mode(m) {}
 
   inline bool operator==(const SuffixKey& other) const {
     return linesHash == other.linesHash && lineCount == other.lineCount
-        && line == other.line && col == other.col
+        && line == other.line && col == other.col && targetCol == other.targetCol
         && mode == other.mode;
   }
 };
@@ -47,6 +48,7 @@ struct SuffixKeyHash {
     hashCombine(h, k.lineCount);
     hashCombine(h, k.line);
     hashCombine(h, k.col);
+    hashCombine(h, k.targetCol);
     hashCombine(h, static_cast<int>(k.mode));
     return h;
   }

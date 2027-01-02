@@ -19,16 +19,26 @@ inline VimCore::LineDeleteContext lineDeleteContext(const TransformBoundary& bou
 // Protocol types for GoalHandler — shared between the dispatcher and both
 // goal handler implementations (DeletionGoalHandler, ChangeGoalHandler).
 
-// on*Goal returns 1-2 EditStates for the dispatcher to emit.
+// A last delete that leaves only the text around the edit.
+struct ClearingDelete {
+  // Null when the change form does not clear the edit.
+  const TransformEditorState* afterChange = nullptr;
+  const VimCore::ResolvedDeleteRange* changeEffect = nullptr;
+  // Null when the delete does not, or leaves the cursor where typing cannot start.
+  const TransformEditorState* afterDelete = nullptr;
+  const VimCore::ResolvedDeleteRange* deleteEffect = nullptr;
+  bool deletesEveryLine = false;
+  // False when a line delete lands on a column set before the edit started.
+  bool landingColumnKnown = true;
+};
+
 struct GoalStates {
-  TransformState primary;
+  std::optional<TransformState> primary;
   std::optional<TransformState> dotVariant;
 
   // Out of line: Clang 23 crashes emitting the implicit destructor in importers.
   // The declaration would otherwise suppress the implicit moves.
   GoalStates() = default;
-  inline GoalStates(TransformState primary, std::optional<TransformState> dotVariant)
-      : primary(std::move(primary)), dotVariant(std::move(dotVariant)) {}
   GoalStates(GoalStates&&) = default;
   GoalStates& operator=(GoalStates&&) = default;
   ~GoalStates();
